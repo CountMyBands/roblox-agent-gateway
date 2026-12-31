@@ -267,7 +267,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       const local = localFileRefusal(p, placeId);
       if (local) return { ...base, action: 'none', why: local };
       const found = projects.find(p.id).project;
-      const no = found ? sync.accessRefusal(found, target) : { summary: 'Unknown project' };
+      const no = found ? sync.accessRefusal(found, target, { rows }) : { summary: 'Unknown project' };
       if (no) return { ...base, action: 'none', why: no.summary };
       if (!holder) return { ...base, action: 'sync' };
       // The window holding it is gone, or is this same place again under the same name (a reopened Studio): a stale

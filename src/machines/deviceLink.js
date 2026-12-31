@@ -207,6 +207,20 @@ const RPC_INTERNAL = -32603; // not-a-rule: JSON-RPC internal error code
 const TOO_BIG = 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH'; // the ws library's code for a message over maxPayload
 const MAX_PORT = 65535; // not-a-rule: the largest TCP port
 
+/**
+ * One piece of an open file, read whole into the buffer given: a file that ends sooner changed while it was sent.
+ * @param {import('node:fs').promises.FileHandle} from @param {Buffer} into @param {number} at @returns {Promise<Buffer>}
+ */
+async function readPiece(from, into, at) {
+  let got = 0;
+  while (got < into.length) {
+    const { bytesRead } = await from.read(into, got, into.length - got, at + got);
+    if (!bytesRead) throw new Error('the place file got shorter while it was being sent');
+    got += bytesRead;
+  }
+  return into;
+}
+
 /** @param {number} bytes */
 const megabytes = (bytes) => (bytes / MB).toFixed(1);
 /** @param {number} bytes */
@@ -606,14 +620,22 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       fileExists: async (file) => Boolean(await ask('fileExists', { file })),
       launch: async (spec, { background }) => ({ pid: (await ask('launch', { spec, background }))?.pid ?? null }),
       stopStudio: async (pid, o = {}) => { await ask('stopStudio', { pid, file: o.file ?? null }); },
-      writePlace: async (name, bytes) => {
+      writePlace: async (name, place) => {
         const upload = crypto.randomBytes(ID_BYTES).toString('hex');
-        const pieces = Math.max(1, Math.ceil(bytes.length / DEVICES_LINK_CHUNK_BYTES));
-        for (let i = 0; i < pieces; i++) {
-          await ask('writePlaceChunk', { upload, index: i, data: bytes.subarray(i * DEVICES_LINK_CHUNK_BYTES, (i + 1) * DEVICES_LINK_CHUNK_BYTES).toString('base64') });
-        }
-        const out = await ask('writePlace', { upload, name, size: bytes.length, pieces });
-        return { path: String(out?.path ?? '') };
+        // A file is read one piece at a time: a big place sent to several machines at once filled the hub's memory.
+        const from = Buffer.isBuffer(place) ? null : await fs.promises.open(place.file, 'r');
+        try {
+          const size = from ? (await from.stat()).size : /** @type {Buffer} */ (place).length;
+          const pieces = Math.max(1, Math.ceil(size / DEVICES_LINK_CHUNK_BYTES));
+          const piece = from ? Buffer.allocUnsafe(Math.min(size, DEVICES_LINK_CHUNK_BYTES)) : null;
+          for (let i = 0; i < pieces; i++) {
+            const at = i * DEVICES_LINK_CHUNK_BYTES;
+            const data = from && piece ? await readPiece(from, piece.subarray(0, Math.min(piece.length, size - at)), at) : /** @type {Buffer} */ (place).subarray(at, at + DEVICES_LINK_CHUNK_BYTES);
+            await ask('writePlaceChunk', { upload, index: i, data: data.toString('base64') });
+          }
+          const out = await ask('writePlace', { upload, name, size, pieces });
+          return { path: String(out?.path ?? '') };
+        } finally { await from?.close(); }
       },
       scanSignIn: async () => String((await ask('scanSignIn')) ?? ''),
       readCapture: async (relative) => pull('readCapture', { relative }, 'capture'),

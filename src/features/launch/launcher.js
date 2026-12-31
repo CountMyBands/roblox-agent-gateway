@@ -24,7 +24,7 @@ import path from 'node:path';
 import { RuleRefusal } from '../../rules/decision.js';
 import { errorText, fill, textResult } from '../../core/text.js';
 import { faultOf, refusalFault } from '../../core/fault.js';
-import { baseName, isTestCopyFile, isWindowsPath, normalizeFile, sameFile } from '../../machines/placeHost.js';
+import { baseName, fileKey, isTestCopyFile, isWindowsPath, normalizeFile, sameFile } from '../../machines/placeHost.js';
 import { signedOutMessage } from '../signIn/scan.js';
 import { launchedProcess } from './processMatch.js';
 import {
@@ -1002,6 +1002,24 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   }
 
   /**
+   * A launch's place file as it is compared: worked out once per file. Every Studio list asks each launch about each
+   * window; making these anew each time filled the hub's memory with short-lived text (hundreds of MB in 30 s).
+   * @type {WeakMap<LaunchRecord, {file: string, key: string, name: string, copy: boolean}>}
+   */
+  const placeFiles = new WeakMap();
+  /** @param {LaunchRecord} r */
+  function placeFileOf(r) {
+    const file = r.place?.file;
+    if (!file) return null;
+    let known = placeFiles.get(r);
+    if (known?.file !== file) {
+      known = { file, key: fileKey(file), name: baseName(file).toLowerCase(), copy: isTestCopyFile(file) };
+      placeFiles.set(r, known);
+    }
+    return known ?? null;
+  }
+
+  /**
    * A window Studio opened by itself on a test-copy file a gateway launch opened on that machine
    * (STUDIO_LAUNCH_ADOPT_REOPENED_COPIES): that copy's launch, newest first, else null. Its window names the file.
    * @param {string} targetStudioId
@@ -1016,21 +1034,23 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     if (!shown.length) return null;
     for (let i = records.length - 1; i >= 0; i--) {
       const r = records[i];
-      const file = r.place?.file;
-      if (r.machine !== machine || !r.launched || r.byUser || !r.testCopy || !file || !isTestCopyFile(file)) continue;
+      if (r.machine !== machine || !r.launched || r.byUser || !r.testCopy) continue;
+      const place = placeFileOf(r);
+      if (!place?.copy) continue;
       // A launch still starting may be this very window, not yet picked up: the launcher names it when it connects.
       if (!TERMINAL.has(r.outcome) || r.targetStudioId === targetStudioId) continue;
-      const name = baseName(file).toLowerCase();
-      if (shown.some((n) => n === name || n.includes(name))) return r;
+      if (shown.some((n) => n.includes(place.name))) return r;
     }
     return null;
   }
 
   /** The newest launch record of a file on a machine (test copies), or null. @param {string} machine @param {string} placeFile */
   function stateOf(machine, placeFile) {
+    if (!placeFile) return null;
+    const key = fileKey(placeFile);
     for (let i = records.length - 1; i >= 0; i--) {
       const r = records[i];
-      if (r.machine === machine && sameFile(r.place?.file, placeFile)) return { outcome: r.outcome, targetStudioId: r.targetStudioId ?? null, pid: r.pid ?? null, launchedAt: r.launchedAt };
+      if (r.machine === machine && placeFileOf(r)?.key === key) return { outcome: r.outcome, targetStudioId: r.targetStudioId ?? null, pid: r.pid ?? null, launchedAt: r.launchedAt };
     }
     return null;
   }

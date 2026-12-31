@@ -1250,7 +1250,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
 
     let file = copy.file;
     if (machine !== hub) {
-      try { file = (await reach.host.writePlace(copy.name, await fs.promises.readFile(copy.file))).path; } catch (e) {
+      try { file = (await reach.host.writePlace(copy.name, { file: copy.file })).path; } catch (e) {
         return { ok: false, stage: 'deliver', error: `Built ${copy.name} but could not copy it to '${machine}': ${errorText(e)}`, fault: 'gateway', hub_file: copy.file };
       }
     }
@@ -2027,10 +2027,11 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * test copy on any list unless built: true, and its record lasts as long as
    * its file (TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS); once opened (open_place
    * on its file) it follows its launch like the rest.
-   * @param {{built?: boolean}} [o]
+   * target: only the copy in that window (byTarget: every Studio list asks it about every window).
+   * @param {{built?: boolean, target?: string|null}} [o]
    * @returns {ListedCopy[]}
    */
-  function list({ built = false } = {}) {
+  function list({ built = false, target: only } = {}) {
     const t = now();
     /** @type {ListedCopy[]} */
     const out = [];
@@ -2045,6 +2046,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       const target = launch?.outcome === 'connected' ? launch.targetStudioId ?? r.target : r.target;
       const state = !r.opened && !launch ? 'built' : target && launch?.outcome === 'connected' ? 'open' : 'starting';
       if (state === 'built' && !built) continue;
+      if (only !== undefined && (target ?? '') !== only) continue;
       const used = target ? lastUsed.get(target) : undefined;
       out.push({
         target: target ?? '', machine: r.machine, file: r.file, pid: launch?.pid ?? r.pid ?? undefined,
@@ -2074,10 +2076,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * window before the launch matches it, and that window is this copy, never a plain Studio (Devices, list_roblox_studios).
    * @param {string} machine @param {string} file @returns {ListedCopy|null}
    */
-  const launchingFor = (machine, file) => (machine && file ? list().find((c) => c.machine === machine && !c.target && c.state === 'starting' && c.file && sameFile(c.file, file)) ?? null : null);
+  const launchingFor = (machine, file) => (machine && file && registry.has(keyOf(machine, file)) ? list().find((c) => c.machine === machine && !c.target && c.state === 'starting' && c.file && sameFile(c.file, file)) ?? null : null);
 
   /** One copy by its window, or null. @param {string} targetStudioId */
-  const byTarget = (targetStudioId) => list().find((c) => c.target === targetStudioId) ?? null;
+  const byTarget = (targetStudioId) => list({ target: targetStudioId ?? null })[0] ?? null;
 
   // downloadPlace: a place's latest saved version, for the window panel's Publish (launch/publish.js).
   /**
@@ -2090,9 +2092,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    */
   const openCount = (machine, { kind, others = false } = {}) => {
     if (others) {
-      const theirs = list().filter((c) => c.machine === machine && c.state !== 'built' && !registry.get(keyOf(c.machine, c.file))?.scripted);
+      const all = list();
+      const theirs = all.filter((c) => c.machine === machine && c.state !== 'built' && !registry.get(keyOf(c.machine, c.file))?.scripted);
       // TEST_COPIES_COUNT_UNTRACKED_PROCESSES: copies that would not close take room as agents' copies do.
-      const known = new Set(list().map((c) => c.target));
+      const known = new Set(all.map((c) => c.target));
       /** @type {Map<string, number>} */
       const tests = new Map();
       if (TEST_COPIES_COUNT_PLAY_PROCESSES) for (const s of deps.playSessions?.() ?? []) if (s.machine === machine && s.parent) tests.set(s.parent, (tests.get(s.parent) ?? 0) + 1);

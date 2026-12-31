@@ -212,10 +212,11 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   /**
    * Why this window may not sync this project, as a DecisionInit, or null.
    * picked: a dashboard move or the continuation of that pick. Agents never pass it.
-   * @param {Project} project @param {Target} target @param {{picked?: boolean}} [o] @returns {DecisionInit|null}
+   * rows: the Studio list, when the caller asks for many projects at once.
+   * @param {Project} project @param {Target} target @param {{picked?: boolean, rows?: *[]}} [o] @returns {DecisionInit|null}
    */
-  function accessRefusal(project, target, { picked = false } = {}) {
-    const game = gameRefusal(project, target);
+  function accessRefusal(project, target, { picked = false, rows } = {}) {
+    const game = gameRefusal(project, target, rows);
     if (game) return game;
     const host = projects.hostOf(project);
     const machines = router.enabled().map((b) => b.id);
@@ -949,7 +950,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       .map((s) => {
         const target = { fullId: s.target_studio_id, machine: s.machine };
         // The picker is the user's: a window on a machine that syncs only what they pick is offered (pickOnly says so).
-        const no = accessRefusal(project, target, { picked: true });
+        const no = accessRefusal(project, target, { picked: true, rows });
         const placeId = windowPlaceId(s) || null;
         return {
           target_studio_id: s.target_studio_id, machine: s.machine, name: windowName(s), placeId,

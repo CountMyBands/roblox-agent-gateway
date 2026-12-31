@@ -199,6 +199,12 @@ test('pair, connect, list its Studios, forward a call, use its place host, lose 
     assert.equal(written.path, '/Users/tester/.rag/places/hollow-game-20261204-120000.rbxl');
     assert.equal(d.host.files.get(written.path).length, place.length);
     assert.equal(await host.fileExists(written.path), true);
+    // From a file: read a piece at a time, the same bytes on the other side; its last piece is shorter.
+    const onDisk = path.join(tmpDir(), 'hollow-game.rbxl');
+    fs.writeFileSync(onDisk, crypto.randomBytes(DEVICES_LINK_CHUNK_BYTES * 2 + 5));
+    const fromFile = await host.writePlace('hollow-game-20261204-120001.rbxl', { file: onDisk });
+    assert.equal(Buffer.compare(d.host.files.get(fromFile.path), fs.readFileSync(onDisk)), 0);
+    await assert.rejects(host.writePlace('hollow-game-20261204-120002.rbxl', { file: `${onDisk}.gone` }), /ENOENT/);
     d.host.captures.set('mcp/a/b.mp4', Buffer.alloc(DEVICES_LINK_CHUNK_BYTES + 3, 9));
     assert.equal((await host.readCapture('mcp/a/b.mp4')).length, DEVICES_LINK_CHUNK_BYTES + 3);
     const launched = await host.launch({ placeId: 88 }, { background: true });

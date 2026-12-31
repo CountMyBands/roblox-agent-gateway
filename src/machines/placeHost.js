@@ -56,8 +56,9 @@ import { createMacHost } from './hosts/mac.js';
  *   the Studio processes a Studio started (a multi-client test's server and its clients), deepest first (Mac, Windows)
  * @property {(pids: number[]) => Promise<void>} [stopProcesses]
  *   ends those processes and waits until they are gone (Mac, Windows)
- * @property {(name: string, bytes: Buffer) => Promise<{path: string}>} writePlace
- *   writes a place file into the machine's test-copy folder and answers its path there
+ * @property {(name: string, place: Buffer|{file: string}) => Promise<{path: string}>} writePlace
+ *   writes a place file into the machine's test-copy folder and answers its path there; {file}: from that file on the
+ *   hub, never read into memory whole (several copies of a big place at once froze the gateway)
  * @property {() => Promise<string>} scanSignIn
  *   Studio's newest logs' sign-in lines, as `LOG <name>` / `PLACE <path>` / matching lines (features/signIn/scan.js)
  * @property {() => Promise<import('./hosts/common.js').StudioAccount|null>} [readStudioAccount]
@@ -106,8 +107,10 @@ export const isWindowsPath = (file) => /^[A-Za-z]:\\/.test(String(file ?? ''));
 export const normalizeFile = (file) => (isWindowsPath(file) ? file.replace(/\//g, '\\').toLowerCase() : file);
 /** @param {*} file */
 export const baseName = (file) => String(file ?? '').split(/[\\/]/).pop() ?? '';
+/** What sameFile compares: a caller that compares one file with many keeps it. @param {*} file */
+export const fileKey = (file) => String(file).replace(/\\/g, '/').toLowerCase();
 /** Same file, whichever slashes or case. @param {*} a @param {*} b */
-export const sameFile = (a, b) => Boolean(a) && Boolean(b) && String(a).replace(/\\/g, '/').toLowerCase() === String(b).replace(/\\/g, '/').toLowerCase();
+export const sameFile = (a, b) => Boolean(a) && Boolean(b) && (a === b || fileKey(a) === fileKey(b));
 
 const COPY = new RegExp(TEST_COPIES_RECOGNISE_PATTERN, 'i');
 
