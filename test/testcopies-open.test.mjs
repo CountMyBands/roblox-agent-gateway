@@ -655,6 +655,45 @@ test('a copy still being made (no file yet) is listed by beingMade with its purp
   assert.deepEqual(s.tc.copies.beingMade(), [], 'gone once it has a file');
 });
 
+test("a copy whose file is there and whose launch still waits its turn, or fails, is on its way until the opening ends: its machine's app waits to update (DEVICES_UPDATES_WAIT_FOR_TESTS)", async () => {
+  const values = { machines: { agent: { 'machines.mode': 'both', 'testCopies.maxPerMachine': 4, 'studio.launch.gapMs': 15_000 } } };
+  const s = await setup({ values });
+  const host = s.hosts.get('agent');
+  /** @type {*[]} */ const seen = [];
+  const look = (/** @type {string} */ at) => seen.push([at, s.tc.copies.beingMade().length, s.launch.launcher.summary().active.length, s.tc.copies.comingCount('agent'), s.launch.launcher.openingOn('agent')]);
+  assert.equal((await s.open({ project: 'harbor', purpose: 'first' })).opened.status, 'connected');
+  assert.deepEqual([s.tc.copies.comingCount('agent'), s.launch.launcher.openingOn('agent')], [0, 0], 'an open copy is not on its way');
+
+  // The second copy waits for the gap after the first launch: its file is there, and there is no Studio of it yet.
+  const launch = host.launch.bind(host);
+  const list = host.listStudioProcesses.bind(host);
+  let gap = false;
+  const holds = () => s.activity.list().filter((e) => e.kind === 'decision' && e.rule === 'studio.launch.gapMs' && e.action === 'hold').length;
+  const before = holds();
+  host.listStudioProcesses = async (/** @type {*} */ o) => { if (!gap && holds() > before) { gap = true; look('gap'); } return list(o); };
+  host.launch = async (/** @type {*} */ ...a) => { look('launch'); return /** @type {*} */ (launch)(...a); };
+  assert.equal((await s.open({ project: 'harbor', purpose: 'second' })).opened.status, 'connected');
+  assert.deepEqual(seen, [['gap', 0, 0, 1, 1], ['launch', 0, 0, 1, 1]], 'neither beingMade nor the launches say so: the two counts do');
+  assert.deepEqual([s.tc.copies.comingCount('agent'), s.launch.launcher.openingOn('agent')], [0, 0], 'over once it is open');
+  assert.equal(s.tc.copies.comingCount('win'), 0, 'on its own machine only');
+
+  // An opening that fails ends too: nothing waits for it forever.
+  host.launch = async () => { throw new Error('the link closed'); };
+  assert.equal((await s.open({ project: 'harbor', purpose: 'third' })).ok, false);
+  assert.deepEqual([s.tc.copies.comingCount('agent'), s.launch.launcher.openingOn('agent')], [0, 0], 'over once it failed');
+});
+
+test("a plain place waiting for its launch turn counts as a Studio on its way (openingOn), so its machine's app waits to update", async () => {
+  const s = await setup();
+  const host = s.hosts.get('agent');
+  const launch = host.launch.bind(host);
+  /** @type {number[]} */ const seen = [];
+  host.launch = async (/** @type {*} */ ...a) => { seen.push(s.launch.launcher.openingOn('agent'), s.launch.launcher.openingOn('win')); return /** @type {*} */ (launch)(...a); };
+  assert.equal((await s.launch.launcher.open({ machine: 'agent', place_id: PLACE })).status, 'connected');
+  assert.deepEqual(seen, [1, 0]);
+  assert.equal(s.launch.launcher.openingOn('agent'), 0);
+});
+
 test("a run_playtest copy carries its run's id (Room.run) while being made and once open, so Devices shows the copies of one run as its parts (the user 2026-12-08: \"why is this duped\")", async () => {
   let release = () => {};
   const gate = new Promise((r) => { release = r; });

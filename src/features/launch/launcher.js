@@ -1144,6 +1144,13 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     return out;
   }
 
+  /**
+   * Studios on their way on a machine: launches that have not connected yet, and one more while any launch there has or
+   * waits for its turn (the machine lock): in the gap between launches there is no Studio and no watch of it yet.
+   * @param {string} machine
+   */
+  const openingOn = (machine) => [...watches.keys()].filter((key) => key.startsWith(`${machine}|`)).length + (machineLocks.has(machine) ? 1 : 0);
+
   /** For gateway_status. */
   function summary() {
     return {
@@ -1156,7 +1163,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   }
 
   return {
-    open, openStartPage, isKept, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, isOpening, resumeLeftover, summary, quietWindow, recentOpens,
+    open, openStartPage, isKept, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, isOpening, resumeLeftover, summary, openingOn, quietWindow, recentOpens,
     /** @param {(machine: string) => Promise<void>} fn  runs under the machine lock right before each launch there */
     setBeforeLaunch(fn) { beforeLaunch = fn; },
     /** Before a restart: waiting calls answer 'starting' now; the record on disk lets the next process pick the window up. */
