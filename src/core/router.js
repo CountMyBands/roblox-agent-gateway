@@ -98,6 +98,7 @@ import {
  * @property {(fullId: string, tool: string) => Promise<unknown>} [transitionBarrier]  waits while Play starts or stops in that Studio (playtests.transitionWaitSeconds)
  * @property {(fullId: string) => string} [markedText]  the {marked} part of a timeout answer
  * @property {(o: {fullId: string, args: Record<string, *>, result: ToolResult}) => Promise<ToolResult>} [decorateResult]  playtest hints
+ * @property {(fullId: string, result: ToolResult) => Promise<void>} [placeSaved]  save_place answered: close_studio knows what it covered
  * @property {(machine: string, studios: {id: string, name: string|null}[]) => void} [noteListed]  every Studio list, to the studios feature
  * @property {(fullId: string) => Promise<{text: string, replacedBy: string|null}|null>} [targetGone]  a failed call's Studio is no longer open: what to tell the agent (HEALTH_LIST_FROM_MAP)
  * @property {(o: {machine: string, studio: string, tool: string, error: string}) => void} [callFailed]  a Studio call's error (machines.staleLinkRestart)
@@ -857,6 +858,8 @@ export class Router {
         const said = faultFromText(textOf(result));
         markFault(result, gone ? 'yours' : said === 'roblox' || said === 'user' ? said : 'yours');
       }
+      // Before the agent hears of it, so nothing it does next counts as saved.
+      if (name === 'save_place' && this.hooks.placeSaved) await this.hooks.placeSaved(fullId, result).catch(() => {});
       if (this.hooks.decorateResult) result = await this.hooks.decorateResult({ fullId, args, result });
       return result;
     } catch (e) {

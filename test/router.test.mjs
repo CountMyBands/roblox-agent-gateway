@@ -48,6 +48,19 @@ test('each call goes to the machine its target_studio_id names, with studio_id f
   assert.match(textOf(b), /Machine: test-mac\n- Studio: gamma/);
 });
 
+test('a save_place is noted for close_studio before the agent hears of it, and never changes its answer', async (t) => {
+  const own = await startGateway([mockMachine('solo', { MOCK_SAVE: '1' })]);
+  t.after(() => own.close());
+  assert.equal(typeof own.gw.router.hooks.placeSaved, 'function', 'the launch feature hears of saves');
+  const heard = [];
+  own.gw.router.use({ hooks: { placeSaved: async (id, result) => { await new Promise((r) => setTimeout(r, 20)); heard.push([id, textOf(result)]); throw new Error('its own problem'); } } });
+  const saved = await own.call('save_place', { target_studio_id: 'solo:alpha', intent: 'Save it' });
+  assert.equal(saved.isError, false, textOf(saved));
+  assert.deepEqual(heard, [['solo:alpha', textOf(saved)]]);
+  await own.call('get_studio_state', { target_studio_id: 'solo:alpha', intent: 'Check the mode' });
+  assert.equal(heard.length, 1, 'saves alone');
+});
+
 test('list_roblox_studios merges every enabled machine, machine-prefixed, and compact gives one row each', async () => {
   const full = JSON.parse(textOf(await g.call('list_roblox_studios')));
   assert.deepEqual(full.studios.map((s) => s.target_studio_id), ['main-pc:alpha', 'main-pc:beta', 'test-mac:gamma', 'test-mac:delta']);

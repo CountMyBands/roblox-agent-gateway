@@ -926,6 +926,8 @@ export function createFeature(ctx) {
 
   /** @param {string} fullId */
   const isListed = (fullId) => { const m = machineOf(fullId); return Boolean(m && listed.get(m)?.has(fullId)); };
+  /** On its machine's last list, or that machine has not been listed since the gateway started. @param {string} fullId */
+  const stillOpen = (fullId) => isListed(fullId) || !listed.has(machineOf(fullId) ?? '');
 
   /** The place summary for a Studio, with its published place title normalized against StudioMCP's listed name. @param {string} fullId @param {string|null} [listedNameOverride] */
   function placeSummaryOf(fullId, listedNameOverride) {
@@ -1184,7 +1186,7 @@ export function createFeature(ctx) {
   }
 
   const studios = {
-    parse, withStudioId, machineOf, linkUp, isListed, status, busy, inUse, sessionOf, studioState, studioClosed, list, snapshot, targetGone, noteListed, forget, closed, startPageWindow, startPageWindowOfProcess, processOf, refreshInBackground, refreshListsInBackground, refreshPlayModesInBackground, playModeOf, refreshMachine,
+    parse, withStudioId, machineOf, linkUp, isListed, stillOpen, status, busy, inUse, sessionOf, studioState, studioClosed, list, snapshot, targetGone, noteListed, forget, closed, startPageWindow, startPageWindowOfProcess, processOf, refreshInBackground, refreshListsInBackground, refreshPlayModesInBackground, playModeOf, refreshMachine,
     ownerOf, guardCall, blockedResult, timeoutAnswer, transitionWhile, transitionBarrier, markedText, unresponsiveText, callStudio, rawCall, busyWhile, windowOpenedAt,
     /** @param {string} fullId */
     machine: (fullId) => { const m = machineOf(fullId); return m ? backendOf(m) ?? null : null; },

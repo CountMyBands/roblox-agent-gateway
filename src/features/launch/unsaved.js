@@ -8,7 +8,7 @@
 // v2: lib/studio-closer.js:57-82 (undoStep, assessUnsaved); server.js:2315-2349
 // (captureUndoBaseline, keepingUndoBaseline).
 import {
-  STUDIO_CLOSE_TEAM_CREATE_IS_SAVED, STUDIO_UNDO_BASELINE_EXTRA_READS, STUDIO_UNDO_BASELINE_IGNORE_HOUSEKEEPING,
+  STUDIO_CLOSE_AGENT_STEP_PATTERN, STUDIO_CLOSE_TEAM_CREATE_IS_SAVED, STUDIO_UNDO_BASELINE_EXTRA_READS, STUDIO_UNDO_BASELINE_IGNORE_HOUSEKEEPING,
 } from '../../constants/launches.js';
 
 /**
@@ -41,9 +41,25 @@ export function assessUnsaved(read, baseline = null) {
   return { unsaved: 'edited', lastChange: report.lastChange || null, why: `edits were made in this window since it opened${last} and it is not a Team Create session, so anything not saved or published is lost when it closes` };
 }
 
+const AGENT_STEP = new RegExp(STUDIO_CLOSE_AGENT_STEP_PATTERN);
+
+/**
+ * Whether everything in an edited window is saved: its last undo step is still the one its last save_place covered, and
+ * Studio itself then says nothing is unsaved. Studio is asked by saving once more: with nothing to save it writes nothing,
+ * and a change no undo step shows is saved rather than lost.
+ * @param {string} fullId @param {EditRead|null|undefined} read @param {string|null|undefined} savedStep @param {StudioAccess} studios
+ */
+export async function isSaved(fullId, read, savedStep, studios) {
+  if (!savedStep || undoStep(read) !== savedStep) return false;
+  const { status } = await studios.save(fullId);
+  return SAVED.has(status);
+}
+/** save_place's answers after which nothing in the window is unsaved. */
+export const SAVED = new Set(['Saved', 'NotNeeded']);
+
 /**
  * Takes and keeps windows' undo baselines.
- * @param {{studios: StudioAccess, launcher: {openedAs: (id: string) => {undoBaseline: string|null}|null, setUndoBaseline: (id: string, v: string) => boolean}, activity: import('../../core/activity.js').Activity}} o
+ * @param {{studios: StudioAccess, launcher: {openedAs: (id: string) => {undoBaseline: string|null, launched?: boolean, testCopy?: boolean}|null, setUndoBaseline: (id: string, v: string) => boolean, setSavedStep: (id: string, v: string|null) => void}, activity: import('../../core/activity.js').Activity}} o
  */
 export function createBaselines({ studios, launcher, activity }) {
   /** @type {Map<string, Promise<void>>} */
@@ -71,6 +87,14 @@ export function createBaselines({ studios, launcher, activity }) {
       })().catch(() => {}).finally(() => capturing.delete(fullId));
       capturing.set(fullId, run);
       return run;
+    },
+
+    /** A save_place in a window the gateway opened went through: notes the undo step it covered. @param {string} fullId */
+    async saved(fullId) {
+      const opened = launcher.openedAs(fullId);
+      if (!opened?.launched || opened.testCopy) return;
+      const step = undoStep(await studios.editState(fullId));
+      launcher.setSavedStep(fullId, step && AGENT_STEP.test(step) ? step : null);
     },
 
     /** The capture still running for a window, if any. @param {string} fullId */

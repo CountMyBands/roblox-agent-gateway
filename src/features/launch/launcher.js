@@ -81,6 +81,7 @@ import { machineMode, openPlaceHere } from '../../core/machineMode.js';
  * @property {string} [startPageWindow]   that Start Page window's target_studio_id
  * @property {boolean} [closedByGateway]
  * @property {string} [undoBaseline]
+ * @property {string} [savedStep]        the undo step its last save_place covered (STUDIO_CLOSE_AGENT_STEP_PATTERN)
  *
  * @typedef {{ok: boolean, status: string, machine?: string, place?: *, message?: string, [k: string]: *}} Answer
  * @typedef {{result: Answer}|{watch: {record: LaunchRecord, promise: Promise<LaunchRecord>, label: string}}} Outcome
@@ -137,10 +138,12 @@ export const realSleep = (ms, signal) => new Promise((resolve) => {
  * @param {import('./observe.js').ModeGuard} o.guard  GATEWAY_MODE: nothing is launched or closed unless the gateway is in full mode
  * @param {((fullId: string) => Promise<{pid: number}|{problem: string}>)|null} [o.processOf]  the Studio process behind a listed
  *   window (the studios feature's): finds a launch's untitled window (STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID)
+ * @param {(fullId: string) => boolean} [o.stillOpen]  the studios feature: this window is on its machine's list, or that machine
+ *   has not been listed since the gateway started
  * @param {() => string[]} [o.openPlaceMachines]  enabled machines whose Mode lets agents' open_place open there (router.openPlaceMachines),
  *   named in a Mode refusal
  */
-export function createLauncher({ rules, activity, hostFor, studios, guard, signIn = null, dataDir, now = Date.now, sleep = realSleep, findUniverse = universeLookup(fetch), onConnected = () => {}, startPageOf = async () => null, startPageWindowOf = async () => null, onSettled = () => {}, exampleMachine = () => 'machine', processOf = null, openPlaceMachines = () => [] }) {
+export function createLauncher({ rules, activity, hostFor, studios, guard, stillOpen = () => false, signIn = null, dataDir, now = Date.now, sleep = realSleep, findUniverse = universeLookup(fetch), onConnected = () => {}, startPageOf = async () => null, startPageWindowOf = async () => null, onSettled = () => {}, exampleMachine = () => 'machine', processOf = null, openPlaceMachines = () => [] }) {
   const file = path.join(dataDir, 'launches.json');
   const loaded = readStore(file, (s) => Array.isArray(s.records) && s.records.every(isJsonObject));
   if (loaded.error) activity.event({ type: 'open-place', message: loaded.error.message, serious: loaded.error.serious });
@@ -182,8 +185,11 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
 
   function save() {
     const cutoff = now() - STUDIO_LAUNCH_RECORD_TTL_MS;
-    records = records.filter((r) => r.launchedAt > cutoff || !TERMINAL.has(r.outcome));
-    records = records.slice(-STUDIO_LAUNCH_RECORD_LIMIT);
+    // A window the gateway opened stays its own while it is open, however many launches came after it.
+    const kept = new Set(records.filter((r) => !TERMINAL.has(r.outcome)
+      || (r.outcome === 'connected' && r.launched && r.targetStudioId && (r.launchedAt > cutoff || stillOpen(r.targetStudioId)))));
+    const rest = new Set(records.filter((r) => !kept.has(r) && r.launchedAt > cutoff).slice(-STUDIO_LAUNCH_RECORD_LIMIT));
+    records = records.filter((r) => kept.has(r) || rest.has(r));
     if (loaded.error) return;
     wanted++;
     writing ??= writeLoop();
@@ -992,7 +998,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
       // A launch that failed on the Start Page knows that window too (STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS): close_studio may close it.
       if (r.targetStudioId === targetStudioId || (r.startPage && r.startPageWindow === targetStudioId)) {
         // A window the user opened from the dashboard is their own Studio, as one they opened themselves (byUser).
-        return { startPage: Boolean(r.startPage), reopened: false, machine: r.machine, place: r.place, pid: r.pid || null, processFile: r.processFile ?? null, testCopy: Boolean(r.testCopy), launched: Boolean(r.launched) && !r.byUser, byUser: Boolean(r.byUser), launchedAt: r.launchedAt || null, connectedAt: r.outcome === 'connected' ? r.outcomeAt || null : null, outcome: r.outcome, undoBaseline: typeof r.undoBaseline === 'string' ? r.undoBaseline : null };
+        return { startPage: Boolean(r.startPage), reopened: false, machine: r.machine, place: r.place, pid: r.pid || null, processFile: r.processFile ?? null, testCopy: Boolean(r.testCopy), launched: Boolean(r.launched) && !r.byUser, byUser: Boolean(r.byUser), launchedAt: r.launchedAt || null, connectedAt: r.outcome === 'connected' ? r.outcomeAt || null : null, outcome: r.outcome, undoBaseline: typeof r.undoBaseline === 'string' ? r.undoBaseline : null, savedStep: r.savedStep ?? null };
       }
     }
     // Studio reopened a gateway test copy by itself in a window of its own: that copy, with no pid or baseline of its own.
@@ -1053,6 +1059,14 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
       if (r.machine === machine && placeFileOf(r)?.key === key) return { outcome: r.outcome, targetStudioId: r.targetStudioId ?? null, pid: r.pid ?? null, launchedAt: r.launchedAt };
     }
     return null;
+  }
+
+  /** The undo step a window's last save_place covered, or null: that save can't be told from later edits. @param {string} targetStudioId @param {string|null} value */
+  function setSavedStep(targetStudioId, value) {
+    const r = records.findLast((x) => x.targetStudioId === targetStudioId);
+    if (!r || (r.savedStep ?? null) === value) return;
+    if (value === null) delete r.savedStep; else r.savedStep = value;
+    save();
   }
 
   /** The window's undo step from before anything was edited ('' for none). @param {string} targetStudioId @param {string} value */
@@ -1156,7 +1170,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   }
 
   return {
-    open, openStartPage, isKept, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, isOpening, resumeLeftover, summary, quietWindow, recentOpens,
+    open, openStartPage, isKept, openedAs, stateOf, setUndoBaseline, setSavedStep, markClosed, isClosed, isStarting, isOpening, resumeLeftover, summary, quietWindow, recentOpens,
     /** @param {(machine: string) => Promise<void>} fn  runs under the machine lock right before each launch there */
     setBeforeLaunch(fn) { beforeLaunch = fn; },
     /** Before a restart: waiting calls answer 'starting' now; the record on disk lets the next process pick the window up. */

@@ -360,6 +360,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
         if (record.testCopy && (record.outcome === 'failed' || record.outcome === 'open_without_mcp') && !record.signedOut) void signIn.studioMcp.check(record.machine, { maxAgeMs: 0 });
       },
       mcpProblem: (machine) => signIn.studioMcp.problem(machine),
+      // STUDIO_LAUNCH_RECORD_LIMIT: the launch of a window still open is never dropped.
+      stillOpen: (fullId) => S.stillOpen(fullId),
       ...fd.launch,
     },
   });
@@ -685,6 +687,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       // STUDIO_USER_RESTART_CLEARS_ON_LIST: a user restart is done once the list shows its window again.
       noteListed: (machine, list) => { S.noteListed(machine, list); L.userActions.listed(machine, list); },
       decorateResult: playtests.playtests.decorateResult,
+      placeSaved: (fullId, result) => L.placeSaved(fullId, result),
       // An agent's call naming a Studio also keeps the Play turn held there in use (testCopies.idleCloseMinutes). In a
       // multi-client test it is use of the whole test: closing the copy it was started from would end every Studio of it.
       touch: (id, tool, args) => {
