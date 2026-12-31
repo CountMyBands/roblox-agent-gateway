@@ -40,7 +40,7 @@ function repo(dataDir) {
 async function setup(t, { machines = ['agent'], values = {}, dataDir } = {}) {
   const w = await createFakeWorld({
     machines: [{ id: 'win' }, ...machines.map((id) => ({ id, os: /** @type {const} */ ('mac'), remote: true }))],
-    values: { machines: Object.fromEntries(machines.map((id) => [id, { 'machines.mode': 'playtest', 'testCopies.keepStudioOpen': false, 'studio.launch.gapMs': 15_000, ...values }])) },
+    values: { machines: Object.fromEntries(machines.map((id) => [id, { 'machines.mode': 'playtest', 'studio.launch.gapMs': 15_000, ...values }])) },
   });
   w.router.mode = 'full';
   // players(machine, trial): how many of a multi-client test's players come up there; trial: in the gateway's empty place.
@@ -176,7 +176,6 @@ test('while a machine is checked no new copy goes there; asked for by name, it i
   await s.open();
   await s.until(() => Boolean(s.scripted.machineHealth.outOf('agent')));
   assert.equal(s.scripted.machineHealth.outOf('agent').checking, true);
-  assert.equal(s.router.outOfPlaytests('agent'), false, 'one being checked is not out');
   const pool = await s.pool('agent');
   assert.equal(pool.in, true);
   assert.equal(pool.checking, true);
@@ -198,7 +197,6 @@ test('two copies in a row that never connect, and an empty place that fails too,
   assert.equal(s.said().length, 0, 'one failure is chance');
   await s.launched();
   await s.takenOut();
-  assert.equal(s.router.outOfPlaytests('agent'), true);
   const [checking, taken] = s.said();
   assert.match(checking.summary, /^Checking agent label with an empty place before it takes more playtests: 2 test copies in a row did not open and connect there/);
   assert.equal(taken.action, 'hold');
@@ -224,7 +222,6 @@ test('two copies in a row that never connect, and an empty place that fails too,
   assert.deepEqual(s.plays, [['agent', true], ['agent', false]]);
   assert.match(s.host.launches.at(-1).spec.file, /playtest-trial-\d{8}-\d{6}\.v3\.rbxlx$/, 'an empty place, no game of anybody’s');
   assert.equal(s.tc.copies.list().length, 0, 'the trial closed its copy');
-  assert.equal(s.router.outOfPlaytests('agent'), false);
   assert.deepEqual(await s.pool('agent'), { in: true });
   assert.equal((await s.open()).ok, true);
 });
@@ -431,45 +428,6 @@ test('a run cancelled while its copy still starts answers at once, and the copy 
   await s.until(() => s.tc.copies.openCount('agent') === 0);
   assert.ok(s.clock.now() - at < 4 * MINUTE, 'closed as it connected, not by the sweep of unused copies');
   assert.deepEqual(s.plays, [], 'nothing was played in it');
-});
-
-test('a run cancelled while its copy opens in an empty Studio kept open answers at once, and the copy closes once it is open', async (t) => {
-  const s = await setup(t, { values: { 'testCopies.keepStudioOpen': true } });
-  // Studio takes the file and is slow to open it.
-  let asked = 0;
-  /** @type {() => void} */
-  let open = () => {};
-  const slow = new Promise((resolve) => { open = () => resolve(undefined); });
-  let kept = { pid: 0 };
-  s.studios.onOpenInStartPage = async (/** @type {string} */ fullId, /** @type {*} */ spec) => {
-    asked++;
-    await slow;
-    s.studios.remove(fullId);
-    s.host.windowPids.set('opened', kept.pid);
-    s.host.processes.get(kept.pid).title = `${spec.file} - Roblox Studio`;
-    s.studios.add('agent', { id: 'opened', name: path.basename(spec.file) });
-    return { supported: true, ok: true, target_studio_id: 'agent:opened' };
-  };
-  // One run leaves an empty Studio waiting on its home screen.
-  assert.equal((await s.run({ suites: [], unit: true })).verdict, 'passed');
-  await s.clock.sleep(MINUTE);
-  await s.until(() => s.tc.copies.warmWindows().length === 1);
-  [kept] = s.tc.copies.warmWindows();
-  const plays = s.plays.length;
-  const started = JSON.parse(textOf(await s.scripted.tools[0].handler({ project: 'harbor', suites: [], unit: true, async: true }, { intent: 'Check the round', session: 'mine' })));
-  await s.until(() => asked === 1);
-  const result = s.scripted.tools.find((/** @type {*} */ x) => x.name === 'playtest_result');
-  const answer = JSON.parse(textOf(await result.handler({ run: started.run, cancel: true }, { intent: 'Not needed', session: 'mine' })));
-  assert.equal(answer.cancelled, 'opening');
-  await s.until(() => s.scripted.runs.list().find((/** @type {*} */ r) => r.id === started.run).state !== 'running');
-  assert.equal(s.tc.copies.openCount('agent'), 1, 'its room is held while Studio still opens it');
-  assert.equal(s.host.stops.some((/** @type {*} */ x) => x.pid === kept.pid), false);
-  open();
-  await s.until(() => s.tc.copies.openCount('agent') === 0);
-  assert.ok(s.host.stops.some((/** @type {*} */ x) => x.pid === kept.pid), 'closed once it was open');
-  assert.equal(s.plays.length, plays, 'nothing was played in it');
-  // The next run is not held up by it.
-  assert.equal((await s.run({ suites: [], unit: true })).verdict, 'passed');
 });
 
 test('a run cancelled while it waits for room never opens a copy', async (t) => {

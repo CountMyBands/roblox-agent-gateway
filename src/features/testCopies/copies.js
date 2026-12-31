@@ -45,8 +45,8 @@ import {
   TEST_COPIES_UNPLAYED_TEXT, TEST_COPIES_REFERENCE_COPIES, TEST_COPIES_REFERENCE_NO_PROJECT, TEST_COPIES_REFERENCE_NO_PROJECT_TEXT, TEST_COPIES_HARNESS_NEEDS_PROJECT_TEXT, TEST_COPIES_COUNT_PLAY_PROCESSES, TEST_COPIES_HUB_SAVE_PROBE_FIRST,
   TEST_COPIES_TICKET_AFTER_ROOM_WAIT, TEST_COPIES_TICKETS_KEPT, TEST_COPIES_TICKET_NEXT_TEXT, TEST_COPIES_TICKET_ID_BYTES,
   TEST_COPIES_TICKET_RESTARTED_HARNESS_TEXT, TEST_COPIES_TICKET_RESTARTED_TEXT,
-  TEST_COPIES_RECENT_OPENINGS, TEST_COPIES_UNKNOWN_EMPTY_STUDIO_HOLDS_MORE, TEST_COPIES_UNKNOWN_EMPTY_STUDIO_TEXT, TEST_COPIES_TOOLS_LISTED_POLL_MS, TEST_COPIES_TOOLS_LISTED_WAIT_MS,
-  TEST_COPIES_EMPTY_STUDIO_READY_MS, TEST_COPIES_EMPTY_STUDIO_SETTLE_MS, TEST_COPIES_TRIAL_PLACE,
+  TEST_COPIES_RECENT_OPENINGS, TEST_COPIES_TOOLS_LISTED_POLL_MS, TEST_COPIES_TOOLS_LISTED_WAIT_MS,
+  TEST_COPIES_TRIAL_PLACE,
 } from '../../constants/testCopies.js';
 import { noPipelineLog } from '../../core/pipelineLog.js';
 import { isPlayProcess, launchedProcess, parseProcessRole, playTestsOf } from '../launch/processMatch.js';
@@ -610,204 +610,12 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   // couple of minutes, and a check that only counted Studio processes let
   // every agent asking in that time through (11 copies on a 4-copy budget,
   // 2026-12-04). Picks run one at a time, so two can't take the last slot.
-  /** @type {Set<{machine: string, file: string|null, warmPid?: number|null, choosing?: boolean, extra?: number, scripted?: boolean, purpose?: string|null, project?: string, placeId?: string, openedAt?: string, run?: string}>} copies picked but not yet launched; file once delivered; warmPid: claimed warm Studio pid while opening; choosing: it took an empty Studio or starts its own now; extra: its server and players to come (Room.weight - 1); scripted: run_playtest's; purpose, project, placeId, openedAt: what beingMade lists */
+  /** @type {Set<{machine: string, file: string|null, extra?: number, scripted?: boolean, purpose?: string|null, project?: string, placeId?: string, openedAt?: string, run?: string}>} copies picked but not yet launched; file once delivered; extra: its server and players to come (Room.weight - 1); scripted: run_playtest's; purpose, project, placeId, openedAt: what beingMade lists */
   const starting = new Set();
   /** @type {Set<BlenderSlot>} Blender jobs running, or having their files sent: each takes room as test copies do (blender.slots) */
   const blenders = new Set();
   /** Slots Blender jobs take on a machine. @param {string} machine */
   const blenderOn = (machine) => [...blenders].reduce((n, b) => n + (b.machine === machine ? b.slots : 0), 0);
-  /**
-   * @typedef {{machine: string, pid: number, windowId: string, launchedAt: number, processFile: string, parkedAt: number, missingSince?: number}} WarmWindow
-   *   an empty Studio of the gateway's on its home screen, waiting for a copy (testCopies.keepStudioOpen): no place was ever
-   *   open in it; processFile '': its command line names no file; missingSince: its window left the list then
-   * @typedef {{machine: string, pid: number|null, claimed: boolean, ready: Promise<WarmWindow|null>}} ComingStudio
-   *   an empty Studio still starting; claimed: a copy waits for it
-   */
-  /** @type {WarmWindow[]} kept Studios ready for the next test copy */
-  const warmPool = [];
-  /** @type {Set<ComingStudio>} */
-  const coming = new Set();
-  /** The gateway is stopping: no empty Studio starts any more. */
-  let ending = false;
-  /** @param {string} machine */
-  const warmOn = (machine) => warmPool.filter((w) => w.machine === machine);
-  /** Copies on a machine that have a Studio, or are getting one now. @param {string} machine */
-  const withStudio = (machine) => {
-    const open = list().filter((c) => c.machine === machine && c.state !== 'built');
-    return open.length + startingOn(machine).filter((s) => s.choosing && !open.some((c) => s.file && sameFile(c.file, s.file))).length;
-  };
-  /** @param {string} machine */
-  const comingOn = (machine) => [...coming].filter((c) => c.machine === machine);
-  /** @param {string} machine */
-  const warmPidsOn = (machine) => new Set([...warmOn(machine), ...comingOn(machine)].map((w) => w.pid).filter((p) => p != null));
-  /** @param {string} machine */
-  const startingWarmPidsOn = (machine) => new Set(startingOn(machine).map((s) => s.warmPid).filter((p) => p != null));
-  /** @param {string} targetStudioId */
-  const warmWindowOf = (targetStudioId) => warmPool.find((w) => w.windowId === String(targetStudioId || '').trim()) ?? null;
-  /** @param {string} machine */
-  const playtestsAllowed = (machine) => (typeof router.playtestsHere === 'function' ? router.playtestsHere(machine) : true)
-    && (typeof router.playtestMachines === 'function' ? router.playtestMachines().includes(machine) : true);
-  /** Out of the playtest pool until a trial passes (playtests.takeOutFailingMachines): no copy goes there, so an empty Studio would only take memory. @param {string} machine */
-  const outOfPool = (machine) => typeof router.outOfPlaytests === 'function' && router.outOfPlaytests(machine);
-  /** How full a machine's memory is while it stays full (health.overload.memoryPercent), else null: an empty Studio would only make it worse. @param {string} machine @returns {number|null} */
-  const memoryFull = (machine) => (typeof router.memoryFull === 'function' ? router.memoryFull(machine) : null);
-  /**
-   * Empty Studios not started because the memory was full, by machine: they start once it has room (closeIdle). The last
-   * reading is often from before the used Studio ended, so without this a machine that fills up only during a test never
-   * had one. One ended for a full memory is not among them: it would start and end over and over.
-   * @type {Map<string, number>}
-   */
-  const waitingForMemory = new Map();
-  /** testCopies.keepStudioOpen on this machine. @param {string} machine */
-  const keepOpen = (machine) => rules.get('testCopies.keepStudioOpen', { machine }) !== false;
-  /**
-   * How many empty Studios the machine has room for: one for each of its test copies at once, less those with a Studio
-   * already and the slots Blender takes. A copy still being made has none yet: it will take one of these.
-   * @param {string} machine @param {number} [extra]
-   */
-  const warmRoom = (machine, extra = 0) => {
-    const limit = rules.get('testCopies.maxPerMachine', { machine });
-    return limit === null ? Infinity : Math.max(0, Number(limit) - withStudio(machine) - blenderOn(machine) - extra);
-  };
-  /** Removes a warm window from the pool and drops its launcher ownership record. @param {WarmWindow} warm */
-  const dropWarm = (warm) => {
-    const idx = warmPool.indexOf(warm);
-    if (idx >= 0) warmPool.splice(idx, 1);
-    launcher.dropWarmStartPage?.(warm.windowId);
-  };
-  /**
-   * Lets go of a kept Studio, and ends it while it is still empty (launcher.endKept): one a person opened a place in, or
-   * that cannot be told, stays open and is theirs from now on.
-   * @param {WarmWindow} warm @param {string} [why] @param {Omit<DecisionInit, 'action'|'summary'>} [reason]
-   * @param {string|null} [tookFile] the copy Studio was asked to open in it and never answered for
-   */
-  async function evictWarm(warm, why = '', reason, tookFile = null) {
-    dropWarm(warm);
-    /** @type {{ended: boolean, left?: string, unknown?: boolean}} */
-    let done;
-    try {
-      done = await launcher.endKept(warm, { tookFile });
-    } catch (e) {
-      // It may still run (its machine dropped off): looked at again until it is told, never forgotten.
-      const problem = `it could not be ended: ${errorText(e)}`;
-      launcher.homeScreenDone?.(warm.machine, warm.pid, problem, { unknown: problem, tookFile });
-      return { ok: false, target_studio_id: warm.windowId, closed: false, error: `Could not close kept Studio (pid ${warm.pid}) on '${warm.machine}': ${errorText(e)}` };
-    }
-    if (!done.ended) {
-      const message = `left the Studio kept open on '${warm.machine}' (pid ${warm.pid}) open${why ? `, though the gateway no longer needs it (${why})` : ''}: ${done.left}. ${done.unknown ? 'The gateway looks again until it can tell' : "It is no longer the gateway's"}`;
-      launcher.homeScreenDone?.(warm.machine, warm.pid, `left open: ${done.left}`, done.unknown ? { unknown: done.left } : {});
-      activity.event({ type: 'test-copy', machine: warm.machine, studio: warm.windowId, keptStudio: true, message });
-      return { ok: false, target_studio_id: warm.windowId, closed: false, left: true, error: message };
-    }
-    launcher.homeScreenDone?.(warm.machine, warm.pid, why || 'ended');
-    gone(warm.windowId);
-    const summary = `ended the empty Studio kept open on '${warm.machine}' (pid ${warm.pid})${why ? `: ${why}` : ''}`;
-    if (reason) activity.decide({ ...reason, action: 'close', machine: warm.machine, studio: warm.windowId, summary });
-    else activity.event({ type: 'test-copy', machine: warm.machine, studio: warm.windowId, keptStudio: true, message: summary });
-    return { ok: true, target_studio_id: warm.windowId, closed: true, pid: warm.pid };
-  }
-  /** Closes oldest kept Studios on machine until at most keepAtMost remain. @param {string} machine @param {number} keepAtMost @param {string} why */
-  async function trimWarm(machine, keepAtMost, why) {
-    const cap = Math.max(0, keepAtMost);
-    while (warmOn(machine).length > cap) {
-      const oldest = warmOn(machine)[0];
-      if (!oldest) break;
-      await evictWarm(oldest, why).catch(() => {});
-    }
-  }
-  /** Machines whose hold (emptyStudiosHeld) was put down as a Decision; one each time it begins. @type {Set<string>} */
-  const heldSaid = new Set();
-  /**
-   * TEST_COPIES_UNKNOWN_EMPTY_STUDIO_HOLDS_MORE: why no more empty Studios start on a machine now, or null. For gateway_status too.
-   * @param {string} machine @returns {{why: string, since: string, pid?: number}|null}
-   */
-  function emptyStudiosHeld(machine) {
-    const [first] = TEST_COPIES_UNKNOWN_EMPTY_STUDIO_HOLDS_MORE ? launcher.unknownEmpties?.(machine) ?? [] : [];
-    if (!first) return null;
-    return { why: fill(TEST_COPIES_UNKNOWN_EMPTY_STUDIO_TEXT, { why: first.why }), since: new Date(first.since).toISOString(), ...(first.pid ? { pid: first.pid } : {}) };
-  }
-  /** Looks again at a machine's empty Studios that could not be told: one that is empty waits for the next copy, or ends when none is needed. @param {string} machine */
-  async function settleUnknown(machine) {
-    if (!launcher.unknownEmpties?.(machine).length) return;
-    for (const found of await launcher.lookAtUnknown(machine)) {
-      /** @type {WarmWindow} */
-      const warm = { ...found, processFile: '', parkedAt: now() };
-      const room = warmOn(machine).length + comingOn(machine).length < warmRoom(machine);
-      warmPool.push(warm);
-      launcher.noteWarmStartPage?.(warm);
-      if (room && !ending) activity.event({ type: 'test-copy', machine, studio: warm.windowId, keptStudio: true, message: `the empty Studio on '${machine}' (pid ${warm.pid}) that could not be told is empty: it waits on its home screen for the next copy` });
-      else await evictWarm(warm, 'no copy needs it');
-    }
-    if (!launcher.unknownEmpties(machine).length) heldSaid.delete(machine);
-  }
-  /**
-   * testCopies.keepStudioOpen: a copy closed, and its Studio ended with it (Studio holds on to gigabytes of a place it
-   * closed). An empty one starts in its stead, at its turn between Studio starts, and waits on its home screen.
-   * @param {string} machine
-   */
-  function startEmpty(machine) {
-    if (ending || !keepOpen(machine) || typeof launcher.openHomeScreen !== 'function' || !studios.opensInStartPage?.(machine)) return;
-    if (!playtestsAllowed(machine) || outOfPool(machine) || signIn?.problem(machine)) return;
-    if (warmOn(machine).length + comingOn(machine).length >= warmRoom(machine)) return;
-    const full = memoryFull(machine);
-    if (full !== null) {
-      if (!waitingForMemory.has(machine)) activity.event({ type: 'test-copy', machine, keptStudio: true, message: `no empty Studio starts on '${machine}' until its memory has room (${full}% full)` });
-      waitingForMemory.set(machine, (waitingForMemory.get(machine) ?? 0) + 1);
-      return;
-    }
-    const held = emptyStudiosHeld(machine);
-    if (held) {
-      if (!heldSaid.has(machine)) {
-        heldSaid.add(machine);
-        activity.decide({ constant: 'testCopies.TEST_COPIES_UNKNOWN_EMPTY_STUDIO_HOLDS_MORE', action: 'skip', machine, summary: `No empty Studio starts on '${machine}' for the next test copy: ${held.why}`, detail: { since: held.since, pid: held.pid ?? null } });
-      }
-      return;
-    }
-    /** @type {ComingStudio} */
-    const entry = { machine, pid: null, claimed: false, ready: Promise.resolve(null) };
-    coming.add(entry);
-    const note = (/** @type {string} */ message, /** @type {string} */ studio = '') => activity.event({ type: 'test-copy', machine, ...(studio ? { studio } : {}), keptStudio: true, message });
-    entry.ready = launcher.openHomeScreen(machine, {
-      readyMs: TEST_COPIES_EMPTY_STUDIO_READY_MS, settleMs: TEST_COPIES_EMPTY_STUDIO_SETTLE_MS,
-      cancelled: () => ending, onLaunched: (/** @type {number} */ pid) => { entry.pid = pid; },
-    }).catch((/** @type {unknown} */ e) => ({ ok: /** @type {const} */ (false), message: errorText(e) })).then((up) => {
-      coming.delete(entry);
-      if (!up.ok) { note(`no empty Studio was kept open on '${machine}': ${up.message}`); return null; }
-      /** @type {WarmWindow} */
-      const warm = { machine, pid: up.pid, windowId: up.windowId, launchedAt: up.launchedAt, processFile: '', parkedAt: now() };
-      if (entry.claimed) return warm;
-      warmPool.push(warm);
-      launcher.noteWarmStartPage?.(warm);
-      note(`an empty Studio waits on its home screen on '${machine}' (pid ${warm.pid}) for the next copy`, warm.windowId);
-      void trimWarm(machine, warmRoom(machine), 'more Studios are open than its test copies at once');
-      return warm;
-    });
-  }
-  /** An empty Studio for a new copy: one waiting on its home screen, else the one still starting there once it is up. Null: none. @param {string} machine @returns {Promise<WarmWindow|null>} */
-  async function takeEmpty(machine) {
-    const ready = warmOn(machine).filter((w) => !w.missingSince).at(-1);
-    if (ready) { dropWarm(ready); return ready; }
-    const next = comingOn(machine).find((c) => !c.claimed);
-    if (!next) return null;
-    next.claimed = true;
-    return next.ready;
-  }
-  /** Closes a kept Studio by target_studio_id (close_studio). @param {string} targetStudioId @param {string} [why] */
-  async function closeWarmWindow(targetStudioId, why = 'close_studio') {
-    const id = String(targetStudioId || '').trim();
-    const warm = warmWindowOf(id);
-    if (!warm) return { ok: false, target_studio_id: id, closed: false, error: `'${id}' is not a kept Studio.` };
-    const observing = guard.blocked('close', { machine: warm.machine, studio: id, summary: `Did not close kept Studio ${id}: observe mode` });
-    if (observing) return { ok: false, target_studio_id: id, closed: false, error: observing.forAgent() };
-    return evictWarm(warm, why);
-  }
-  /** Closes every parked kept Studio (gateway shutdown). @param {string} [why] */
-  async function closeAllWarm(why = 'gateway stopping') {
-    ending = true;
-    // One already started ends by itself (cancelled); one still waiting for its turn never starts.
-    await Promise.all([...coming].filter((c) => c.pid !== null).map((c) => c.ready));
-    return Promise.all([...warmPool].map((w) => evictWarm(w, why).catch(() => ({ ok: false, target_studio_id: w.windowId, closed: false }))));
-  }
   /** @type {Map<string, {machine: string, extra: number}>} open copies holding room for the server and players their test will start (Room.weight) */
   const reserved = new Map();
   /**
@@ -877,8 +685,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   const startingOn = (machine) => [...starting].filter((s) => s.machine === machine);
 
   /**
-   * The test copy file a Studio process has open: the one on its command line, or its copy's when it started empty
-   * (testCopies.keepStudioOpen) and names none. Null for any other Studio.
+   * The test copy file a Studio process has open: the one on its command line, or its copy's by pid. Null for any other Studio.
    * @param {string} machine @param {{pid?: number, file?: string|null, placeId?: number|null}} p @returns {string|null}
    */
   const copyFileOf = (machine, p) => {
@@ -896,11 +703,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   function noteUntracked(machine, procs) {
     const mine = list().filter((c) => c.machine === machine && c.file);
     const making = startingOn(machine).filter((s) => s.file);
-    const warmPids = warmPidsOn(machine);
-    const openingWarmPids = startingWarmPidsOn(machine);
     const stray = procs.filter((p) => isTestCopyFile(p.file)
-      && !warmPids.has(p.pid)
-      && !openingWarmPids.has(p.pid)
       && !mine.some((c) => sameFile(c.file, /** @type {string} */ (p.file)) || (c.pid != null && c.pid === p.pid))
       && !making.some((s) => sameFile(/** @type {string} */ (s.file), /** @type {string} */ (p.file)))
       && !launcher.isStarting?.(machine, /** @type {string} */ (p.file)));
@@ -1001,10 +804,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
           const procs = await reach.host.listStudioProcesses();
           if (TEST_COPIES_COUNT_UNTRACKED_PROCESSES) noteUntracked(machine, procs);
           // A test's server and clients name the copy's file too: they are counted as its test (testSlots), never as copies.
-          const warmPids = warmPidsOn(machine);
-          const openingWarmPids = startingWarmPidsOn(machine);
           const running = procs.filter((p) => {
-            const file = isPlayProcess(p) || warmPids.has(p.pid) || openingWarmPids.has(p.pid) ? null : copyFileOf(machine, p);
+            const file = isPlayProcess(p) ? null : copyFileOf(machine, p);
             return file && !mine.some((s) => s.file && sameFile(s.file, file));
           }).length;
           const other = Math.min(running, untracked.get(machine) ?? 0);
@@ -1209,14 +1010,11 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         if (got && 'slot' in got) {
           const { slot } = got;
           const { machine } = slot;
-          const kept = warmOn(machine).length + comingOn(machine).length;
-          void trimWarm(machine, warmRoom(machine), 'Blender needs its room');
           return {
             machine, slots: slot.slots,
             release: () => {
               if (!blenders.delete(slot)) return;
               wake();
-              if (kept) startEmpty(machine);
             },
           };
         }
@@ -1493,41 +1291,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       // Time spent waiting for room comes off the default connect wait, so
       // the call still answers before the agent's client gives up.
       const waitSeconds = args.wait_seconds != null ? args.wait_seconds : waited > 0 && !detached ? Math.max(0, Math.round((STUDIO_LAUNCH_WAIT_MS - waited) / SECOND)) : null;
-      /** @type {import('../launch/launcher.js').Answer|null} */
-      let opened = null;
-      // testCopies.keepStudioOpen: the new copy's file opens in an empty Studio kept on its home screen here.
-      const warm = typeof launcher.openInWarmWindow === 'function' ? await takeEmpty(machine) : null;
-      if (slot) slot.choosing = true;
-      if (warm) {
-        if (slot) slot.warmPid = warm.pid;
-        // A multiplayer test's server and players need the memory other kept Studios hold.
-        await trimWarm(machine, warmRoom(machine, slot?.extra ?? 0), 'making room for a test copy');
-        const reused = await launcher.openInWarmWindow({ machine, file, testCopy: true }, warm, { ...(onLaunched ? { onLaunched } : {}) });
-        if (reused.ok) {
-          opened = reused;
-          activity.decide({
-            rule: 'testCopies.keepStudioOpen', action: 'other', machine, studio: opened.target_studio_id,
-            summary: `Opened ${baseName(file)} in the empty Studio kept open on '${machine}' (pid ${warm.pid}); no new Studio started for it`,
-            detail: { pid: warm.pid, window: warm.windowId, target: opened.target_studio_id },
-          });
-        } else {
-          if (slot) slot.warmPid = null;
-          if (reused.warmFailed || reused.signed_out) {
-            const ended = await evictWarm(warm, reused.warmFailed ? `it did not open ${baseName(file)} (${reused.message}); a new Studio starts instead` : 'Studio is signed out there', undefined, reused.tookFile);
-            if (!ended.ok && !ended.left) activity.event({ type: 'test-copy', machine, message: ended.error ?? '' });
-          } else {
-            warmPool.push(warm);
-            launcher.noteWarmStartPage?.(warm);
-          }
-          if (!reused.warmFailed) { opened = reused; onLaunched?.(); }
-        }
-      }
-      if (!opened) {
-        await trimWarm(machine, warmRoom(machine, slot?.extra ?? 0), 'making room for a test copy');
-        // Room.beforeLaunch: run_playtest takes its launch turn only now; building, delivering and the save ran outside it.
-        if (beforeLaunch) await beforeLaunch(machine);
-        opened = await launcher.open({ machine, file, ...(waitSeconds != null ? { wait_seconds: waitSeconds } : {}) }, { testCopy: true, ...(onLaunched ? { onLaunched } : {}), ...(wanted ? { wanted } : {}) });
-      }
+      // Room.beforeLaunch: run_playtest takes its launch turn only now; building, delivering and the save ran outside it.
+      if (beforeLaunch) await beforeLaunch(machine);
+      const opened = await launcher.open({ machine, file, ...(waitSeconds != null ? { wait_seconds: waitSeconds } : {}) }, { testCopy: true, ...(onLaunched ? { onLaunched } : {}), ...(wanted ? { wanted } : {}) });
       value.opened = opened;
       if (!opened.ok) Object.assign(value, { ok: false }, opened.fault ? { fault: opened.fault } : {});
       // The slot's opening time (the pipeline log's slot lines): from making it to its window connecting (or not).
@@ -2079,7 +1845,6 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const summary = `closed ${baseName(copy.file)}${copy.purpose ? ` ("${copy.purpose}")` : ''} (pid ${proc.pid})${why ? `: ${why}` : ''}`;
     if (reason) activity.decide({ ...reason, action: 'close', machine: copy.machine, studio: id, summary });
     else activity.event({ type: 'test-copy', machine: copy.machine, studio: id, message: summary });
-    startEmpty(copy.machine);
     return { ok: true, target_studio_id: id, closed: true, pid: proc.pid };
   }
 
@@ -2149,7 +1914,6 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const listedFiles = [];
     /** @type {Set<number>} */
     const listedPids = new Set();
-    const present = new Set((listedStudios || []).map((s) => s.target_studio_id));
     for (const s of listedStudios || []) {
       const copy = testCopyOf(s.target_studio_id);
       if (!copy) continue;
@@ -2158,35 +1922,6 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       listedFiles.push(copy.file);
       if (copy.pid != null) listedPids.add(copy.pid);
     }
-
-    // testCopies.keepStudioOpen: kept Studios stay until the setting or the machine's mode changes, its test copies at
-    // once are lowered, Studio signs out there, or the window is gone.
-    for (const machine of listedMachines ?? []) await settleUnknown(machine).catch((e) => activity.event({ type: 'test-copy', machine, keptStudio: true, message: `could not look at the empty Studios on '${machine}' again: ${errorText(e)}` }));
-    for (const warm of [...warmPool]) {
-      const { machine } = warm;
-      if (listedMachines?.has(machine)) {
-        if (present.has(warm.windowId)) delete warm.missingSince;
-        else if ((listedAt ?? t) > warm.parkedAt) {
-          warm.missingSince ??= t;
-          const alive = await stillRuns({ machine, file: warm.processFile, pid: warm.pid });
-          if (alive === false) {
-            dropWarm(warm);
-            launcher.homeScreenDone?.(machine, warm.pid, 'closed there, or it quit');
-            activity.event({ type: 'test-copy', machine, studio: warm.windowId, keptStudio: true, message: `the empty Studio kept open on '${machine}' (pid ${warm.pid}) is gone: it was closed there, or it quit` });
-            continue;
-          }
-          if (t - warm.missingSince >= TEST_COPIES_STRAY_CLOSE_MINUTES * MINUTE) { closed.push(await evictWarm(warm, 'its window left the Studio list')); continue; }
-        }
-      }
-      const why = !keepOpen(machine) ? 'Keep an empty Studio open is off' : !playtestsAllowed(machine) ? 'the machine takes no playtests now' : outOfPool(machine) ? 'the machine is out of the playtest pool' : signIn?.problem(machine) ? 'Studio is signed out there' : memoryFull(machine) !== null ? `the machine's memory is full (${memoryFull(machine)}%)` : null;
-      if (why) closed.push(await evictWarm(warm, why));
-    }
-    for (const [machine, count] of [...waitingForMemory]) {
-      if (memoryFull(machine) !== null) continue;
-      waitingForMemory.delete(machine);
-      for (let i = 0; i < count; i++) startEmpty(machine); // each looks at the room left itself
-    }
-    for (const machine of new Set(warmPool.map((w) => w.machine))) await trimWarm(machine, warmRoom(machine), 'more Studios are open than its test copies at once');
 
     // Unresponsive: its agent can't use it, and it holds memory.
     const stuckMs = TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES * MINUTE;
@@ -2233,11 +1968,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       try { procs = await reach.host.listStudioProcesses(); } catch { continue; }
       if (TEST_COPIES_COUNT_UNTRACKED_PROCESSES) noteUntracked(machine, procs);
       const seen = new Set();
-      const warmPids = warmPidsOn(machine);
-      const openingWarmPids = startingWarmPidsOn(machine);
       for (const proc of procs) {
         const file = copyFileOf(machine, proc);
-        if (!file || listedFiles.some((f) => sameFile(f, file)) || listedPids.has(proc.pid) || warmPids.has(proc.pid) || openingWarmPids.has(proc.pid)) continue;
+        if (!file || listedFiles.some((f) => sameFile(f, file)) || listedPids.has(proc.pid)) continue;
         if (TEST_COPIES_SPARE_STARTING_WINDOWS && launcher.isStarting(machine, file)) continue;
         const key = `${machine}:${proc.pid}`;
         seen.add(key);
@@ -2430,9 +2163,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   }
 
   return {
-    open, openForAgent, carryOnTickets, stopTickets, saveFirst, build, testCopyOf, syncCopy, closeCopy, warmWindowOf, closeWarmWindow, closeAllWarm,
-    warmWindows: () => warmPool.map((w) => ({ ...w })),
-    emptyStudiosHeld,
+    open, openForAgent, carryOnTickets, stopTickets, saveFirst, build, testCopyOf, syncCopy, closeCopy,
     /** How long a machine's last test copies took from being made to their window connecting, newest first; connected: false: it had not after that long. @param {string} machine */
     recentOpenings: (machine) => (openings.get(machine) ?? []).map((o) => ({ ...o })),
     whileReopening, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, launchingFor, byTarget, openCount, downloadPlace: download,

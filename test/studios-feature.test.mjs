@@ -397,8 +397,8 @@ test('two empty Studios left open from before never hide which window a new empt
 
 test('STUDIO_LAUNCH_START_PAGE_SETTLE_MS: startPageWindow finds a window listed since a launch that keeps answering "Place is not open"', async () => {
   const pc = fakeBackend('pc', [{ id: 'old', noPlaceOpen: true }, { id: 'harbor', name: 'Hollow Game', place: place(111, 'Hollow Game') }]);
-  // 70 is the launch; 71 is another home screen that came up later: a person's, or an empty one kept for a test copy.
-  const s = setup([pc], { deps: { listStudioProcesses: async () => [{ pid: 70, age: 5 }, { pid: 71, age: 5 }], hooks: { openedAs: (id) => ({ 'pc:sp': { launched: true, homeScreen: true, pid: 70 }, 'pc:other': { launched: true, homeScreen: true, pid: 71 } })[id] ?? null } } });
+  // 70 is the launch; 71 is another home screen that came up later (e.g. opened by a person).
+  const s = setup([pc], { deps: { listStudioProcesses: async () => [{ pid: 70, age: 5 }, { pid: 71, age: 5 }], hooks: { openedAs: (id) => ({ 'pc:sp': { launched: true, pid: 70 }, 'pc:other': { launched: true, pid: 71 } })[id] ?? null } } });
   await s.list();
   await s.clock.advance(1000);
   const launchedAt = s.clock.now();
@@ -417,19 +417,6 @@ test('STUDIO_LAUNCH_START_PAGE_SETTLE_MS: startPageWindow finds a window listed 
   assert.equal(s.studios.ownerOf('pc:old'), 'startPage');
   assert.equal(s.studios.ownerOf('pc:harbor'), 'user');
   assert.equal(s.studios.ownerOf('pc:nope'), 'unknown');
-});
-
-test('snapshot: an empty Studio waiting for the next test copy is prewarmed, from its start on; one a person opened, or opened a place in, is not', async () => {
-  const pc = fakeBackend('pc', [{ id: 'waiting', noPlaceOpen: true }, { id: 'mine', name: 'Hollow Game', place: place(111, 'Hollow Game') }, { id: 'starting', noPlaceOpen: true }]);
-  /** @type {Record<string, *>} */
-  const opened = { 'pc:waiting': { launched: true, homeScreen: true, pid: 70 }, 'pc:mine': { launched: true, homeScreen: true, pid: 71 } };
-  let known = true;
-  const s = setup([pc], { deps: { listStudioProcesses: async () => [{ pid: 70, age: 5 }, { pid: 71, age: 5 }, { pid: 72, age: 5 }], hooks: { openedAs: (id) => opened[id] ?? null, isPrewarmed: (machine, pid) => known && machine === 'pc' && pid === 72 } } });
-  await s.list();
-  const prewarmed = () => s.studios.snapshot().filter((r) => r.prewarmed).map((r) => r.target_studio_id).sort();
-  assert.deepEqual(prewarmed(), ['pc:starting', 'pc:waiting']);
-  known = false;
-  assert.deepEqual(prewarmed(), ['pc:waiting'], 'a home screen the gateway did not start is a plain Studio window');
 });
 
 test('a test copy with no place of its own (PlaceId 0) is named by its project, else its source place, never "Unidentified Studio"', async () => {

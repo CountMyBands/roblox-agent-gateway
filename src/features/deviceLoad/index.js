@@ -6,8 +6,7 @@
 // within health.inUse.minutes, or its graphics card is past health.inUse.gpuPercent (a game, a playtest, a render). A
 // Blender job goes to a machine that is neither first (features/blender/pick.js).
 // A test copy goes to an overloaded one last of the machines playtests.order has in the same place (router.overloaded).
-// No playtest or job is held back for it. Only empty Studios waiting for a test copy are: none while the memory is
-// full (memoryFull; testCopies.keepStudioOpen).
+// No playtest or job is held back for it.
 import { createLoadMeter } from '../../machines/load.js';
 import { HEALTH_LOAD_STALE_MS, HEALTH_STATUS_CHECK_EVERY_MS } from '../../constants/health.js';
 
@@ -96,11 +95,6 @@ export function createFeature({ rules, router, now = Date.now, deps }) {
       const full = [r.cpu.over && `processor ${cpuPercent}%`, r.memory.over && `memory ${memoryPercent}%`].filter(Boolean);
       const since = Math.min(...[r.cpu, r.memory].filter((g) => g.over).map((g) => g.since ?? r.at));
       return { cpuPercent, memoryPercent, gpuPercent, inUse, at: new Date(r.at).toISOString(), overloaded: full.length ? { since: new Date(since).toISOString(), what: full.join(', ') } : null };
-    },
-    /** How full a machine's memory is while it counts as full (health.overload.memoryPercent), or null: it is not, or it has said nothing lately. @param {string} machine @returns {number|null} */
-    memoryFull(machine) {
-      const r = readings.get(machine);
-      return r?.memory.over && now() - r.at <= HEALTH_LOAD_STALE_MS ? r.load.memoryPercent : null;
     },
     start() {
       if (timer) return;

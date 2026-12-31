@@ -164,11 +164,6 @@ export class FakeStudios {
     return this.onOpenInStartPage(fullId, spec);
   }
 
-  /** Whether this fake Studio's open_place works on a Start Page window. */
-  opensInStartPage() {
-    return Boolean(this.onOpenInStartPage);
-  }
-
   /** Every machine's windows, as the router lists them. @param {string[]} machines */
   async listAll(machines) {
     /** @type {{target_studio_id: string, name: string}[]} */

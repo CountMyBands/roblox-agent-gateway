@@ -28,9 +28,9 @@ import { createRegistry } from '../rules/catalog/index.js';
 import { RuleStore } from '../rules/store.js';
 import { Activity } from './activity.js';
 import { createCallHistory } from './history.js';
-import { createActivityLog, isDeviceEntry, isKeptStudioEntry, isRojoEntry } from './activityLog.js';
+import { createActivityLog, isDeviceEntry, isRojoEntry } from './activityLog.js';
 import { createPipelineLog } from './pipelineLog.js';
-import { DATA_DEVICE_ROUTES_FILE, DATA_LOGS_DEVICES_FILE, DATA_LOGS_DEVICES_MAX_BYTES, DATA_LOGS_KEPT_STUDIOS_FILE, DATA_LOGS_KEPT_STUDIOS_MAX_BYTES, DATA_LOGS_ROJO_SYNC_FILE, DATA_LOGS_ROJO_SYNC_MAX_BYTES } from '../constants/data.js';
+import { DATA_DEVICE_ROUTES_FILE, DATA_LOGS_DEVICES_FILE, DATA_LOGS_DEVICES_MAX_BYTES, DATA_LOGS_ROJO_SYNC_FILE, DATA_LOGS_ROJO_SYNC_MAX_BYTES } from '../constants/data.js';
 import { Backend } from '../machines/backend.js';
 import { createStudioMcpResolver } from '../machines/studioMcpPath.js';
 import { Router, machineBasics } from './router.js';
@@ -151,11 +151,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const rojoSyncLog = createActivityLog({ dataDir, file: DATA_LOGS_ROJO_SYNC_FILE, match: isRojoEntry, maxBytes: DATA_LOGS_ROJO_SYNC_MAX_BYTES });
   // Paired machines' links (every 'device'/'app-error' line and devices.* Decision): <data>/logs/devices.jsonl (DATA_LOGS_DEVICES_FILE).
   const deviceLog = createActivityLog({ dataDir, file: DATA_LOGS_DEVICES_FILE, match: isDeviceEntry, maxBytes: DATA_LOGS_DEVICES_MAX_BYTES });
-  // Studios kept open between test copies: <data>/logs/kept-studios.jsonl (DATA_LOGS_KEPT_STUDIOS_FILE).
-  const keptStudioLog = createActivityLog({ dataDir, file: DATA_LOGS_KEPT_STUDIOS_FILE, match: isKeptStudioEntry, maxBytes: DATA_LOGS_KEPT_STUDIOS_MAX_BYTES });
   // Problems with the gateway itself (Activity's Problems): what agents report, and every event marked serious.
   const problemStore = createProblemStore({ dataDir, ...(deps.now ? { now: deps.now } : {}) });
-  const activity = new Activity(rules, { history: createCallHistory({ dataDir }), logs: [rojoSyncLog, deviceLog, keptStudioLog, problemStore] });
+  const activity = new Activity(rules, { history: createCallHistory({ dataDir }), logs: [rojoSyncLog, deviceLog, problemStore] });
   if (problemStore.error) activity.event({ type: 'problems', message: problemStore.error.message, serious: problemStore.error.serious });
   const cacheDir = path.join(dataDir, 'cache');
   // Test copies' and run_playtest's measured steps (hub saves, downloads, slot holders, Play starts): <data>/logs/playtest-pipeline.jsonl (DATA_LOGS_PLAYTEST_PIPELINE_FILE).
@@ -359,8 +357,6 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       // A test copy that did not connect: read the machine's Studio account and MCP switch now (it turns it on on a playtest machine).
       onLaunchSettled: (record) => {
         scripted.machineHealth.launchSettled(record);
-        // A copy opened in a kept Studio: its window was last read as holding no place.
-        if (record.reusedWindow && record.targetStudioId) void S.probePlace(record.targetStudioId).catch(() => {});
         if (record.testCopy && (record.outcome === 'failed' || record.outcome === 'open_without_mcp') && !record.signedOut) void signIn.studioMcp.check(record.machine, { maxAgeMs: 0 });
       },
       mcpProblem: (machine) => signIn.studioMcp.problem(machine),
@@ -582,7 +578,6 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     // A copy launched whose window lists before its launch connects: that window is the copy (never a plain Studio).
     copyLaunching: (machine, file) => testCopies.copies.launchingFor(machine, file),
     openedAs: (fullId) => L.launcher.openedAs(fullId),
-    isPrewarmed: (machine, pid) => L.launcher.isPrewarmed(machine, pid),
     rojoProjectsOf: (fullId) => rojo.rojoProjectsOf(fullId),
   });
   // A pending update (APP_UPDATE_WAITS_FOR_PLAYTESTS) waits for every playtest going, not only run_playtest's.
@@ -701,8 +696,6 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       recordings: images.recordings,
       callFailed: (o) => { staleLinks.note(o); },
       linkStale: (machine) => staleLinks.isStale(machine),
-      // health.overload.memoryPercent: no empty Studio waits for a test copy there meanwhile.
-      memoryFull: (machine) => deviceLoad.memoryFull(machine),
       // DEVICES_UNANSWERED_SKIPS_PLAYTESTS: its app let a request time out and has not answered one since.
       hostUnanswered: (machine) => devices.unanswered(machine),
       // DEVICES_UPDATES_WAIT_FOR_TESTS: its app has an update ready and restarts when its playtests end.

@@ -182,21 +182,6 @@ test('machine levels (Alex 2026-12-07: "many of them overlap"; "for signed out t
   assert.equal(D.machineState({ ...base, enabled: false }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW }).sub, 'Off');
 });
 
-test('a prewarmed Studio sits under Tasks with its own name, not under Studio windows (Alex 2026-12-30: "label them so i know")', () => {
-  const map = sampleMap();
-  const home = { machine: 'win', name: null, place: null, project: null, kind: 'startPage', owner: 'startPage', noPlaceOpen: true, status: 'idle', inUse: false, rojo: [] };
-  map.studios.push({ ...home, id: 'win:warm', prewarmed: true }, { ...home, id: 'win:own' });
-  // The gateway groups windows with no place under no project.
-  map.machines.find((m) => m.id === 'win').projects.push({ key: null, name: null, rojo: [], studios: ['win:warm', 'win:own'], testCopies: [] });
-  const win = D.buildModel(map, NOW).columns[0];
-  const rows = (/** @type {string} */ name) => win.groups.find((g) => g.name === name)?.rows ?? [];
-  assert.deepEqual(rows('Tasks').map((r) => [r.id, r.name, r.from]), [['win:warm', 'Prewarmed Studio', 'Ready for the next test']]);
-  assert.deepEqual(rows('Studio windows').map((r) => r.id).sort(), ['win:dig', 'win:harbor', 'win:own']);
-  assert.equal(rows('Studio windows').find((r) => r.id === 'win:own').name, 'Studio Start Page', 'one a person opened is still a window');
-  assert.match(win.groups.find((g) => g.name === 'Tasks').count, /^0 /, 'no test yet: not counted');
-  assert.deepEqual(P.phoneRowLine(rows('Tasks')[0], 'Windows PC', D.rowLevel), { text: 'Ready for the next test' }, 'the same on a phone');
-});
-
 test('the model: hub first; each machine\'s Rojo projects, Studio windows and test copies as separate lists; a syncing project\'s wire runs to its window', () => {
   const m = D.buildModel(sampleMap(), NOW);
   assert.deepEqual(m.columns.map((c) => c.id), ['win', 'agent', 'igloo', 'mini'], 'the hub first, then the API order');
