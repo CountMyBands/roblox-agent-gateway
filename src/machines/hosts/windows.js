@@ -296,12 +296,13 @@ export function createWindowsHost({ run, env = process.env, home = os.homedir(),
       if (!extractResult(await powershell(psStopAll(pids))).ok) throw new Error(`processes ${pids.join(', ')} are still running after Stop-Process`);
     },
 
-    async writePlace(name, bytes) {
+    async writePlace(name, place) {
       checkPlaceName(name);
       const dir = path.join(localAppData(), PLACES_BELOW);
       await files.mkdir(dir, { recursive: true });
       const file = path.join(dir, name);
-      await files.writeFile(`${file}.part`, bytes);
+      if (Buffer.isBuffer(place)) await files.writeFile(`${file}.part`, place);
+      else await files.copyFile(place.file, `${file}.part`);
       await files.rename(`${file}.part`, file);
       return { path: file };
     },

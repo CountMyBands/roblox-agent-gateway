@@ -289,6 +289,9 @@ test('Mac on this Mac: test copies, captures and the Studio account are plain fi
     const written = await a.host.writePlace('harbor-20261204-120000.rbxl', Buffer.from('place'));
     assert.equal(written.path, path.join(home, '.rag', 'places', 'harbor-20261204-120000.rbxl'));
     assert.equal(fs.readFileSync(written.path, 'utf8'), 'place');
+    const copied = await a.host.writePlace('harbor-20261204-120001.rbxl', { file: written.path });
+    assert.equal(fs.readFileSync(copied.path, 'utf8'), 'place', 'from a file');
+    assert.equal(fs.existsSync(`${copied.path}.part`), false);
     assert.equal(fs.existsSync(`${written.path}.part`), false);
     fs.mkdirSync(path.join(home, 'Library', 'Roblox', 'tmp-capture-storage', 'mcp'), { recursive: true });
     fs.writeFileSync(path.join(home, 'Library', 'Roblox', 'tmp-capture-storage', 'mcp', 'v.mp4'), 'mp4');

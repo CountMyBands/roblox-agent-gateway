@@ -796,6 +796,20 @@ test('Sync from the panel takes the lease and answers the address; a second wind
   assert.equal(w.feature.leases.holderOf(w.harbor.id), null);
 });
 
+test('a plugin report makes the Studio list a fixed number of times, however many projects there are', async (t) => {
+  const w = await world(t);
+  let made = 0;
+  const snapshot = w.studios.snapshot.bind(w.studios);
+  w.studios.snapshot = () => { made++; return snapshot(); };
+  const report = async () => { made = 0; const { body } = await w.post('projects', w.plugin('s-harbor', { studioId: 'win:harbor' })); return { made, listed: body.projects.length }; };
+  await report(); // the window's first report also notes the window
+  const before = await report();
+  for (const name of ['Second', 'Third', 'Fourth']) w.feature.api.add({ projectPath: w.project(name.toLowerCase(), { name, servePlaceIds: [555] }) });
+  const after = await report();
+  assert.equal(after.listed, before.listed + 3);
+  assert.equal(after.made, before.made);
+});
+
 test('never a dead end (Alex 2026-12-06: "how tf do i use this it has no buttons"): a stale lease is Sync here; an old plugin, a refused one and Restart all say why', async (t) => {
   /** @type {string[]} */
   const restarted = [];

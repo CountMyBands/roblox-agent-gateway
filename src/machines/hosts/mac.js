@@ -280,12 +280,13 @@ export function createMacHost({ machine, run, home = os.homedir(), files = fs.pr
       if (!saidTrue(out)) throw new Error(notEnded(`processes ${pids.join(', ')}`, out));
     },
 
-    async writePlace(name, bytes) {
+    async writePlace(name, place) {
       checkPlaceName(name);
       const dir = local(PLACES_BELOW);
       await files.mkdir(dir, { recursive: true });
       const file = path.join(dir, name);
-      await files.writeFile(`${file}.part`, bytes);
+      if (Buffer.isBuffer(place)) await files.writeFile(`${file}.part`, place);
+      else await files.copyFile(place.file, `${file}.part`);
       await files.rename(`${file}.part`, file);
       return { path: file };
     },

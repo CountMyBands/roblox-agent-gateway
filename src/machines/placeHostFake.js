@@ -359,12 +359,12 @@ export class FakePlaceHost {
     return this.os === 'windows' ? 'C:\\Users\\tester\\AppData\\Local\\RAG\\places' : '/Users/tester/.rag/places';
   }
 
-  /** @param {string} name @param {Buffer} bytes */
-  async writePlace(name, bytes) {
+  /** @param {string} name @param {Buffer|{file: string}} place */
+  async writePlace(name, place) {
     this.#maybeFail('writePlace');
     if (!/^[A-Za-z0-9._-]+\.rbxlx?$/.test(name)) throw new Error(`not a place file name: ${name}`); // not-a-rule: regex character class
     const p = `${this.placesDir}${this.os === 'windows' ? '\\' : '/'}${name}`;
-    this.files.set(p, Buffer.from(bytes));
+    this.files.set(p, Buffer.isBuffer(place) ? Buffer.from(place) : await fs.promises.readFile(place.file));
     return { path: p };
   }
 

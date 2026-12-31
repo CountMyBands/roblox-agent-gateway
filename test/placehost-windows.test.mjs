@@ -399,6 +399,9 @@ test('Windows on this PC: test copies and captures are plain file reads and writ
     const written = await a.host.writePlace('harbor-20261204-120000.rbxl', Buffer.from('place'));
     assert.equal(written.path, path.join(dir, 'RAG', 'places', 'harbor-20261204-120000.rbxl'));
     assert.equal(fs.readFileSync(written.path, 'utf8'), 'place');
+    const copied = await a.host.writePlace('harbor-20261204-120001.rbxl', { file: written.path });
+    assert.equal(fs.readFileSync(copied.path, 'utf8'), 'place', 'from a file');
+    assert.equal(fs.existsSync(`${copied.path}.part`), false);
     assert.equal(fs.existsSync(`${written.path}.part`), false);
     fs.mkdirSync(path.join(dir, 'Roblox', 'tmp-capture-storage', 'mcp'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'Roblox', 'tmp-capture-storage', 'mcp', 'a.png'), 'png');
