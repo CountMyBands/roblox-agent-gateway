@@ -21,7 +21,7 @@ export function causeOf(record) {
   if (record.signedOut) return 'Studio there is signed out';
   if (record.startPage) return 'Studio there opens on its Start Page instead of the copy';
   if (/closed before its MCP connection came up/.test(String(record.message ?? ''))) return 'Studio closes before it connects (a crash or a dialog)';
-  return "they never show up in Studio MCP: Studio's MCP server may be off for the signed-in account, or a dialog is open there";
+  return "they never show up in Studio MCP: Studio's MCP server may be off for the signed-in account, a dialog may be open there, or a stuck StudioMCP process holds its port (end it there, or restart that computer)";
 }
 
 /**
