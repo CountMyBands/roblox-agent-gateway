@@ -380,6 +380,21 @@ test('a Studio with no window left that shows what it has open, by its title or 
   }
 });
 
+test('two empty Studios left open from before never hide which window a new empty Studio has', async () => {
+  const pc = fakeBackend('pc', [{ id: 'old1', noPlaceOpen: true }, { id: 'old2', noPlaceOpen: true }]);
+  const procs = [{ pid: 61, age: 3000 }, { pid: 62, age: 2990 }];
+  const s = setup([pc], { deps: { listStudioProcesses: async () => procs.map((p) => ({ ...p })) } });
+  await s.list();
+  await s.clock.advance(600_000);
+  for (const p of procs) p.age += 600;
+  procs.push({ pid: 63, age: 20 });
+  assert.equal(await s.studios.startPageWindowOfProcess('pc', 63), null, 'its window is not listed yet');
+  pc.studios.push({ ...pc.studios[0], id: 'new' });
+  await s.list();
+  assert.equal(await s.studios.startPageWindowOfProcess('pc', 63), 'pc:new');
+  assert.equal(await s.studios.startPageWindowOfProcess('pc', 61), null, 'which old one is which stays unknown');
+});
+
 test('STUDIO_LAUNCH_START_PAGE_SETTLE_MS: startPageWindow finds a window listed since a launch that keeps answering "Place is not open"', async () => {
   const pc = fakeBackend('pc', [{ id: 'old', noPlaceOpen: true }, { id: 'harbor', name: 'Hollow Game', place: place(111, 'Hollow Game') }]);
   // 70 is the launch; 71 is another home screen that came up later: a person's, or an empty one kept for a test copy.

@@ -177,8 +177,19 @@ test('an empty Studio left open does not keep the next ones from being told apar
   assert.deepEqual(pids([win('left', 3900), win('new', 10)], [proc(501, 3942), proc(502, 20)]), [501, 502]);
   assert.deepEqual(pids([win('new', 10), win('left', 3900)], [proc(502, 20), proc(501, 3942)]), [502, 501], 'in any order');
   assert.deepEqual(pids([win('a', 900), win('b', 600), win('c', 10)], [proc(501, 910), proc(502, 610), proc(503, 20)]), [501, 502, 503], 'one after another');
-  // Two older ones that could each be either stay unnamed, and so does a new one that could be theirs.
-  assert.deepEqual(pids([win('a', 600), win('b', 600), win('c', 10)], [proc(501, 910), proc(502, 905), proc(503, 20)]), [null, null, null]);
+  // Two older ones that could each be either stay unnamed, but those two processes are theirs: the new one is told by what is left.
+  const twoOld = [proc(501, 910), proc(502, 905)];
+  assert.deepEqual(pids([win('a', 600), win('b', 600), win('c', 10)], [...twoOld, proc(503, 20)]), [null, null, 503]);
+  assert.deepEqual(pids([win('c', 10), win('b', 600), win('a', 600)], [proc(503, 20), ...twoOld]), [503, null, null], 'in any order');
+  assert.deepEqual(pids([win('a', 600), win('b', 600), win('c', 100), win('d', 10)], [...twoOld, proc(503, 110), proc(504, 20)]), [null, null, 503, 504], 'and the next one after it');
+  // Before the new one's window is listed, its process is nobody's.
+  assert.deepEqual(pids([win('a', 600), win('b', 600)], [...twoOld, proc(503, 20)]), [null, null]);
+  // One of the two old ones has no window (its tool link never came back): the new window may be that one.
+  assert.deepEqual(pids([win('a', 600), win('c', 10)], [...twoOld, proc(503, 20)]), [null, null]);
+  // More windows than processes they can be: something is not listed, so nothing is worked out from them.
+  assert.deepEqual(pids([win('a', 600), win('b', 600), win('b2', 600), win('c', 10)], [...twoOld, proc(503, 20)]), [null, null, null, null]);
+  // A Studio whose place never opened may be any of these windows: again no working out.
+  assert.deepEqual(pids([win('a', 600), win('b', 600), win('c', 10)], [proc(500, 950, { placeId: 111 }), ...twoOld, proc(503, 20)]), [null, null, null]);
   // Two windows that could only be the same process: neither is it for sure.
   assert.deepEqual(pids([win('a', 600), win('b', 500), win('c', 10)], [proc(501, 910), proc(502, 20)]), [null, null, null]);
   // A Studio whose place never opened is on its Start Page too, and any of these windows may be it: no working out from the others.
