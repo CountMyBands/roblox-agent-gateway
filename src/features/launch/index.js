@@ -18,8 +18,8 @@ import { createCloser } from './closer.js';
 import { createRestarter } from './restart.js';
 import { createUserActions } from './userActions.js';
 import { createPublisher } from './publish.js';
-import { createBaselines } from './unsaved.js';
-import { createStudioAccess } from './studios.js';
+import { SAVED, createBaselines } from './unsaved.js';
+import { createStudioAccess, saveStatus } from './studios.js';
 import { createModeGuard } from './observe.js';
 import { placeHostResolver } from '../../machines/placeHost.js';
 import { STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAUNCH_WAIT_MS, STUDIO_UNDO_BASELINE_WAIT_MS } from '../../constants/launches.js';
@@ -45,6 +45,7 @@ import { STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAU
  * @property {(fullId: string) => {state: string, label?: string}|null} [playtestHolder]  the playtests feature
  * @property {(machine: string, since: number, pid: number) => Promise<string|null>} [startPageOf]  the studios feature: that Studio process's window, first listed after `since`, when it sits on the Start Page
  * @property {(machine: string, pid: number) => Promise<string|null>} [startPageWindowOf]  the studios feature: that Studio process's window when it sits on its Start Page
+ * @property {(fullId: string) => boolean} [stillOpen]  the studios feature: that window is still open, as far as its machine's list says
  * @property {(machine: string) => string|null} [mcpProblem]  the MCP-setting watch's sentence while Studio's MCP server is off there
  * @property {(record: import('./launcher.js').LaunchRecord) => void} [onLaunchSettled]  every launch that settled (copies-not-connecting alert, MCP-setting check)
  * @property {(fullId: string) => string|null} [windowName]  the studios feature's place name for a window (the window buttons' answers)
@@ -126,6 +127,7 @@ export function createFeature(ctx) {
     exampleMachine,
     processOf: deps.processOf ?? null,
     openPlaceMachines: () => router.openPlaceMachines?.() ?? [],
+    ...(deps.stillOpen ? { stillOpen: deps.stillOpen } : {}),
   });
   baselines = createBaselines({ studios, launcher, activity });
   const closer = createCloser({ rules, activity, studios, launcher, hostFor, guard, testCopies: () => testCopies, playtestHolder: deps.playtestHolder, now, exampleMachine, processOf: deps.processOf ?? null, onClosed: windowClosed });
@@ -225,6 +227,8 @@ export function createFeature(ctx) {
     attach(o) { testCopies = o.testCopies; },
     /** Ends a window the gateway opened and opens the same place or copy again (restart.js), for the person's Restart; never the user's own or an unsaved one. @param {string} fullId @param {{why?: string, discardUnsaved?: boolean, userClick?: boolean}} [o] */
     restart(fullId, o) { return restarter.restart(fullId, o); },
+    /** An agent's save_place answered: close_studio takes the window for saved until something changes in it. @param {string} fullId @param {ToolResult} result */
+    async placeSaved(fullId, result) { if (SAVED.has(saveStatus(result))) await baselines?.saved(fullId); },
     /** For other features: run housekeeping in a window without it counting as the user's edits. @template T @param {string} fullId @param {() => Promise<T>} task */
     keepingUndoBaseline(fullId, task) { return /** @type {ReturnType<typeof createBaselines>} */ (baselines).keeping(fullId, task); },
     stop() { launcher.shutdown(); },

@@ -633,7 +633,9 @@ export const STUDIO_LAUNCH_RECORD_TTL_MS = 24 * 60 * 60 * 1000;
 /**
  * Most launch records kept in launches.json.
  *
- * Why: Caps the file even on a day of many launches; the newest are the ones that matter.
+ * Why: Caps the file even on a day of many launches; the newest are the ones that matter. A launch whose window is still
+ * open does not count and is never dropped: 300 launches can pass in under two hours, and the gateway then took windows it
+ * had opened itself for the user's own and could not close them (2026-12-31).
  * v2: lib/place-launcher.js:50, 106 (RECORD_LIMIT)
  * Applies to: open_place, close_studio
  */
@@ -718,10 +720,20 @@ export const STUDIO_LAUNCH_NEVER_OPEN_TWICE_TEXT = "Studio is starting {place} o
 export const STUDIO_CLOSE_UNSAVED_CHECK = true;
 
 /**
+ * An undo step Studio names for an agent's tool call: each has its own number, so the same name is the same step.
+ *
+ * Why: After save_place, close_studio takes a window for saved while this is still its last undo step (a screenshot leaves
+ * one too, 2026-12-30). A step a person makes ("Move") is named alike every time: a second one could not be told from
+ * the saved one, so a window whose last step is a person's is asked about as before.
+ * Applies to: close_studio
+ */
+export const STUDIO_CLOSE_AGENT_STEP_PATTERN = '^Assistant \\d+$';
+
+/**
  * What agents are told when STUDIO_CLOSE_UNSAVED_CHECK acts; {placeholders} are filled in at runtime.
  * Was the agentText of the rule studio.close.unsavedCheck.
  */
-export const STUDIO_CLOSE_UNSAVED_CHECK_TEXT = 'Not closed: {why}. Closing ends the Studio process without saving. Ask the user to save or publish it (or to close it themselves). Pass discard_unsaved: true only if the user said to throw the changes away.';
+export const STUDIO_CLOSE_UNSAVED_CHECK_TEXT = 'Not closed: {why}. Closing ends the Studio process without saving. If only you changed it, save it with save_place, then close it at once. Otherwise ask the user to save or publish it (or to close it themselves). Pass discard_unsaved: true only if the user said to throw the changes away.';
 
 // ------------------------------------------------------------ reaching a machine's OS (place hosts)
 // What src/machines/hosts/ runs on a machine for what Studio MCP cannot do:

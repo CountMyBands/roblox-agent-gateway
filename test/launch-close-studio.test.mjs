@@ -3,6 +3,9 @@
 // unless discard_unsaved, and test copies through the test-copies feature.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { STUDIO_LAUNCH_RECORD_LIMIT, STUDIO_LAUNCH_RECORD_TTL_MS } from '../src/constants/launches.js';
 import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { createFeature as createLaunch } from '../src/features/launch/index.js';
 import { assessUnsaved, undoStep } from '../src/features/launch/unsaved.js';
@@ -11,9 +14,10 @@ import { parseStudioState, placeIdInName } from '../src/features/launch/studios.
 
 async function setup(o = {}) {
   const w = await createFakeWorld(o);
+  if (o.launches) fs.writeFileSync(path.join(w.dataDir, 'launches.json'), JSON.stringify({ version: 1, records: o.launches(w.clock.now()) }));
   w.router.mode = o.mode ?? 'full'; // these tests are about what the gateway does in full mode; observe mode: test/testcopies-observe.test.mjs
   const holders = new Map();
-  const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, sleep: w.clock.sleep, findUniverse: async (id) => id, playtestHolder: (id) => holders.get(id) ?? null } });
+  const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, sleep: w.clock.sleep, findUniverse: async (id) => id, playtestHolder: (id) => holders.get(id) ?? null, ...(o.stillOpen ? { stillOpen: o.stillOpen } : {}) } });
   const tool = (name) => launch.tools.find((t) => t.name === name);
   const close = async (args) => (await tool('close_studio').handler(args)).structuredContent;
   const open = async (args) => (await tool('open_place').handler(args)).structuredContent;
@@ -65,6 +69,94 @@ test('a window the gateway opened: nothing edited since its baseline closes; an 
   assert.equal(ok.opened_by_gateway, true);
   assert.equal(ok.unsaved_work, 'none');
   assert.equal(s.launch.launcher.openedAs(opened.target_studio_id).outcome, 'closed');
+});
+
+test('a window the gateway opened stays its own while it is open, however many launches came after it (the user 2026-12-31)', async () => {
+  const launch = (id, launchedAt, outcome, placeId) => ({ key: `win:${placeId}`, machine: 'win', place: { place_id: placeId }, launched: true, pid: null, launchedAt, outcome, outcomeAt: launchedAt, targetStudioId: `win:${id}`, undoBaseline: '' });
+  const HOUR = 3_600_000;
+  const open = new Set(['win:recent', 'win:old']);
+  const s = await setup({
+    stillOpen: (id) => open.has(id),
+    launches: (now) => [
+      launch('old', now - STUDIO_LAUNCH_RECORD_TTL_MS - HOUR, 'connected', 11), launch('oldgone', now - STUDIO_LAUNCH_RECORD_TTL_MS - HOUR, 'connected', 12),
+      launch('recent', now - 3 * HOUR, 'connected', 13), launch('closed', now - 3 * HOUR, 'closed', 14),
+      ...Array.from({ length: STUDIO_LAUNCH_RECORD_LIMIT }, (_, i) => launch(`n${i}`, now - 2 * HOUR + i, 'closed', 100 + i)),
+    ],
+  });
+  for (const [id, placeId] of [['old', 11], ['oldgone', 12], ['recent', 13]]) {
+    s.studios.add('win', { id, name: `Hollow (placeId: ${placeId})`, placeId });
+    s.hosts.get('win').addProcess({ placeId }, 600);
+  }
+  await s.open({ machine: 'win', place_id: 5 }); // one more launch: the list is cut down as it is saved
+  await s.launch.launcher.flush();
+  const kept = JSON.parse(fs.readFileSync(path.join(s.dataDir, 'launches.json'), 'utf8')).records;
+  const ids = new Set(kept.map((r) => r.targetStudioId));
+  assert.deepEqual(['win:old', 'win:oldgone', 'win:recent', 'win:closed', 'win:n0', 'win:n1'].map((id) => ids.has(id)), [true, false, true, false, true, true]);
+  assert.equal(kept.length, STUDIO_LAUNCH_RECORD_LIMIT + 3, 'the finished ones up to the limit, the three open ones beside them');
+  assert.equal((await s.close({ target_studio_id: 'win:recent' })).closed, true);
+  assert.equal((await s.close({ target_studio_id: 'win:old' })).closed, true);
+  assert.equal((await s.close({ target_studio_id: 'win:oldgone' })).reason, 'not_opened_by_gateway');
+});
+
+/** An agent's save_place, as the router tells the launch feature of it. */
+const savePlace = (s, id, status = 'Saved') => s.launch.placeSaved(id, { content: [{ type: 'text', text: `${status}: said Studio.` }] });
+
+test('a window the gateway opened closes once its edits are saved, though its undo history stays (the user 2026-12-30)', async () => {
+  const s = await setup();
+  const o = await s.open({ machine: 'win', place_id: 5 });
+  const id = o.target_studio_id;
+  await s.launch.baselines.pending(id);
+  s.studios.get(id).undo = 'Assistant 85';
+  const before = await s.close({ target_studio_id: id });
+  assert.equal(before.reason, 'unsaved_changes');
+  assert.match(before.error, /save it with save_place, then close it/);
+  assert.equal(s.studios.saved.length, 0, 'closing saves nothing of its own accord');
+
+  // A save that did not go through changes nothing.
+  for (const status of ['Failed', 'Busy', 'NeedsUserAction']) {
+    await savePlace(s, id, status);
+    assert.equal((await s.close({ target_studio_id: id })).reason, 'unsaved_changes', status);
+  }
+  await savePlace(s, id);
+  // A screenshot leaves an undo step: it can't be told from an edit, so it takes one more save, which finds nothing to do.
+  s.studios.get(id).undo = 'Assistant 87';
+  assert.equal((await s.close({ target_studio_id: id })).reason, 'unsaved_changes');
+  assert.equal(s.studios.saved.length, 0);
+  await savePlace(s, id, 'NotNeeded');
+  s.studios.get(id).saveStatus = 'NotNeeded';
+  const r = await s.close({ target_studio_id: id });
+  assert.equal(r.closed, true, JSON.stringify(r));
+  assert.equal(r.unsaved_work, 'none');
+});
+
+test("a person's own edits after or under a save are as safe as before", async () => {
+  const s = await setup();
+  const id = (await s.open({ machine: 'win', place_id: 5 })).target_studio_id;
+  await s.launch.baselines.pending(id);
+  // Their step is named alike each time: a second Move could not be told from the saved one.
+  s.studios.get(id).undo = 'Move';
+  await savePlace(s, id);
+  assert.equal((await s.close({ target_studio_id: id })).reason, 'unsaved_changes');
+  // Edited after the save.
+  s.studios.get(id).undo = 'Assistant 3';
+  await savePlace(s, id);
+  s.studios.get(id).undo = 'Move';
+  assert.equal((await s.close({ target_studio_id: id })).reason, 'unsaved_changes');
+  // Saved over a step of theirs, then undone back to the agent's: that is not what was saved.
+  await savePlace(s, id);
+  s.studios.get(id).undo = 'Assistant 3';
+  assert.equal((await s.close({ target_studio_id: id })).reason, 'unsaved_changes');
+  assert.equal(s.studios.saved.length, 0);
+  // Studio could not say that everything is saved.
+  await savePlace(s, id);
+  s.studios.get(id).saveStatus = 'NeedsUserAction';
+  assert.equal((await s.close({ target_studio_id: id })).reason, 'unsaved_changes');
+
+  // Their own window is never judged by a save.
+  s.studios.add('win', { id: 'mine', name: 'Hollow (placeId: 6)', placeId: 6, undo: 'Assistant 4' });
+  s.hosts.get('win').addProcess({ placeId: 6 }, 600);
+  await savePlace(s, 'win:mine');
+  assert.equal((await s.close({ target_studio_id: 'win:mine', user_studio: true })).reason, 'unsaved_changes');
 });
 
 test('Team Create edits are already saved; other edits are always refused (STUDIO_CLOSE_UNSAVED_CHECK)', async () => {

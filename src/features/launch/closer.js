@@ -16,7 +16,7 @@
 // Every answer says which held (unsaved_work), so nobody guesses whether
 // something was lost.
 // v2: lib/studio-closer.js (createStudioCloser).
-import { assessUnsaved } from './unsaved.js';
+import { assessUnsaved, isSaved } from './unsaved.js';
 import { claimsProcess, emptyStudio, launchedProcess } from './processMatch.js';
 import { fill, errorText } from '../../core/text.js';
 import { refusalFault } from '../../core/fault.js';
@@ -154,7 +154,9 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     // On its Start Page, whoever opened it: Studio itself says no place is open, so nothing can be lost.
     const emptyStartPage = 'error' in asked && NO_PLACE_OPEN.test(String(asked.error));
     const editRead = state || (ours && opened?.startPage) ? asked : { error: 'its mode could not be read (it may be unresponsive or not connected)' };
-    const assessed = emptyStartPage ? { unsaved: 'none', why: 'it is on the Start Page with no place open' } : assessUnsaved(editRead, ours ? opened?.undoBaseline ?? null : null);
+    let assessed = emptyStartPage ? { unsaved: 'none', why: 'it is on the Start Page with no place open' } : assessUnsaved(editRead, ours ? opened?.undoBaseline ?? null : null);
+    // Edited, and saved since: nothing is lost.
+    if (assessed.unsaved === 'edited' && args.discard_unsaved !== true && await isSaved(id, editRead, opened?.savedStep, studios)) assessed = { unsaved: 'none' };
     const risky = assessed.unsaved === 'edited' || assessed.unsaved === 'unknown';
     if (risky && args.discard_unsaved !== true) { // STUDIO_CLOSE_UNSAVED_CHECK
       return refuse(id, 'unsaved_changes', { constant: 'launches.STUDIO_CLOSE_UNSAVED_CHECK', summary: `Refused to close ${id}: ${assessed.unsaved} unsaved work`, detail: { why: assessed.why } }, { unsaved_work: assessed.unsaved, ...(assessed.lastChange ? { last_change: assessed.lastChange } : {}) });

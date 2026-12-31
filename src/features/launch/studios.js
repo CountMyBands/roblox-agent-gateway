@@ -50,6 +50,8 @@ return HttpService:JSONEncode({
 `;
 
 const SAVE_STATUSES = /^(Saved|NotNeeded|NeedsUserAction|Busy|Failed)\b/;
+/** What a save_place answer says became of the save, '' when it does not say. @param {import('../../core/text.js').ToolResult} result */
+export const saveStatus = (result) => (result.isError ? '' : String(/** @type {*} */ (result.structuredContent)?.status ?? SAVE_STATUSES.exec(textOf(result).trim())?.[1] ?? ''));
 
 /** get_studio_state answers in prose ("- Current Studio Mode: Play"). @param {string} text @returns {StudioMode|null} */
 export function parseStudioState(text) {
