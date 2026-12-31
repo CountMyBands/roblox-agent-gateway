@@ -40,8 +40,6 @@ import {
  * @property {(targetStudioId: string) => *} testCopyOf
  * @property {(targetStudioId: string, why?: string) => Promise<Record<string, *>>} closeCopy
  * @property {<T>(targetStudioId: string, reopen: () => Promise<T>) => Promise<T>} [whileReopening]  a restart ends a copy's window and opens its file again
- * @property {(targetStudioId: string) => *} [warmWindowOf]
- * @property {(targetStudioId: string, why?: string) => Promise<Record<string, *>>} [closeWarmWindow]
  * @property {(placeId: number) => Promise<{bytes: Buffer, via: string}>} [downloadPlace]  a place's latest saved version (the window panel's Publish)
  *
  * @typedef {{state: string, label?: string}} Holder  an agent's playtest turn on a window
@@ -131,10 +129,6 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     const observing = guard.blocked('close', { machine, studio: id, summary: `Did not close ${id}: observe mode` });
     if (observing) return reply({ ok: false, status: 'refused', reason: 'observe_mode', target_studio_id: id, closed: false, error: observing.forAgent(), fault: refusalFault(observing, observing.forAgent()) });
     if (testCopies()?.testCopyOf(id)) return closeTestCopy(id);
-    if (testCopies()?.warmWindowOf?.(id)) {
-      const result = await /** @type {TestCopiesForClose} */ (testCopies()).closeWarmWindow?.(id, 'close_studio');
-      if (result) return reply({ ...result, kind: 'test_copy', ...(result.ok ? { unsaved_work: 'none', unsaved_note: describeUnsaved('none') } : {}) });
-    }
 
     // 1. Who opened it.
     const opened = launcher.openedAs(id);

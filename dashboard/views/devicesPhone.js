@@ -70,7 +70,7 @@ export function phoneRowLine(r, machine, rowLevel) {
     return target ? { text: target, sync: true } : null;
   }
   if (level !== 'fine' && word) return { text: word, level };
-  if ((r.kind === 'copy' && !r.reference) || r.prewarmed) return r.from ? { text: r.from } : null;
+  if (r.kind === 'copy' && !r.reference) return r.from ? { text: r.from } : null;
   if (r.syncDown) return { text: [word, r.syncDown.projectName].filter(Boolean).join(' · '), level };
   return r.holdsNames?.length ? { text: r.holdsNames.join(', '), sync: true } : null;
 }

@@ -30,8 +30,6 @@ import { TEST_COPIES_HUB_SAVE_TIMEOUT_MS } from '../../constants/testCopies.js';
  * @property {(fullId: string, o?: {timeoutMs?: number}) => Promise<SaveResult>} save  save_place, within timeoutMs (default TEST_COPIES_HUB_SAVE_TIMEOUT_MS)
  * @property {(fullId: string, spec: {placeId?: number, universeId?: number|null, file?: string}, o?: {timeoutMs?: number}) => Promise<{supported: false}|{supported: true, ok: boolean, error?: string, target_studio_id?: string}>} [openInStartPage]
  *   Studio's own open_place on a Start Page window; {supported: false} on older Studio builds without it
- * @property {(machine: string) => boolean} [opensInStartPage]
- *   whether this machine's Studio MCP has an open_place that takes a studio_id (openInStartPage)
  * @property {(machines: string[]) => Promise<{studios: Listed[], problems: string[], listedMachines: Set<string>}>} listAll
  */
 
@@ -185,10 +183,6 @@ export function createStudioAccess({ router, rules, placeOf }) {
       } catch (e) {
         return { supported: true, ok: false, error: errorText(e) };
       }
-    },
-    opensInStartPage(machine) {
-      const tools = router.backends.get(machine)?.tools;
-      return Array.isArray(tools) && Boolean(tools.find((/** @type {*} */ t) => t.name === 'open_place')?.inputSchema?.properties?.studio_id);
     },
     async listAll() {
       const { studios, problems, machines } = await router.listStudios();

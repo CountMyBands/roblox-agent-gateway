@@ -58,7 +58,7 @@ export const PAGES = {
       // Agents starting Play and recording video are the start_stop_play and video_capture switches under Tools
       // (their own settings were retired 2026-12-04, the user: "remove settings that are already other settings").
       // Which machine fills first (the user 2026-12-07: "like i can pick where playtests go?"): orderRows.
-      { title: 'Playtests', rows: ['playtests.order', 'playtests.placesAgentsCantPlaytest', 'playtests.takeOutFailingMachines', 'testCopies.saveSyncHolder', 'testCopies.hubSaveTimeoutSeconds', 'testCopies.idleCloseMinutes', 'testCopies.keepStudioOpen'] },
+      { title: 'Playtests', rows: ['playtests.order', 'playtests.placesAgentsCantPlaytest', 'playtests.takeOutFailingMachines', 'testCopies.saveSyncHolder', 'testCopies.hubSaveTimeoutSeconds', 'testCopies.idleCloseMinutes'] },
       { title: 'Blender', rows: ['blender.slots', 'blender.cpuPercent', 'health.inUse.minutes', 'health.inUse.gpuPercent'] },
       { title: 'Overload', note: 'Picked last, never stopped', rows: ['health.overload.cpuPercent', 'health.overload.memoryPercent', 'health.overload.seconds'] },
       { title: 'Tools', rows: ['@tools'] },
@@ -147,7 +147,7 @@ export const MACHINE_SECTIONS = [
   { title: 'Mode', rows: ['machines.mode', 'testCopies.maxPerMachine', 'studio.launch.placesAgentsCantOpen'] },
   { title: 'Blender', rows: ['@blender', 'blender.allowed', 'blender.slots', 'blender.cpuPercent', 'health.inUse.minutes', 'health.inUse.gpuPercent'] },
   { title: 'Permissions', rows: PERMISSION_ROWS },
-  { title: 'Playtests', rows: ['playtests.takeOutFailingMachines', 'testCopies.idleCloseMinutes', 'testCopies.keepStudioOpen', 'capture.focusGuard'] },
+  { title: 'Playtests', rows: ['playtests.takeOutFailingMachines', 'testCopies.idleCloseMinutes', 'capture.focusGuard'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync', 'rojo.picker.folders'] },
   { title: 'Tools', rows: ['@tools'] },
   { title: 'Studio timings', note: 'Grey = same as All machines', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'playtests.transitionWaitSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs', 'studio.launch.relaunchCooldownMinutes'] },
@@ -217,7 +217,7 @@ const LINE = {
   'blender.slots': 'How many test copies one Blender job counts as.',
   'blender.cpuPercent': 'The most of its processor one Blender job may use.',
   'health.overload.cpuPercent': 'Above this, a machine counts as overloaded.',
-  'health.overload.memoryPercent': 'Above this, it counts as overloaded and keeps no empty Studio.',
+  'health.overload.memoryPercent': 'Above this, a machine counts as overloaded.',
   'health.overload.seconds': 'How long it stays above before it counts.',
   'health.inUse.minutes': 'Minutes after the mouse or keyboard was used. Blender goes elsewhere first.',
   'health.inUse.gpuPercent': 'Above this, a machine counts as in use. Blender goes elsewhere first.',
@@ -225,7 +225,6 @@ const LINE = {
   'app.notify.failure': 'Out of memory, a crash, a file it can\'t read or a failed update.',
   'capture.focusGuard': 'Hands the front window back to you.',
   'playtests.takeOutFailingMachines': 'Two failed starts, then an empty place fails there too.',
-  'testCopies.keepStudioOpen': 'The next copy opens in it, so it is ready sooner.',
   'testCopies.idleCloseMinutes': 'Copies close and Play turns end when no agent uses them this long. 0 never.',
   'uploads.approvalExpiryHours': 'An upload nobody decides on is dropped after this.',
   'uploads.monetization.createOnSale': 'Off: they start off sale.',

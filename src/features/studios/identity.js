@@ -26,7 +26,7 @@ export { claimsProcess, parseProcessRole };
  * @typedef {ProcessSummary | {candidates: ProcessSummary[]}} Identity
  * @typedef {'testCopy'|'playSession'|'agent'|'user'|'startPage'|'unknown'} StudioOwner
  * @typedef {{role: 'server'|'client'|'unknown', parentStudioId: string|null, parentTestCopy: string|null, parentName: string|null, playerNumber: number|null, pid: number|null, sessionGuid: string|null}} PlaySessionInfo
- * @typedef {{target_studio_id: string, listedName?: string|null, placeId?: number|null, placeName?: string|null, reportedName?: string|null, unpublished?: boolean, noPlaceOpen?: boolean, runContext?: 'edit'|'server'|'client'|null, hadEdit?: boolean, localPlayer?: string|null, testCopy?: {target?: string, file?: string|null, processFile?: string|null, pid?: number|null, launchedAt?: number|null, purpose?: string|null, placeId?: string|number|null, project?: string|null, kind?: 'test'|'reference', reference?: string|null}|null, openedAs?: {launched?: boolean, homeScreen?: boolean, pid?: number|null, launchedAt?: number|null, processFile?: string|null, file?: string|null, placeId?: number|null}|null, listedForSeconds?: number|null, firstSeenAt?: number|null, unresponsive?: boolean}} ResolvableStudio
+ * @typedef {{target_studio_id: string, listedName?: string|null, placeId?: number|null, placeName?: string|null, reportedName?: string|null, unpublished?: boolean, noPlaceOpen?: boolean, runContext?: 'edit'|'server'|'client'|null, hadEdit?: boolean, localPlayer?: string|null, testCopy?: {target?: string, file?: string|null, processFile?: string|null, pid?: number|null, launchedAt?: number|null, purpose?: string|null, placeId?: string|number|null, project?: string|null, kind?: 'test'|'reference', reference?: string|null}|null, openedAs?: {launched?: boolean, pid?: number|null, launchedAt?: number|null, processFile?: string|null, file?: string|null, placeId?: number|null}|null, listedForSeconds?: number|null, firstSeenAt?: number|null, unresponsive?: boolean}} ResolvableStudio
  * @typedef {{process: StudioProcess|null, pid: number|null, identity: Identity|null, owner: StudioOwner, playSession: PlaySessionInfo|null, displayName: string, agentName: string|null, fileName: string|null}} ResolvedStudio
  */
 
@@ -489,8 +489,6 @@ export function resolveStudios(studios, processes, { listedAt = null } = {}) {
     let owner;
     if (s.testCopy) owner = 'testCopy';
     else if (ps) owner = 'playSession';
-    // A Studio kept open between copies: its command line still names the last copy's file, but no place is open.
-    else if (s.openedAs?.homeScreen) owner = 'startPage';
     else if (s.openedAs?.launched || copyFile) owner = 'agent';
     else if (s.noPlaceOpen) owner = 'startPage';
     else if (cleanPlace || posInt(s.placeId) || posInt(fromName.placeId) || procFile || (proc && processPlaceName(proc))) owner = 'user';

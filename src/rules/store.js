@@ -16,7 +16,7 @@ import { ROJO_LINKS_RENAMED } from '../constants/rojo.js';
 import { writeFileAtomic } from '../core/files.js';
 import { createLineLog } from '../core/lineLog.js';
 
-export const SCHEMA_VERSION = 14;
+export const SCHEMA_VERSION = 15;
 
 /**
  * @typedef {import('./registry.js').Values} Values
@@ -127,6 +127,8 @@ const MIGRATIONS = [
   playtestsAllowedToMode,
   // 13 -> 14: app.notify.* has no value for every machine any more, only each app's own (the user 2026-12-30).
   notifyPerApp,
+  // 14 -> 15: testCopies.keepStudioOpen is gone (prewarming removed: the user 2026-12-30). Its old value is dropped, not carried over.
+  (f) => ({ ...dropRule(f, 'testCopies.keepStudioOpen'), schemaVersion: 15 }),
 ];
 
 export class RuleStore {

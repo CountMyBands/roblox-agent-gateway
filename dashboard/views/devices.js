@@ -49,8 +49,6 @@ export function blenderSays(blender) {
   if (!Array.isArray(blender?.versions)) return '';
   return blender.versions.length ? blender.versions.join(', ') : 'Not installed';
 }
-/** Under a prewarmed Studio's name (testCopies.keepStudioOpen), on its row and in its panel. */
-export const PREWARMED_TEXT = 'Ready for the next test';
 /**
  * A Blender job's row in the Tasks box: what it is for, then the Blender it runs in and the slots it takes.
  * @param {*} c the API's testCopies row with state 'blender' @param {number} [now]
@@ -629,7 +627,7 @@ export function buildModel(map, now = Date.now()) {
     const allRojo = allRows.filter((r) => r.kind === 'rojo').map((r) => ({ ...r, inlineHolder: false }));
     const rojoTier = (/** @type {*} */ r) => (r.holder ? 0 : r.status?.tone === 'crit' || r.status?.tone === 'warn' ? 1 : 2);
     const projects = allRojo.filter(showRojo).sort((a, b) => rojoTier(a) - rojoTier(b) || a.name.localeCompare(b.name));
-    const windows = [...allRows.filter((r) => r.kind === 'studio' && !r.studio?.prewarmed), ...refRows];
+    const windows = [...allRows.filter((r) => r.kind === 'studio'), ...refRows];
     // The user's restarts on this machine (STUDIO_USER_RESTART_ANSWER_MS): one row each (restartPlacement), "Restarting…"
     // until the reopened window connects, or "Didn't reopen" with why. Every one of them opens its panel on a click.
     for (const rs of map.restarting ?? []) {
@@ -654,9 +652,6 @@ export function buildModel(map, now = Date.now()) {
     const blenderRows = (map.testCopies ?? []).filter((/** @type {*} */ c) => c.machine === m.id && c.state === 'blender').map((/** @type {*} */ c) => blenderRow(c, now));
     testCopies.rows.push(...blenderRows);
     testCopies.active ||= blenderRows.some((/** @type {*} */ r) => r.status.tone === 'use');
-    // Last: the empty Studios waiting for the next test (the user 2026-12-30: "track the prewarmed copies in tasks ... not
-    // under studio windows and label them so i know"). They are no test yet, so "N of max" leaves them out.
-    testCopies.rows.push(...allRows.filter((r) => r.kind === 'studio' && r.studio?.prewarmed).map((r) => ({ ...r, prewarmed: true, from: PREWARMED_TEXT })));
     const lists = [
       { key: '__projects', name: 'Rojo projects', source: { studios: [], testCopies: [] }, rows: projects, active: projects.some((r) => r.holder) },
       { key: '__windows', name: 'Studio windows', source: { studios: [], testCopies: [] }, rows: windows, active: windows.some((r) => r.status?.tone === 'use') },
@@ -2243,15 +2238,15 @@ export async function mount(ctx) {
       const rows = c.groups.flatMap((g) => g.rows);
       const host = hostAction(c, { hub: can('devices.canManageRojo') });
       const agentInfo = latestAgentFor(activityEntries, { machineId: c.id });
-      const studioRows = rows.filter((r) => (r.kind === 'studio' && !r.prewarmed) || r.reference);
-      const copyRows = rows.filter((r) => (r.kind === 'copy' && !r.reference && !r.openThere) || r.prewarmed);
+      const studioRows = rows.filter((r) => r.kind === 'studio' || r.reference);
+      const copyRows = rows.filter((r) => r.kind === 'copy' && !r.reference && !r.openThere);
       const blenderRows = rows.filter((r) => r.openThere);
       const rojoRows = rows.filter((r) => r.kind === 'rojo');
       const panelSection = (title, items) => (items.length ? h('div', { class: 'dv-psec-group' },
         h('div', { class: 'dv-psec' }, h('h3', null, title)),
         h('ul', { class: 'dv-open' }, items.map((r) => {
           const k = r.kind === 'rojo' ? 'rojo' : r.kind === 'copy' ? 'copy' : 'studio';
-          const fromText = r.kind === 'copy' || r.prewarmed ? r.from ?? '' : '';
+          const fromText = r.kind === 'copy' ? r.from ?? '' : '';
           return h('li', r.branch ? { class: 'dv-kid' } : null, h('button', {
             class: `dv-open-b${fromText ? ' two' : ''}`,
             onclick: () => selectThing(k, r.opens ?? r.id, { prev: { kind: 'machine', id: c.id } }),
@@ -2448,7 +2443,7 @@ export async function mount(ctx) {
     const winMeta = [
       backTo ? { kind: 'back', text: 'Back', onclick: () => selectThing(backTo.kind, backTo.id) } : null,
       up ? { kind: 'age', text: up, label: 'Up' } : null,
-      startPage ? { kind: 'game', text: s?.prewarmed ? PREWARMED_TEXT : 'No place open' } : gameName && !displayName.includes(gameName) ? { kind: 'game', text: gameName, label: 'Game' } : null,
+      startPage ? { kind: 'game', text: 'No place open' } : gameName && !displayName.includes(gameName) ? { kind: 'game', text: gameName, label: 'Game' } : null,
       { kind: machineKind(mId), text: machineLabel, label: 'Machine', onclick: () => selectThing('machine', mId, { prev: { kind: sel.kind, id: sel.id } }) },
       stateText ? { ic: stateIc ?? undefined, text: stateText, tone: status.tone === 'crit' ? 'crit' : status.tone === 'warn' ? 'warn' : null } : null,
       sessionNote ? { ic: 'play', text: `Playtest ${sessionNote.summary}` } : null,
