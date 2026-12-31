@@ -10,7 +10,7 @@
 // tunnel and its secret check work as for any project. It is in no list but the one the copy syncing it is given.
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROJO_EXPORTS_FILE, ROJO_EXPORT_POLL_MS, ROJO_SERVE_ADDRESS, ROJO_START_TIMEOUT_MS } from '../../constants/rojo.js';
+import { ROJO_EXPORTS_FILE, ROJO_EXPORT_POLL_MS, ROJO_EXPORT_START_TIMEOUT_MS, ROJO_SERVE_ADDRESS } from '../../constants/rojo.js';
 import { readStore, writeFileAtomic } from '../../core/files.js';
 import { errorText } from '../../core/text.js';
 
@@ -25,6 +25,7 @@ import { errorText } from '../../core/text.js';
  * @property {() => Promise<void>} close
  */
 
+const RUN_ENDED = "the run's code is no longer served: the run has ended";
 const SCRIPTS = new Set(['ModuleScript', 'Script', 'LocalScript']);
 
 /**
@@ -51,8 +52,8 @@ export function createExports({ projects, processes, dataDir, activity, now, sle
     save();
   }
 
-  /** @param {import('./projects.js').Project} p @param {ExportInit} o */
-  async function start(p, { from, marker }) {
+  /** @param {import('./projects.js').Project} p @param {ExportInit} o @param {() => boolean} closed the run has ended: nobody waits for it any more */
+  async function start(p, { from, marker }, closed) {
     /** @type {Set<number>} */
     const busy = new Set();
     for (;;) {
@@ -69,10 +70,11 @@ export function createExports({ projects, processes, dataDir, activity, now, sle
     child.onError((e) => { failed = e; });
     p.pid = child.pid;
     if (child.pid) { running.set(child.pid, p.id); save(); }
-    const by = now() + ROJO_START_TIMEOUT_MS;
+    const by = now() + ROJO_EXPORT_START_TIMEOUT_MS;
     for (;;) {
       const server = await processes.probe(p.port, ROJO_SERVE_ADDRESS);
       if (server?.expectedPlaceIds?.includes(marker)) { p.state = 'running'; return; }
+      if (closed()) { await halt(p); throw new Error(RUN_ENDED); }
       const ended = !failed && !processes.alive(p.pid);
       if (failed || ended || now() >= by) {
         const last = fs.existsSync(p.logPath) ? fs.readFileSync(p.logPath, 'utf8').replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '').trim() : '';
@@ -154,10 +156,10 @@ export function createExports({ projects, processes, dataDir, activity, now, sle
       };
       try {
         await next(async () => {
-          if (closed) throw new Error("the run's code is no longer served: the run has ended");
+          if (closed) throw new Error(RUN_ENDED);
           if (p.state === 'running' && processes.alive(p.pid)) return;
           await halt(p);
-          await start(p, o);
+          await start(p, o, () => closed);
         });
       } catch (e) { await release(); throw e; }
       return release;

@@ -823,6 +823,16 @@ export const ROJO_PROJECTS_FILE = 'rojo-projects.json';
 export const ROJO_EXPORTS_FILE = 'rojo-exports.json';
 
 /**
+ * How long the server of a run's frozen code may take to load before the run gives up on it (ms).
+ *
+ * Why: a big game serves about 2 s after its start, but on a hub with no processor time or memory left Rojo was still
+ * loading at 60 s. Ended then, the run tested nothing, and its next try loaded everything from the start again, which
+ * made the hub busier still (22 runs in one hour, 2026-12-31).
+ * Applies to: run_playtest
+ */
+export const ROJO_EXPORT_START_TIMEOUT_MS = 300_000;
+
+/**
  * How often a starting server of a run's frozen code is asked whether it serves yet (ms).
  *
  * Why: every copy's sync waits for it, and it serves a big game about 2 s after its start.
