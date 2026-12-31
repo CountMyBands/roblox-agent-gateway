@@ -4,6 +4,7 @@
 // to the group and never followed up).
 import { execFile } from 'node:child_process';
 import { PROCESS_KILL_GRACE_MS, PROCESS_KILL_POLL_MS } from '../constants/machines.js';
+import { timed } from './blockingSteps.js';
 import { sleep as realSleep } from './sleep.js';
 
 /**
@@ -28,7 +29,7 @@ export async function killProcessTree(pid, {
 } = {}) {
   if (!Number.isSafeInteger(pid) || pid <= 0) return;
   if (platform === 'win32') {
-    await new Promise((resolve) => { exec('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => resolve(undefined)); });
+    await new Promise((resolve) => { timed('starting taskkill', () => exec('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => resolve(undefined))); });
     return;
   }
   const signal = (/** @type {string} */ sig) => { try { kill(-pid, sig); } catch { try { kill(pid, sig); } catch { /* already gone */ } } };

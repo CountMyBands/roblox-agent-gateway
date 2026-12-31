@@ -7,6 +7,7 @@
 // test ever starts Rojo or opens a project port.
 // v2: lib/rojo-projects.js probe(), isRojoProcess(), killTree(), pidAlive(),
 // decodeMsgpack(), launch(); server.js bundledFile(), runnableRojo(), ROJO_COMMAND.
+import { timed } from '../../core/blockingSteps.js';
 import { killProcessTree, pidAlive } from '../../core/processes.js';
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -176,9 +177,9 @@ export function isRojoProcess(pid) {
   return new Promise((resolve) => {
     if (!pid || !pidAlive(pid)) return resolve(false);
     if (process.platform === 'win32') {
-      execFile('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { windowsHide: true }, (error, stdout) => {
+      timed('starting tasklist', () => execFile('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { windowsHide: true }, (error, stdout) => {
         resolve(!error && /^"rojo(-[0-9a-f]+)?(\.exe)?"/im.test(String(stdout).trim()));
-      });
+      }));
     } else {
       execFile('ps', ['-p', String(pid), '-o', 'comm='], { windowsHide: true }, (error, stdout) => resolve(!error && /(^|\/)rojo(-[0-9a-f]+)?$/m.test(String(stdout).trim())));
     }
@@ -199,7 +200,7 @@ export async function killTree(pid) {
 export function spawnRojo({ command, args, cwd, logPath }) {
   const out = fs.openSync(logPath, 'a');
   try {
-    const child = spawn(command, args, { cwd, detached: true, windowsHide: true, stdio: ['ignore', out, out] });
+    const child = timed('starting Rojo', () => spawn(command, args, { cwd, detached: true, windowsHide: true, stdio: ['ignore', out, out] }));
     child.unref();
     return { pid: child.pid ?? null, onError: (fn) => { child.on('error', fn); } };
   } finally {

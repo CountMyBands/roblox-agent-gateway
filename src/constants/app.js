@@ -213,6 +213,18 @@ export const APP_MAIN_STALL_CHECK_MS = 500;
 export const APP_MAIN_STALL_ACTIVITY_LINES = 3;
 
 /**
+ * The shortest wait of the main thread worth keeping for the stall line (APP_MAIN_STALL_LOG_MS), in ms: a flushed file or a
+ * process start (src/core/blockingSteps.js).
+ *
+ * Why: the line said how long the app was busy, never with what; the runs' logs could not tell a slow disk from work of the app's own.
+ * Applies to: the stall line in desktop.log and Activity
+ */
+export const APP_MAIN_STALL_STEP_MIN_MS = 100;
+
+/** How many of those waits are kept (APP_MAIN_STALL_STEP_MIN_MS), the newest ones. */
+export const APP_MAIN_STALL_STEPS_KEPT = 50;
+
+/**
  * The app keeps a record of its own run in the data folder (APP_RUN_RECORD_FILE): its pid, version and start, its last
  * sign of life with its memory (every APP_RUN_RECORD_ALIVE_MS), and how it ended: a stop with who asked for it, or the
  * process's own exit code. The next start reads it, and a run that ended with neither gets one line in desktop.log and

@@ -44,7 +44,8 @@ import { doorwayPorts } from './doorwayControl.js';
 import { createDoorwayWatchdog } from './doorwayWatchdog.js';
 import { createRunRecord, lastRunFailure, lastRunLine, memoryNow } from './runRecord.js';
 import { createToldFailures, ranOutOfMemory } from './failures.js';
-import { createStallWatch } from './stallWatch.js';
+import { createMemoryClearing, createStallWatch, mainThreadUsed } from './stallWatch.js';
+import { stepsSince } from '../src/core/blockingSteps.js';
 import { trayStatus } from '../src/core/tray.js';
 import { redactTokens } from '../src/core/text.js';
 import { pinnedFetch } from '../src/devices/hubTls.js';
@@ -339,23 +340,37 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
 
   /**
    * APP_MAIN_STALL_LOG_MS: a stretch the main process was too busy to answer (the window froze; agents' calls waited too), with the
-   * Activity lines logged during it, which name what it was doing.
+   * Activity lines logged during it, which name what it was doing, and what its thread did: computed, cleared memory, or stood
+   * still in a wait it knows of (src/core/blockingSteps.js).
    */
   function watchStalls() {
+    const clearing = createMemoryClearing();
+    const seconds = (/** @type {number} */ ms) => `${(ms / SECOND_MS).toFixed(1)} s`;
+    /** @param {number} startedAt @param {import('./stallWatch.js').Used|null} used */
+    const why = (startedAt, used) => {
+      const waits = stepsSince(startedAt).slice(0, APP_MAIN_STALL_ACTIVITY_LINES).map((s) => `${s.what} ${seconds(s.ms)}`);
+      return `${used ? `. Its thread computed for ${seconds(used.cpuMs)} of it (clearing memory took ${seconds(clearing.since(startedAt))}) and ${used.faults} memory pages were fetched` : ''}${waits.length ? `. It waited for: ${waits.join(', ')}` : ''}`;
+    };
     const watch = createStallWatch({
-      now: () => Date.now(), everyMs: APP_MAIN_STALL_CHECK_MS, logAfterMs: APP_MAIN_STALL_LOG_MS,
-      onStall: (busyMs, startedAt) => {
+      now: () => Date.now(), everyMs: APP_MAIN_STALL_CHECK_MS, logAfterMs: APP_MAIN_STALL_LOG_MS, used: mainThreadUsed,
+      // A turn later: Node hands over its record of clearing memory only then.
+      onStall: (busyMs, startedAt, used) => setImmediate(() => {
         const from = new Date(startedAt).toISOString();
         /** @type {*[]} */
         const during = (gw?.activity?.list?.() ?? []).filter((/** @type {*} */ e) => typeof e.at === 'string' && e.at >= from && e.type !== 'call');
         const said = during.slice(-APP_MAIN_STALL_ACTIVITY_LINES).map((/** @type {*} */ e) => String(e.message ?? e.summary ?? e.type ?? '').slice(0, APP_ERROR_ACTIVITY_CHARS)).filter(Boolean);
-        const line = redactTokens(`The app's main process was busy for ${(busyMs / SECOND_MS).toFixed(1)} s from ${from}: the window could not repaint or take clicks, and agents' calls waited${said.length ? `. Logged meanwhile: ${said.join(' | ')}` : ''}`);
+        const line = redactTokens(`The app's main process was busy for ${(busyMs / SECOND_MS).toFixed(1)} s from ${from}: the window could not repaint or take clicks, and agents' calls waited${why(startedAt, used)}${said.length ? `. Logged meanwhile: ${said.join(' | ')}` : ''}`);
         // A slow moment, not an error: a line of its own under Activity's System on the hub; a paired device keeps it in its desktop.log.
         log(line);
         gw?.activity?.event({ type: 'app-busy', message: line.slice(0, APP_ERROR_ACTIVITY_CHARS) });
-      },
+      }),
     });
-    intervals.push(timers.setInterval(() => watch.tick(), APP_MAIN_STALL_CHECK_MS));
+    let looked = Date.now();
+    intervals.push(timers.setInterval(() => {
+      watch.tick();
+      clearing.forgetBefore(looked);
+      looked = Date.now();
+    }, APP_MAIN_STALL_CHECK_MS));
   }
 
   // ------------------------------------------------------------ before ready

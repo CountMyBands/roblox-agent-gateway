@@ -15,8 +15,9 @@ import { createShell, thisPc, lifecycleFlag, refusedForProtocol, pairingHubUrl, 
 import { releaseRequestsFolder } from '../src/machines/releaseBuild.js';
 import { doorwayPorts } from '../app/doorwayControl.js';
 import { DATA_FOLDER_NAME, DATA_MACHINES_FILE } from '../src/constants/data.js';
-import { APP_ID, APP_STARTUP_GATEWAY_WAIT_MS, APP_MAIN_STALL_CHECK_MS, APP_MAIN_STALL_LOG_MS, APP_RUN_RECORD_ALIVE_MS, APP_RUN_RECORD_FILE } from '../src/constants/app.js';
+import { APP_ID, APP_STARTUP_GATEWAY_WAIT_MS, APP_MAIN_STALL_CHECK_MS, APP_MAIN_STALL_LOG_MS, APP_MAIN_STALL_STEP_MIN_MS, APP_RUN_RECORD_ALIVE_MS, APP_RUN_RECORD_FILE } from '../src/constants/app.js';
 import { createStallWatch } from '../app/stallWatch.js';
+import { timed } from '../src/core/blockingSteps.js';
 import { APP_DESKTOP_LOG_FILE, APP_DESKTOP_LOG_KEEP, APP_DESKTOP_LOG_MAX_MB, APP_ERRORS_TO_ACTIVITY_PER_MINUTE, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE } from '../src/constants/app.js';
 import { NETWORK_GATEWAY_DRAIN_MS } from '../src/constants/network.js';
 import { DEVICES_APP_REPICK_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
@@ -509,6 +510,14 @@ test('APP_MAIN_STALL_LOG_MS (Alex, 2026-12-06: "the gateway just froze ... and i
   t += 2600; w.tick();
   assert.deepEqual(stalls, [[2100, 4400]], '1.9 s late is under the limit; 2.1 s late is logged, from when it began');
 
+  // What the thread used during that stretch alone, not since the start.
+  let used = { cpuMs: 900, faults: 50 };
+  const during = [];
+  const u = createStallWatch({ now: () => t, everyMs: 500, logAfterMs: 2000, used: () => used, onStall: (_ms, _at, d) => during.push(d) });
+  used = { cpuMs: 1000, faults: 60 }; t += 500; u.tick();
+  used = { cpuMs: 1300, faults: 9060 }; t += 5000; u.tick();
+  assert.deepEqual(during, [{ cpuMs: 300, faults: 9000 }]);
+
   // In the app: desktop.log and Activity get one line naming the Activity lines logged during it (never the agents' calls).
   const { e, gw, timers } = await startHub();
   const watch = timers.intervals.find((x) => x.ms === APP_MAIN_STALL_CHECK_MS);
@@ -520,11 +529,15 @@ test('APP_MAIN_STALL_LOG_MS (Alex, 2026-12-06: "the gateway just froze ... and i
     { kind: 'event', type: 'test-copy', at: new Date(late - 1000).toISOString(), message: 'downloaded place 1 (28352461 bytes, Open Cloud key)' },
   ];
   try {
+    Date.now = () => late - 1000;
+    timed('writing launches.json', () => { const until = performance.now() + APP_MAIN_STALL_STEP_MIN_MS + 20; while (performance.now() < until); });
+    timed('writing quick.json', () => {});
     Date.now = () => late;
     watch.fn();
   } finally { Date.now = realNow; }
+  await new Promise((resolve) => { setImmediate(resolve); });
   const log = logOf(e);
-  assert.match(log, /The app's main process was busy for [34]\.\d s from \S+: the window could not repaint or take clicks, and agents' calls waited\. Logged meanwhile: downloaded place 1 \(28352461 bytes, Open Cloud key\)/);
+  assert.match(log, /The app's main process was busy for [34]\.\d s from \S+: the window could not repaint or take clicks, and agents' calls waited\. Its thread computed for \d+\.\d s of it \(clearing memory took \d+\.\d s\) and \d+ memory pages were fetched\. It waited for: writing launches\.json 0\.\d s\. Logged meanwhile: downloaded place 1 \(28352461 bytes, Open Cloud key\)/);
   assert.doesNotMatch(log, /Logged meanwhile: run_playtest/);
   const said = gw.activity.entries.filter((x) => /main process was busy/.test(x.message));
   assert.deepEqual(said.map((x) => x.type), ['app-busy'], 'a slow moment, never an app error');

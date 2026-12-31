@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { timed } from './blockingSteps.js';
 
 /** @param {*} value */
 export const isJsonObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -46,8 +47,10 @@ export function writeFileAtomic(file, data, options = 'utf8') {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${randomUUID()}.tmp`;
   try {
-    fs.writeFileSync(tmp, data, { ...(typeof options === 'string' ? { encoding: options } : options), flag: 'wx', flush: true });
-    fs.renameSync(tmp, file);
+    timed(`writing ${path.basename(file)}`, () => {
+      fs.writeFileSync(tmp, data, { ...(typeof options === 'string' ? { encoding: options } : options), flag: 'wx', flush: true });
+      fs.renameSync(tmp, file);
+    });
   } catch (e) {
     if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'EEXIST') {
       try { fs.unlinkSync(tmp); } catch { /* keep the original error */ }
