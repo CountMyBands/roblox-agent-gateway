@@ -1003,7 +1003,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
 
   /**
    * A launch's place file as it is compared: worked out once per file. Every Studio list asks each launch about each
-   * window; making these anew each time filled the hub's memory with short-lived text (hundreds of MB in 30 s).
+   * window; making these anew each time filled the hub's memory with short-lived text.
    * @type {WeakMap<LaunchRecord, {file: string, key: string, name: string, copy: boolean}>}
    */
   const placeFiles = new WeakMap();
