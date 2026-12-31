@@ -343,7 +343,17 @@ export function resolveStudios(studios, processes, { listedAt = null } = {}) {
     // A Studio with a place on its command line that no window has yet may be one of these windows (see above).
     const hidden = unclaimed().some((p) => !isPlayProc(p) && (posInt(p.proc.placeId) || p.proc.file));
     const onlyOne = (/** @type {ResolvableStudio} */ s) => pairs.filter((x) => x.s === s).length === 1;
+    // As many windows as there are processes any of them can be: those processes are all theirs, whichever is whose, so no
+    // other window's. Without this, two empty Studios left open together kept every later one unknown.
+    const dropSharedOut = () => {
+      for (const one of startPages) {
+        const own = new Set(pairs.filter((x) => x.s === one).map((x) => x.p));
+        const sharing = new Set(startPages.filter((s) => pairs.some((x) => x.s === s) && pairs.every((x) => x.s !== s || own.has(x.p))));
+        if (own.size && sharing.size === own.size) pairs = pairs.filter((x) => sharing.has(x.s) || !own.has(x.p));
+      }
+    };
     for (;;) {
+      if (!hidden) dropSharedOut();
       // Never a guess between two. A window that can be only one process has it, though a later window could be it too:
       // that one is then told by what is left. Without this, one empty Studio left open kept every later one unknown.
       const sure = pairs.filter(({ s, p }) => onlyOne(s) && !pairs.some((x) => x.p === p && x.s !== s && (hidden || onlyOne(x.s))));
