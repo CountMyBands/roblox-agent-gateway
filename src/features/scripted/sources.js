@@ -18,7 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   PLAYTESTS_SCRIPTED_EXPORTS_FULL_TEXT, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN,
-  PLAYTESTS_SCRIPTED_KEPT_CODE_LOST_TEXT, PLAYTESTS_SCRIPTED_KEPT_FORMAT, PLAYTESTS_SCRIPTED_EXPORT_LATE_PAUSE_MS, PLAYTESTS_SCRIPTED_EXPORT_SETTLE_PAUSE_MS, PLAYTESTS_SCRIPTED_LAYOUT_FILES, PLAYTESTS_SCRIPTED_LAYOUT_HARNESS_FOLDER, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH,
+  PLAYTESTS_SCRIPTED_KEPT_CODE_LOST_TEXT, PLAYTESTS_SCRIPTED_KEPT_FORMAT, PLAYTESTS_SCRIPTED_KEPT_PARTS_FORMAT, PLAYTESTS_SCRIPTED_EXPORT_LATE_PAUSE_MS, PLAYTESTS_SCRIPTED_EXPORT_SETTLE_PAUSE_MS, PLAYTESTS_SCRIPTED_LAYOUT_FILES, PLAYTESTS_SCRIPTED_LAYOUT_HARNESS_FOLDER, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH,
   PLAYTESTS_SCRIPTED_STAGED_CHANGED_TEXT, PLAYTESTS_SCRIPTED_STAGED_MODELS_SUBDIR,
   PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_ROOT, PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT, PLAYTESTS_SCRIPTED_SOURCE_UNSETTLED_TEXT,
 } from '../../constants/playtests.js';
@@ -72,6 +72,8 @@ import { readStaged } from './staged.js';
  * @property {number} ms
  * @property {Promise<unknown>} whole  settles once every file was read back from the export; rejects when one is not what was read
  * @property {() => Promise<void>} drop  deletes it
+ * @property {(parts: Record<string, *>) => Promise<void>} saveParts  keeps the run's shares beside it for the next gateway (index.js keptParts)
+ * @property {() => Promise<*>} readParts  those shares, or null; throws when another version wrote them
  */
 
 const PROJECT_FILE = /\.project\.jsonc?$/i;
@@ -124,6 +126,8 @@ export async function harnessDirsIn(layer, repoDir) {
 /** The files beside a run's frozen code that a restart needs (PLAYTESTS_SCRIPTED_KEPT_FORMAT). */
 const FROZEN_FILE = 'frozen.json';
 const AT_CALL_FILE = 'at-call.json';
+/** What the finished copies of a run answered, and what is left of the others (PLAYTESTS_SCRIPTED_KEPT_PARTS_FORMAT). */
+const PARTS_FILE = 'parts.json';
 /**
  * @typedef {object} Manifest  a run's frozen code as its folder says it; paths in the folder are relative to it
  * @property {number} format
@@ -281,6 +285,14 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
     return {
       id: m.id, repoDir: path.join(dir, m.repoDir), projectFile: path.join(dir, m.projectFile), marker: m.marker, placeIds: m.placeIds, mapsFiles: m.mapsFiles, ms: m.ms, whole, drop,
       placeScripts: m.placeScripts, changed: m.changed, code: m.code,
+      saveParts: (parts) => writeJson(path.join(dir, PARTS_FILE), { format: PLAYTESTS_SCRIPTED_KEPT_PARTS_FORMAT, ...parts }),
+      readParts: async () => {
+        let text;
+        try { text = await fs.promises.readFile(path.join(dir, PARTS_FILE), 'utf8'); } catch (e) { if (/** @type {*} */ (e)?.code === 'ENOENT') return null; throw e; }
+        const parts = JSON.parse(text);
+        if (parts?.format !== PLAYTESTS_SCRIPTED_KEPT_PARTS_FORMAT) throw new Error('they were written by another version of the gateway');
+        return parts;
+      },
       models: m.models.map(({ kept, ...model }) => ({ ...model, read: () => fs.promises.readFile(path.join(dir, kept)) })),
       fileOf: (hash, name) => {
         const all = byScript.get(hash) ?? [];

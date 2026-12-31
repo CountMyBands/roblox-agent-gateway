@@ -78,6 +78,7 @@ import { placeScriptEntries } from './placeScripts.js';
 import { casesRan, compactAnswer, pageAnswer, verdictIsError, verdictOf } from './answer.js';
 import {
   PLAYTESTS_SCRIPTED_CALL_CODE_UNKNOWN_TEXT, PLAYTESTS_SCRIPTED_HELD_CODE_TEXT, PLAYTESTS_SCRIPTED_HELD_IN_LINE_TEXT, PLAYTESTS_SCRIPTED_HELD_RESTART_TEXT, PLAYTESTS_SCRIPTED_HELD_TEXT, PLAYTESTS_SCRIPTED_HELD_UPDATE_TEXT, PLAYTESTS_SCRIPTED_KEPT_CODE_LOST_TEXT, PLAYTESTS_SCRIPTED_KEPT_FORMAT,
+  PLAYTESTS_SCRIPTED_HELD_PARTS_TEXT, PLAYTESTS_SCRIPTED_KEPT_PARTS_LOST_TEXT,
   PLAYTESTS_SCRIPTED_ASKED_CHANGED_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT, PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES, PLAYTESTS_SCRIPTED_DELIVERY_TEXT, PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT, PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT, PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_NO_LIST_TEXT, PLAYTESTS_SCRIPTED_REMOVED_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS,
   PLAYTESTS_MACHINE_GAME_FAULT_TEXT, PLAYTESTS_MACHINE_TRIAL_CLIENTS, PLAYTESTS_MACHINE_TRIAL_DID_TEXT, PLAYTESTS_MACHINE_VERDICT_TEXT, PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, PLAYTESTS_SCRIPTED_REPORT_UNREADABLE_TEXT, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
 } from '../../constants/playtests.js';
@@ -190,7 +191,8 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {(text: string) => void} [push]  a line sent on the caller's stream at once (result_of's progress, PLAYTESTS_SCRIPTED_RESULT_OF_PROGRESS_MS)
  * @property {AbortSignal} [signal]  aborted when the caller cancels its call (notifications/cancelled): a waiting result_of stops waiting
  * @property {() => boolean} [started]  the run has a copy
- * @property {() => boolean} [stays]    it has none yet and its request and code are on the disk: it waits through an update, and a restart
+ * @property {() => boolean} [stays]    its request, its code and what its finished copies answered are on the disk: a copy of it still in line waits through an update, and a restart
+ * @property {RunParts} [parts]         its copies' shares, kept for the next gateway (keptParts); none for a run of several games
  * @property {(part: string) => void} [kept]  one of its games' code is on the disk
  * @property {() => boolean} [left]     the gateway is stopping and the next one goes on with this run: it must not end
  * @property {() => void} [going]       it got a slot: its wait for an update is over
@@ -206,7 +208,9 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {Set<(text: string) => void>} sinks  the keep-alives of calls waiting on it
  * @property {Group[]} groups
  * @property {string} doing
- * @property {() => boolean} stays
+ * @property {() => boolean} stays       nothing of it is open or opening, and the next gateway can go on with what is left: an update does not wait for it
+ * @property {() => boolean} rests       what the disk says of it is enough to go on with: none of its copies is going
+ * @property {boolean} leaves            it rested as the gateway began to stop
  * @property {Set<() => void>} calls     run_playtest calls waiting for its end (async: false): answered with its state once it waits for an update
  * @property {Set<() => void>} collects  playtest_result calls waiting for it: answered so as the gateway stops
  * @property {number|null} heldSince     when its present wait for an update began
@@ -1290,7 +1294,7 @@ export function createFeature(ctx) {
     });
     return { copies, why };
   }
-  /** An update started waiting: runs with no copy yet take none, and stay in line for the next gateway (PLAYTESTS_SCRIPTED_KEPT_FORMAT). */
+  /** An update started waiting: what is still in line takes no copy, and stays there for the next gateway (PLAYTESTS_SCRIPTED_KEPT_FORMAT, PLAYTESTS_SCRIPTED_KEPT_PARTS_FORMAT). */
   function updateHeld() {
     if (!updateWaits()) return;
     noteHeld();
@@ -2139,7 +2143,7 @@ export function createFeature(ctx) {
    * last Play stop, the network restore and the close run after (wrapUp), each copy listed for a pending update meanwhile
    * (detached()), and its slot frees only once the close is confirmed.
    * @param {Project} project @param {Tests} tests @param {string} label @param {RunCallCtx} callCtx
-   * @param {{unit: boolean, filter?: string, suites: string[], sessions: string[][], suiteTimeoutMs: number, device?: string, orientation?: string, clip: boolean, onOpened: (target: string) => void, clients?: number, wired?: string[], again?: boolean, avoid?: Set<string>, settings?: import('./placeRows.js').SettingsPlan|null, lag?: number, saved?: Promise<*>|null, code: RunCode}} o
+   * @param {{unit: boolean, filter?: string, suites: string[], sessions: string[][], suiteTimeoutMs: number, device?: string, orientation?: string, clip: boolean, onOpened: (target: string) => void, clients?: number, wired?: string[], again?: boolean, avoid?: Set<string>, settings?: import('./placeRows.js').SettingsPlan|null, lag?: number, saved?: Promise<*>|null, held?: HeldPlace|null, part?: Part|null, code: RunCode}} o
    *   code: the run's frozen code: what this copy, like every copy of the run, is given and checked against
    *   sessions: the suites in Play sessions of their own, one after another (a packed copy has one per copy it stands for)
    *   clients: more than 1: each session is a Studio multiplayer test with a server and this many clients (multiSession)
@@ -2148,9 +2152,10 @@ export function createFeature(ctx) {
    *     (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY; placeRows.js)
    *   lag: run_playtest network's delay (seconds; 0: none), in this copy's Play only (PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE)
    *   held: the run's place in line from when its folder was not quiet yet (heldPlace)
+   *   part: this share as it is kept for the next gateway (keptParts): told as its copy starts
    *   saved: the run's hub save, started as it joined the line (copies.saveFirst); without it this share starts its own
    */
-  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened, clients = 1, wired = [], again = false, avoid = undefined, settings = null, lag = 0, saved = null, held = null, code }) {
+  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened, clients = 1, wired = [], again = false, avoid = undefined, settings = null, lag = 0, saved = null, held = null, part = null, code }) {
     // A copy whose sessions start a server and clients holds a slot for each of them (clients + 1) while they run.
     // All of them on one machine, at most as many as the machine with the most slots has (takeSlot).
     const weight = clients > 1 ? clients + 1 : 1;
@@ -2235,7 +2240,7 @@ export function createFeature(ctx) {
       phase('opening');
       let opened;
       try {
-        opened = await openCopy(project, label, callCtx, group, phase, onMove, slot.machine, weight, saving ? await saving : null, () => { hold.claimed = true; }, code);
+        opened = await openCopy(project, label, callCtx, group, phase, onMove, slot.machine, weight, saving ? await saving : null, () => { hold.claimed = true; part?.going(); }, code);
       } catch (e) {
         openClosing = /** @type {*} */ (e)?.closing ?? null;
         if (/** @type {*} */ (e)?.launchFailed) Object.assign(out, { notUp: 'copy', notUpAt: now(), landed: /** @type {*} */ (e).landed });
@@ -2247,6 +2252,7 @@ export function createFeature(ctx) {
       if (slot.machine === null) { slot.machine = machineOf(target); slot.weight = weight; take(slot.machine, weight); }
       Object.assign(hold, { machine: slot.machine, weight: slot.weight, target });
       openCopies.add(target);
+      part?.going();
       onOpened(target);
       if (opened.copy.warning) out.warning = opened.copy.warning;
       // TEST_COPIES_STALE_SOURCE_TEXT: the copy may lack code changed since its saved place (its Rojo sync is down or paused).
@@ -2641,21 +2647,30 @@ export function createFeature(ctx) {
    * that place too, any machine (the crash is Studio's), at most PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES times.
    * So does one whose copy did not hold the run's code, for a fresh copy of the same code, at most
    * PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES times.
+   * What it answered, or what is left of it as it goes back in line, is on the disk before an update may stop the gateway
+   * (opts.part, keptParts); after a restart it goes on from there.
    * @param {Project} project @param {*} tests @param {string} label @param {RunCallCtx} callCtx @param {*} opts runInCopy's options
    * @returns {Promise<Record<string, *>>}
    */
   async function runShare(project, tests, label, callCtx, opts) {
+    /** @type {Part|null} */
+    const part = opts.part ?? null;
+    const before = part?.left ?? null;
     /** @type {Set<string>} machines that could not run this share */
-    const avoid = new Set();
-    let crashes = 0;
-    let losses = 0;
-    let machineTries = 0;
-    let deliveries = 0;
+    const avoid = new Set(before?.avoid ?? []);
+    let crashes = before?.crashes ?? 0;
+    let losses = before?.losses ?? 0;
+    let machineTries = before?.machineTries ?? 0;
+    let deliveries = before?.deliveries ?? 0;
     /** It gave its slot back for an update while it waited for room there: it goes on from its run's place in line. */
     let back = false;
     /** @type {{from: string, why: string, suites: string[], units: boolean, partial: Record<string, *>|null, r: Record<string, *>, text: string}|null} the copy whose results stand while the rest runs elsewhere (PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES, PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES); text: the note about it */
-    let carried = null;
-    let share = opts;
+    let carried = before?.carried ?? null;
+    let share = before ? { ...opts, ...before.share } : opts;
+    /** What is left of it, for the next gateway. @returns {PartLeft} */
+    const leftNow = () => ({ avoid: [...avoid], crashes, losses, machineTries, deliveries, carried, share: { unit: share.unit, suites: share.suites, sessions: share.sessions, clip: share.clip } });
+    /** Its answer is on the disk before it counts as finished. @param {Record<string, *>} r */
+    const finished = async (r) => { await part?.done(r); return r; };
     const who = callCtx.runId ? `${label} (${callCtx.runId})` : label;
     /** The answer, saying how often it went back in line (the verdict's requeued). @param {Record<string, *>} r @param {boolean} again */
     const answer = (r, again) => {
@@ -2710,7 +2725,8 @@ export function createFeature(ctx) {
       carried = { from: broken.machine, why: broken.why, suites: broken.suites, units: broken.units, partial: carried ? mergeReports([carried.partial, partial].filter(Boolean)) : partial, r: carried ? merged(r, false) : r, text };
       share = { ...share, unit: broken.units, suites: broken.suites, sessions: share.sessions.map((/** @type {string[]} */ x) => x.filter((name) => broken.suites.includes(name))).filter((/** @type {string[]} */ x) => x.length), clip: false };
     };
-    for (let tries = 0; ; ) {
+    for (let tries = machineTries, first = true; ; first = false) {
+      if (!first) await part?.waits(leftNow());
       const { machineFault, playCrash, copyLost, delivery, partial, notUp, notUpOn, notUpAt, landed, wrapped, held, ...r } = await runInCopy(project, tests, label, callCtx, { ...share, again: back || tries + crashes + losses + deliveries > 0, avoid });
       // A share sent back in line saves the hub Studios again for its fresh copy: the run's first save is minutes old.
       share = { ...share, saved: null };
@@ -2726,7 +2742,7 @@ export function createFeature(ctx) {
         const kept = { ...r };
         delete kept.error;
         delete kept.fault;
-        return answer(kept, false);
+        return finished(answer(kept, false));
       }
       if (copyLost && losses < PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES) {
         losses++;
@@ -2764,7 +2780,7 @@ export function createFeature(ctx) {
         });
         continue;
       }
-      if (!machineFault || tries >= PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES) return answer(await blamed(r, { kind: notUp, machine: notUpOn, at: notUpAt, closed: wrapped, landed }), !r.error);
+      if (!machineFault || tries >= PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES) return finished(answer(await blamed(r, { kind: notUp, machine: notUpOn, at: notUpAt, closed: wrapped, landed }), !r.error));
       tries++;
       machineTries = tries;
       avoid.add(machineFault);
@@ -2806,6 +2822,7 @@ export function createFeature(ctx) {
         halted();
       }
       if (kept && 'code' in kept) { frozen = kept; callCtx.kept?.(id); } else frozen = await sources().freeze({ earlier: kept?.atCall ?? null, onKept: () => callCtx.kept?.(id), id, project, change: args.change ?? null, sourceDir: args.source_dir ?? null, stagedDir: args.staged_dir ?? null, halt: halted, say: callCtx.progress, line: held });
+      if (callCtx.resumed) { try { await callCtx.parts?.load(frozen); } catch (e) { await frozen.drop(); throw e; } }
       // Neither its code nor what the folder held at the call was on the disk yet when the gateway stopped.
       if (callCtx.resumed && !kept) frozen.code.changed_since_call = fill(PLAYTESTS_SCRIPTED_CALL_CODE_UNKNOWN_TEXT, { time: clockOf(frozen.code.taken_at) });
       held.settled();
@@ -3042,7 +3059,9 @@ export function createFeature(ctx) {
     const code = { id: frozen.id, served, list: () => createScriptList({ root: structuredClone(root), fileOf: frozen.fileOf, placeList }), placeFile, models: frozen.models, ...(served ? { live } : {}) };
     const asked = Math.max(1, Math.min(Number(args.copies) || PLAYTESTS_SCRIPTED_DEFAULT_COPIES, maxCopies(), Math.max(1, soloCount)));
     // From here to taking the slots (runInCopy, up to its first wait) nothing waits, so the count holds.
-    const { copies, why } = soloCount > 1 ? copiesNow(asked, label, soloCount, held.group) : { copies: asked, why: null };
+    // A run that goes on after a restart is spread as it was: its finished copies' answers belong to those shares.
+    const plan = callCtx.parts?.plan() ?? null;
+    const { copies, why } = soloCount > 1 && !plan ? copiesNow(asked, label, soloCount, held.group) : { copies: asked, why: null };
     // A place's settings are written into its copies, so no copy is shared between places: each has at least one of its own.
     const [askedOf, copiesOf] = [spread(asked, solos), spread(copies, solos)];
     /** @type {{sessions: string[][], group: typeof byPlace[number]}[]} */
@@ -3054,21 +3073,28 @@ export function createFeature(ctx) {
       wanted.forEach((g, i) => mine[i % mine.length].push(g));
       return mine.map((sessions) => ({ sessions, group }));
     });
-    const packed = why ? fill(PLAYTESTS_SCRIPTED_PACKED_TEXT, { copies: `${buckets.length} ${buckets.length === 1 ? 'copy' : 'copies'}`, asked, why }) : null;
+    const packed = plan ? plan.packed : why ? fill(PLAYTESTS_SCRIPTED_PACKED_TEXT, { copies: `${buckets.length} ${buckets.length === 1 ? 'copy' : 'copies'}`, asked, why }) : null;
     // Each copy's share: the solo copies first (they take their slots before a multi-client copy waits for its), then one
     // copy per number of clients with each of its suites in a multiplayer test of its own.
     /** @type {{sessions: string[][], clients: number, group: typeof byPlace[number]}[]} */
-    const shares = [...buckets.map((b) => ({ ...b, clients: 1 })), ...byPlace.flatMap((group) => [...group.multi].map(([clients, names]) => ({ sessions: names.map((name) => [name]), clients, group })))];
+    const shares = plan
+      ? plan.shares.map(({ sessions, clients, place }) => ({ sessions, clients, group: byPlace[place] }))
+      : [...buckets.map((b) => ({ ...b, clients: 1 })), ...byPlace.flatMap((group) => [...group.multi].map(([clients, names]) => ({ sessions: names.map((name) => [name]), clients, group })))];
+    const parts = callCtx.parts?.spread(frozen, { packed, shares: shares.map((s) => ({ sessions: s.sessions, clients: s.clients, place: byPlace.indexOf(s.group) })) }) ?? [];
+    // What finished before the restart counts in the run's cases so far (stateAnswer).
+    for (const { result } of parts) if (result) callCtx.groups?.push({ phase: 'done', doing: '', target: null, suites: [], room: null, tally: countCases([result.unitReport, result.suiteReport].filter(Boolean)) });
+    /** The first share still to run takes the run's place in line. */
+    const lead = shares.findIndex((_, i) => !parts[i]?.result);
     const first = (/** @type {number} */ i) => i === 0 || !PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY;
     // The units play as the run's own place, so in the first copy that does.
     const unitsIn = (/** @type {number} */ i) => shares[i].group.units && (shares.findIndex((s) => s.group.units) === i || !PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY);
-    const runs = await Promise.all(shares.map((share, i) => runShare(project, tests, label, callCtx, {
-      code, unit: wantUnits && unitsIn(i), saved, held: i === 0 ? held : null, filter: args.filter, settings: share.group.settings, lag: Number(args.networkLag) || 0, suites: share.sessions.flat(), sessions: share.sessions, suiteTimeoutMs: PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS,
+    const runs = await Promise.all(shares.map((share, i) => (parts[i]?.result ? Promise.resolve(parts[i].result) : runShare(project, tests, label, callCtx, {
+      code, unit: wantUnits && unitsIn(i), saved, held: i === lead ? held : null, part: parts[i] ?? null, filter: args.filter, settings: share.group.settings, lag: Number(args.networkLag) || 0, suites: share.sessions.flat(), sessions: share.sessions, suiteTimeoutMs: PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS,
       // Emulated devices are the copy's own Play client's; a multi-client test's clients are Studios of their own (its clip
       // records its first player's Studio).
       // `-- wire = true` meters a multi-client suite's clients (PLAYTESTS_SCRIPTED_WIRE_LINE); a suite without clients has no meter.
       ...(share.clients > 1 ? { clients: share.clients, clip: args.clip === true && first(i), wired: share.sessions.flat().filter((name) => suiteWire(tests, name)) } : { device: args.device, orientation: args.orientation, clip: args.clip === true && first(i) }), onOpened,
-    }).then((r) => (share.clients > 1 ? { ...r, clients: share.clients } : r))));
+    })).then((r) => (share.clients > 1 ? { ...r, clients: share.clients } : r))));
     const unitReports = runs.map((r) => r.unitReport).filter(Boolean);
     // A suite whose place line cannot be read did not run; the others did.
     const unread = badLines.length ? { Ok: false, Cases: badLines.map((b) => notRunCase(b.suite, '(not run)', b.why, 'yours', { Side: 'Server' })) } : null;
@@ -3213,7 +3239,7 @@ export function createFeature(ctx) {
     for (const id of [...asked.keys()]) if (!going.has(id)) asked.delete(id);
   };
   /**
-   * What each running run was asked, for the next gateway to go on with it while it has no copy (PLAYTESTS_SCRIPTED_KEPT_FORMAT).
+   * What each running run was asked, for the next gateway to go on with it while none of its copies is going (PLAYTESTS_SCRIPTED_KEPT_FORMAT).
    * @typedef {{format: number, projects: string[], args: Record<string, *>, session?: string, rawArgs?: Record<string, *>, heldSince?: number|null, heldMs?: number}} Asked
    * @type {Map<string, Asked>}
    */
@@ -3243,7 +3269,8 @@ export function createFeature(ctx) {
         saveAgain = false;
         try {
           const kept = Object.fromEntries(recent.filter((r) => answers.has(r.id)).map((r) => [r.id, answers.get(r.id)]));
-          const waiting = Object.fromEntries(recent.filter((r) => r.state === 'running' && !r.copies.length && asked.has(r.id)).map((r) => {
+          // One that had a copy is there only while it rests (keptParts), or before start() went on with it.
+          const waiting = Object.fromEntries(recent.filter((r) => r.state === 'running' && asked.has(r.id) && (!r.copies.length || (live.get(r.id)?.rests() ?? true))).map((r) => {
             const entry = live.get(r.id);
             return [r.id, { ...asked.get(r.id), ...(entry ? { heldSince: entry.heldSince, heldMs: entry.heldMs } : {}) }];
           }));
@@ -3323,9 +3350,9 @@ export function createFeature(ctx) {
     if (saved) {
       for (const r of saved.runs.slice(0, PLAYTESTS_SCRIPTED_RECENT_RUNS)) {
         if (!r?.id) continue;
-        const was = r.state === 'running' && !r.copies?.length ? saved.waiting?.[r.id] : null;
+        const was = r.state === 'running' ? saved.waiting?.[r.id] : null;
         if (was?.format === PLAYTESTS_SCRIPTED_KEPT_FORMAT) {
-          // It had no copy yet: it goes on (start()), and its code is not swept meanwhile.
+          // None of its copies was going: it goes on (start()), and its code is not swept meanwhile.
           resumes.unshift({ record: r, was });
           asked.set(r.id, was);
           for (const part of partsOf(r.id, was.projects)) sources().keep(part);
@@ -3742,7 +3769,70 @@ export function createFeature(ctx) {
     return { value: stateAnswer(record), isError: false };
   }
 
-  /** Goes on with a run that had no copy yet when the gateway stopped. @param {{record: TestRun, was: Asked}} o */
+  /**
+   * A one-game run's shares, one copy's worth each, as the next gateway needs them (PLAYTESTS_SCRIPTED_KEPT_PARTS_FORMAT):
+   * how the run was spread, what each finished share answered, and what is left of one that went back in line. They are
+   * written beside the run's frozen code whenever a share ends or goes back while another still waits, and only then does
+   * the share count as no longer going. A run is thus never left to the next gateway with an answer missing, and a
+   * finished share never runs again. A write that fails leaves the run to this gateway: an update waits for it to its end.
+   * @typedef {{avoid: string[], crashes: number, losses: number, machineTries: number, deliveries: number, carried: *, share: Record<string, *>}} PartLeft
+   * @typedef {{sessions: string[][], clients: number, place: number}} PartPlan  place: which of the run's place groups
+   * @typedef {{result: Record<string, *>|null, left: PartLeft|null, going: () => void, waits: (left: PartLeft) => Promise<void>, done: (r: Record<string, *>) => Promise<void>}} Part
+   * @typedef {{load: (frozen: import('./sources.js').Frozen) => Promise<void>, plan: () => {packed: string|null, shares: PartPlan[]}|null, spread: (frozen: import('./sources.js').Frozen, plan: {packed: string|null, shares: PartPlan[]}) => Part[], rests: () => boolean, usable: () => boolean, before: () => {done: number, all: number}|null}} RunParts
+   * @param {TestRun} record @param {() => void} changed  what the disk says of its shares changed
+   * @returns {RunParts}
+   */
+  function keptParts(record, changed) {
+    /** @type {{packed: string|null, shares: (PartPlan & {result: Record<string, *>|null, left: PartLeft|null})[]}|null} */
+    let state = null;
+    /** @type {Set<number>} shares with a copy, or whose end is not on the disk yet */
+    const going = new Set();
+    /** @type {{done: number, all: number}|null} */
+    let before = null;
+    let usable = true;
+    /** @type {Promise<void>} one write at a time */
+    let writing = Promise.resolve();
+    const waiting = () => (state?.shares ?? []).some((s, i) => !s.result && !going.has(i));
+    return {
+      async load(frozen) {
+        let why = '';
+        try {
+          state = await frozen.readParts();
+          if (!state && record.copies.length) why = 'they are not on the disk';
+        } catch (e) { why = errorText(e); }
+        if (why) throw Object.assign(new Error(fill(PLAYTESTS_SCRIPTED_KEPT_PARTS_LOST_TEXT, { why })), { fault: 'gateway' });
+        if (state) before = { done: state.shares.filter((s) => s.result).length, all: state.shares.length };
+      },
+      plan: () => state,
+      spread(frozen, plan) {
+        const now = state ??= { packed: plan.packed, shares: plan.shares.map((s) => ({ ...s, result: null, left: null })) };
+        const save = async (/** @type {number} */ i) => {
+          const written = writing.then(() => frozen.saveParts(now));
+          writing = written.catch(() => {});
+          try { await written; } catch (e) {
+            usable = false;
+            activity.event({ type: 'run-playtest', message: `could not keep what ${record.id}'s copies answered for the next gateway: ${errorText(e)}; an update waits for this run to its end` });
+          }
+          going.delete(i);
+          changed();
+        };
+        return now.shares.map((share, i) => ({
+          result: share.result,
+          left: share.left,
+          going: () => { going.add(i); },
+          waits: (left) => { share.left = left; return save(i); },
+          // With no share left in line there is nothing to go on with: the run ends here, or its last one going writes it all.
+          done: async (r) => { share.result = r; share.left = null; if (waiting()) await save(i); else going.delete(i); },
+        }));
+      },
+      // Not spread yet: it has no copy, or it is one from before a restart that is still being read.
+      rests: () => usable && !going.size && (!state || waiting()),
+      usable: () => usable,
+      before: () => before,
+    };
+  }
+
+  /** Goes on with a run that had no copy going when the gateway stopped. @param {{record: TestRun, was: Asked}} o */
   function resume({ record, was }) {
     const found = was.projects.map((id) => need('projects').find(id));
     const missing = found.findIndex((f) => !f || 'error' in f);
@@ -3790,8 +3880,10 @@ export function createFeature(ctx) {
     // Every keep-alive names the run, so an agent whose call is cut off can ask for it (result_of). The lines go to
     // whoever waits on the run now: the call that started it until it answers, then each result_of call while it waits.
     const tail = base ? ` (report: ${base}.md)` : '';
+    // A run of several games is kept only while it has no copy: each game's code goes as that game ends.
+    const kept = projects.length === 1 ? keptParts(record, () => { void saveRuns(); noteHeld(); if (admit()) moved(); }) : null;
     /** @type {Live} */
-    const entry = { done: /** @type {*} */ (null), finished: false, detached: false, sinks: new Set(), groups: [], doing: '', stays: () => false, calls: new Set(), collects: new Set(), heldSince: again?.was.heldSince ?? null, heldMs: again?.was.heldMs ?? 0 };
+    const entry = { done: /** @type {*} */ (null), finished: false, detached: false, sinks: new Set(), groups: [], doing: '', stays: () => false, leaves: false, rests: () => (kept ? kept.rests() : !record.copies.length) && !cancelled.has(record.id), calls: new Set(), collects: new Set(), heldSince: again?.was.heldSince ?? null, heldMs: again?.was.heldMs ?? 0 };
     if (callCtx.progress) entry.sinks.add(callCtx.progress);
     live.set(record.id, entry);
     asked.set(record.id, { format: PLAYTESTS_SCRIPTED_KEPT_FORMAT, projects: projects.map((p) => p.id), args, ...(callCtx.session ? { session: callCtx.session } : {}), ...(callCtx.rawArgs ? { rawArgs: callCtx.rawArgs } : {}) });
@@ -3802,9 +3894,13 @@ export function createFeature(ctx) {
     /** @type {Set<string>} */
     const parts = new Set();
     void persisted.then(() => { saved = Boolean(runsFile) && !runsLoadError && !unsavedWhy; noteHeld(); });
-    // A slot whose copy has not been let in yet (it waits for room) goes back for an update.
-    entry.stays = () => saved && parts.size >= projects.length && !record.copies.length && !cancelled.has(record.id) && ![...holdsNow].some((h) => h.run === record.id && h.claimed);
-    const left = () => stopping && saved && !record.copies.length && !cancelled.has(record.id);
+    const onDisk = () => saved && parts.size >= projects.length && !cancelled.has(record.id);
+    // A slot whose copy has not been let in yet (it waits for room) goes back for an update. A copy still closing is
+    // waited for; one that could not be closed is not (it is tried again for as long as it takes).
+    entry.stays = () => onDisk() && entry.rests() && ![...holdsNow].some((h) => h.run === record.id && h.claimed && !(h.target && stranded.has(h.target)));
+    /** One of its copies still in line takes no slot while an update waits, whatever its other copies do. */
+    const shareStays = () => (kept ? onDisk() && kept.usable() : entry.stays());
+    const left = () => stopping && saved && (!record.copies.length || entry.leaves) && !cancelled.has(record.id);
     /** @type {number|null} when its first copy opened */
     let openedAt = null;
     const progress = (/** @type {string} */ text) => {
@@ -3814,12 +3910,12 @@ export function createFeature(ctx) {
     progress('starting');
     /** @type {Promise<void>[]} */
     const wrapUps = [];
-    const runCtx = { ...callCtx, runId: record.id, turn: { askedAt: startedAt, nth: ++runCount }, progress, started: () => record.copies.length > 0, stays: () => entry.stays(), left, resumed: again !== null,
+    const runCtx = { ...callCtx, runId: record.id, turn: { askedAt: startedAt, nth: ++runCount }, progress, started: () => record.copies.length > 0, stays: shareStays, left, resumed: again !== null, ...(kept ? { parts: kept } : {}),
       kept: (/** @type {string} */ part) => { parts.add(part); noteHeld(); },
       going: () => { if (entry.heldSince === null) return; entry.heldMs += now() - entry.heldSince; entry.heldSince = null; },
       placed, groups: entry.groups, wrapUps };
     activity.event({ type: 'run-playtest', message: `${record.label} ${again ? 'goes on in line after the restart' : 'started'}${record.intent ? ` (${record.intent})` : ''}${record.network ? `, with ${record.network.incomingReplicationLag} s of incoming replication lag` : ''}` });
-    // On the disk at once: a run that had a copy is never started again by the next gateway.
+    // On the disk at once: while a copy is going, the next gateway never goes on with the run.
     const onOpened = (/** @type {string} */ target) => { openedAt ??= now(); record.copies.push(target); void saveRuns(); };
     const go = async () => {
       /** @type {Record<string, *>[]} */
@@ -3857,7 +3953,7 @@ export function createFeature(ctx) {
         // report: true writes one even for a run that broke, so the agent finds an answer there.
         if (base) { try { value.report = writeReport(results, base, notTested()); } catch { /* the error answer still goes back */ } }
       }
-      // The gateway stops and the run had no copy yet: the next one goes on with it.
+      // The gateway stops and none of the run's copies was going: the next one goes on with it.
       if (left()) return { value: stateAnswer(record), isError: false };
       value.run = record.id;
       if (again || entry.heldMs) {
@@ -3866,6 +3962,8 @@ export function createFeature(ctx) {
           why: entry.heldMs ? fill(PLAYTESTS_SCRIPTED_HELD_UPDATE_TEXT, { seconds: Math.round(entry.heldMs / SECOND) }) : fill(PLAYTESTS_SCRIPTED_HELD_RESTART_TEXT, { time: clockOf(bootAt) }),
           code: takenAt && openedAt ? fill(PLAYTESTS_SCRIPTED_HELD_CODE_TEXT, { time: clockOf(takenAt), minutes: Math.round((openedAt - Date.parse(takenAt)) / MINUTE) }) : '',
         });
+        const before = kept?.before();
+        if (before?.done) value.held_in_line += fill(PLAYTESTS_SCRIPTED_HELD_PARTS_TEXT, before);
       }
       if (args.elsewhere) value.hosted_elsewhere = args.elsewhere;
       if (leftOut.length) value.left_out = leftOut;
@@ -4043,7 +4141,7 @@ export function createFeature(ctx) {
     /**
      * Background runs still going whose call has answered, and copies still stopping and closing after their run
      * answered (E1), for a pending update (the router's playtestsRunning): the update waits for them by name, as it
-     * waits for a run_playtest call in flight. One with no copy yet is left out: it goes on in the next gateway (PLAYTESTS_SCRIPTED_KEPT_FORMAT).
+     * waits for a run_playtest call in flight. One with no copy open or opening is left out: it goes on in the next gateway (PLAYTESTS_SCRIPTED_KEPT_FORMAT, PLAYTESTS_SCRIPTED_KEPT_PARTS_FORMAT).
      * @returns {string[]}
      */
     detached: () => [
@@ -4052,7 +4150,7 @@ export function createFeature(ctx) {
     ],
     /** Resolves once every copy's Play stop, network restore and close after its run answered is done (tests, shutdown). */
     idle: async () => { while (tails.size) await Promise.allSettled([...tails]); },
-    /** The router's hook when an update starts waiting (npm run update): runs with no copy yet take none. */
+    /** The router's hook when an update starts waiting (npm run update): what is still in line takes no copy. */
     updateHeld,
     /** Fills deps after creation (hooks are read at call time). @param {Partial<Deps>} more */
     setHooks(more) { Object.assign(deps, more); },
@@ -4068,6 +4166,7 @@ export function createFeature(ctx) {
     drain() { for (const entry of live.values()) if (entry.stays()) for (const tell of [...entry.calls, ...entry.collects]) tell(); },
     /** Closes the copies runs still have open, never holding the quit longer than PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS. */
     async stop() {
+      for (const entry of live.values()) entry.leaves = entry.rests();
       stopping = true;
       health.stop();
       for (const landed of landing.values()) landed();

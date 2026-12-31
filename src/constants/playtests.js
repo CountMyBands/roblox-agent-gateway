@@ -1916,7 +1916,23 @@ export const PLAYTESTS_SCRIPTED_KEPT_FORMAT = 1;
 /** A run kept over a restart whose request or code cannot be used. {why}. Applies to: run_playtest */
 export const PLAYTESTS_SCRIPTED_KEPT_CODE_LOST_TEXT = 'nothing was tested: the gateway restarted while this run waited in line, and what was kept of it cannot be used ({why}). Run it again';
 
-/** What a run with no copy yet says while an update waits. Applies to: run_playtest */
+/**
+ * The form in which the parts of a run that already had a copy are kept beside its frozen code (sources.js PARTS_FILE):
+ * how the run was spread over copies, what each finished copy answered, and what is left of one that was lost. Counted up
+ * whenever it changes: a run whose parts are in another form ends untested, saying so.
+ *
+ * Why: an update waited for every part of a run that had begun, also those still in line. On 2026-12-31 fourteen
+ *   two-player parts stood in line behind each other, and the update gave up after 50 minutes. Now only copies that are
+ *   open are waited for; the next gateway runs the parts that are left, and the run has one answer with all of them.
+ *   Kept apart from PLAYTESTS_SCRIPTED_KEPT_FORMAT, so runs in line from the version before still go on.
+ * Applies to: run_playtest (one game), npm run update
+ */
+export const PLAYTESTS_SCRIPTED_KEPT_PARTS_FORMAT = 1;
+
+/** A run whose first copies finished before a restart, and whose kept results cannot be used. {why}. Applies to: run_playtest */
+export const PLAYTESTS_SCRIPTED_KEPT_PARTS_LOST_TEXT = 'the gateway restarted while the rest of this run waited in line, and the results kept of its finished copies cannot be used ({why}). Run it again';
+
+/** What a run with a copy still in line says while an update waits. Applies to: run_playtest */
 export const PLAYTESTS_SCRIPTED_HELD_TEXT = 'waiting for a gateway update to finish; this run keeps its place and its code, and goes on by itself after it';
 
 /**
@@ -1930,6 +1946,9 @@ export const PLAYTESTS_SCRIPTED_HELD_UPDATE_TEXT = 'waited {seconds} s for a gat
 export const PLAYTESTS_SCRIPTED_HELD_RESTART_TEXT = 'was still in line when the gateway restarted, and went on at {time} UTC';
 /** {code} of PLAYTESTS_SCRIPTED_HELD_IN_LINE_TEXT. {time}: code.taken_at (UTC); {minutes}: how old its code was as its first copy opened. Applies to: run_playtest */
 export const PLAYTESTS_SCRIPTED_HELD_CODE_TEXT = '; its code is the project as it was at {time} UTC, {minutes} min before its copy opened';
+
+/** Added to PLAYTESTS_SCRIPTED_HELD_IN_LINE_TEXT when some of its copies finished before the restart. {done} of {all}. Applies to: run_playtest */
+export const PLAYTESTS_SCRIPTED_HELD_PARTS_TEXT = '; {done} of its {all} copies had finished before the restart and did not run again';
 
 /** code.changed_since_call and asked_changed when the gateway stopped before it had read the project folder once. {time}: when it was read (UTC). Applies to: run_playtest */
 export const PLAYTESTS_SCRIPTED_CALL_CODE_UNKNOWN_TEXT = 'The gateway restarted before it had read the project folder for this run: it tested the folder as it was at {time} UTC, and what changed since the call is not known';

@@ -381,9 +381,9 @@ export const APP_UPDATE_HOLDS_INTENT_CHARS = 60;
 export const APP_UPDATE_WAIT_MAX_MS = 600_000;
 
 /**
- * npm run update --drain: the update gives the playtests that have a copy longer to end (APP_UPDATE_DRAIN_WAIT_MAX_MS, or
- * --drain-minutes) before the usual wait begins. Runs still in line for a copy are never waited for and never end: they
- * keep their place and their code, and go on in the new gateway (PLAYTESTS_SCRIPTED_KEPT_FORMAT).
+ * npm run update --drain: the update gives the copies that are open longer to end (APP_UPDATE_DRAIN_WAIT_MAX_MS, or
+ * --drain-minutes) before the usual wait begins. What is still in line for a copy is never waited for and never ends: it
+ * keeps its place and its code, and goes on in the new gateway (PLAYTESTS_SCRIPTED_KEPT_FORMAT, PLAYTESTS_SCRIPTED_KEPT_PARTS_FORMAT).
  *
  * Why: a run with several copies and suites can take longer than the usual wait. Until 2026-12-30 a drain also let queued
  * runs run, as any other hold ended them; that held new playtests back for as long as the whole line took.
