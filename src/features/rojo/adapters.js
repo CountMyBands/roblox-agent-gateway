@@ -7,6 +7,7 @@
 // test ever starts Rojo or opens a project port.
 // v2: lib/rojo-projects.js probe(), isRojoProcess(), killTree(), pidAlive(),
 // decodeMsgpack(), launch(); server.js bundledFile(), runnableRojo(), ROJO_COMMAND.
+import { decodeMsgpack } from './served.js';
 import { timed } from '../../core/blockingSteps.js';
 import { killProcessTree, pidAlive } from '../../core/processes.js';
 import { execFile, spawn } from 'node:child_process';
@@ -17,8 +18,9 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Worker } from 'node:worker_threads';
 import {
-  ROJO_BIN_FOLDER, ROJO_COMMAND, ROJO_PLUGIN_INSTALL_FOLDER, ROJO_PLUGIN_INSTALL_FOLDER_MAC, ROJO_PROBE_MAX_BYTES, ROJO_PROBE_TIMEOUT_MS, ROJO_READ_SLICE_MS, ROJO_START_TIMEOUT_MS,
+  ROJO_BIN_FOLDER, ROJO_COMMAND, ROJO_PLUGIN_INSTALL_FOLDER, ROJO_PLUGIN_INSTALL_FOLDER_MAC, ROJO_PROBE_MAX_BYTES, ROJO_PROBE_TIMEOUT_MS,
 } from '../../constants/rojo.js';
 
 /**
@@ -28,81 +30,20 @@ import {
  * @property {number} [protocolVersion]
  * @property {number[]|null} [expectedPlaceIds]
  *
+ * @typedef {import('../scripted/scriptList.js').ScriptNode} ScriptNode
  * @typedef {object} RojoProcesses  how Rojo servers are started, checked and stopped
  * @property {(o: {command: string, args: string[], cwd: string, logPath: string}) => {pid: number|null, onError: (fn: (e: Error) => void) => void}} spawn  detached, output to logPath
  * @property {(pid: number|null|undefined) => boolean} alive
  * @property {(pid: number|null|undefined) => Promise<boolean>} isRojo  true only for a live process whose image is Rojo (ROJO_KILL_ONLY_REAL_ROJO)
  * @property {(pid: number) => Promise<void>} kill  the process and its children
  * @property {(port: number, host?: string) => Promise<ServerInfo|null>} probe  a Rojo server's info on the port (at host, default loopback), or null
- * @property {(port: number, take: (id: string, instance: *) => void) => Promise<string>} [instances]  everything the server there serves; answers its root's id (readInstances)
+ * @property {(port: number, hashed: boolean) => Promise<ScriptNode>} scripts  every script the server there serves, and what is kept beside them (served.js servedScripts)
  * @property {(port: number) => Promise<boolean>} [portFree]
  *
  * @typedef {{tailscale: string|null, lan: string|null}} HubAddresses  this PC's tailnet and local network IPv4 addresses, if any
  */
 
 export { pidAlive };
-
-/**
- * Just enough MessagePack for Rojo's answers (the current protocol answers in it):
- * maps, arrays, strings, binaries, numbers, booleans and nil. value: the next value; mapSize: the size of the map that
- * starts here, whose keys and values follow (a big one read piece by piece).
- * @param {Buffer} buffer @returns {{value: () => *, mapSize: () => number}}
- */
-export function msgpackReader(buffer) {
-  let at = 0;
-  /** @param {number} n */
-  const take = (n) => { const slice = buffer.subarray(at, at + n); at += n; if (slice.length < n) throw new Error('truncated'); return slice; };
-  /** @param {number} n */
-  const map = (n) => { /** @type {Record<string, *>} */ const value = {}; for (let i = 0; i < n; i++) { const key = read(); value[String(key)] = read(); } return value; };
-  /** @param {number} n */
-  const array = (n) => Array.from({ length: n }, () => read());
-  /** @returns {*} */
-  function read() {
-    const byte = take(1)[0];
-    if (byte <= 0x7f) return byte; // not-a-rule: msgpack format byte
-    if (byte >= 0xe0) return byte - 0x100; // not-a-rule: msgpack format byte
-    if ((byte & 0xf0) === 0x80) return map(byte & 0x0f); // not-a-rule: msgpack format byte
-    if ((byte & 0xf0) === 0x90) return array(byte & 0x0f); // not-a-rule: msgpack format byte
-    if ((byte & 0xe0) === 0xa0) return take(byte & 0x1f).toString('utf8'); // not-a-rule: msgpack format byte
-    switch (byte) {
-      case 0xc0: return null; // not-a-rule: msgpack format byte
-      case 0xc2: return false; // not-a-rule: msgpack format byte
-      case 0xc3: return true; // not-a-rule: msgpack format byte
-      case 0xc4: return take(take(1)[0]).toString('hex'); // not-a-rule: msgpack format byte
-      case 0xc5: return take(take(2).readUInt16BE(0)).toString('hex'); // not-a-rule: msgpack format byte
-      case 0xc6: return take(take(4).readUInt32BE(0)).toString('hex'); // not-a-rule: msgpack format byte
-      case 0xca: return take(4).readFloatBE(0); // not-a-rule: msgpack format byte
-      case 0xcb: return take(8).readDoubleBE(0); // not-a-rule: msgpack format byte
-      case 0xcc: return take(1)[0]; // not-a-rule: msgpack format byte
-      case 0xcd: return take(2).readUInt16BE(0); // not-a-rule: msgpack format byte
-      case 0xce: return take(4).readUInt32BE(0); // not-a-rule: msgpack format byte
-      case 0xcf: return Number(take(8).readBigUInt64BE(0)); // not-a-rule: msgpack format byte
-      case 0xd0: return take(1).readInt8(0); // not-a-rule: msgpack format byte
-      case 0xd1: return take(2).readInt16BE(0); // not-a-rule: msgpack format byte
-      case 0xd2: return take(4).readInt32BE(0); // not-a-rule: msgpack format byte
-      case 0xd3: return Number(take(8).readBigInt64BE(0)); // not-a-rule: msgpack format byte
-      case 0xd9: return take(take(1)[0]).toString('utf8'); // not-a-rule: msgpack format byte
-      case 0xda: return take(take(2).readUInt16BE(0)).toString('utf8'); // not-a-rule: msgpack format byte
-      case 0xdb: return take(take(4).readUInt32BE(0)).toString('utf8'); // not-a-rule: msgpack format byte
-      case 0xdc: return array(take(2).readUInt16BE(0)); // not-a-rule: msgpack format byte
-      case 0xdd: return array(take(4).readUInt32BE(0)); // not-a-rule: msgpack format byte
-      case 0xde: return map(take(2).readUInt16BE(0)); // not-a-rule: msgpack format byte
-      case 0xdf: return map(take(4).readUInt32BE(0)); // not-a-rule: msgpack format byte
-      default: throw new Error(`unsupported msgpack byte 0x${byte.toString(16)}`); // not-a-rule: hex radix
-    }
-  }
-  const mapSize = () => {
-    const byte = take(1)[0];
-    if ((byte & 0xf0) === 0x80) return byte & 0x0f; // not-a-rule: msgpack format byte
-    if (byte === 0xde) return take(2).readUInt16BE(0); // not-a-rule: msgpack format byte
-    if (byte === 0xdf) return take(4).readUInt32BE(0); // not-a-rule: msgpack format byte
-    throw new Error('not a msgpack map');
-  };
-  return { value: read, mapSize };
-}
-
-/** One whole MessagePack value (msgpackReader). @param {Buffer} buffer @returns {*} */
-export const decodeMsgpack = (buffer) => msgpackReader(buffer).value();
 
 /**
  * GET /api/rojo on a project's port: the server's own description, or null.
@@ -133,32 +74,17 @@ export function probe(port, { host = '127.0.0.1', timeoutMs = ROJO_PROBE_TIMEOUT
 }
 
 /**
- * Everything a Rojo server serves, one instance at a time (GET /api/read of its root), giving the app's other work its
- * turn between them: a big game's answer is tens of megabytes.
- * @param {number} port @param {(id: string, instance: *) => void} take @returns {Promise<string>} the root's id
+ * servedScripts (served.js) on a thread of its own, which ends with its answer. A big game's answer is near 100 MB, and a run
+ * start reads several: asking Windows for that much memory and clearing it again stopped the app for seconds when the PC
+ * was short of it. There only this read waits.
+ * @type {RojoProcesses['scripts']}
  */
-export async function readInstances(port, take) {
-  const get = (/** @type {string} */ route) => new Promise((resolve, reject) => {
-    http.get({ host: '127.0.0.1', port, path: route, headers: { host: `localhost:${port}` }, signal: AbortSignal.timeout(ROJO_START_TIMEOUT_MS) }, (res) => {
-      /** @type {Buffer[]} */
-      const chunks = [];
-      res.on('data', (chunk) => { chunks.push(chunk); });
-      res.on('error', reject);
-      res.on('end', () => (res.statusCode === 200 ? resolve(Buffer.concat(chunks)) : reject(new Error(`Rojo answered ${res.statusCode} for ${route}`)))); // not-a-rule: HTTP OK
-    }).on('error', reject);
-  });
-  const root = decodeMsgpack(/** @type {Buffer} */ (await get('/api/rojo'))).rootInstanceId;
-  const reader = msgpackReader(/** @type {Buffer} */ (await get(`/api/read/${root}`)));
-  let turn = performance.now();
-  for (let left = reader.mapSize(); left > 0; left--) {
-    if (reader.value() !== 'instances') { reader.value(); continue; }
-    for (let n = reader.mapSize(); n > 0; n--) {
-      take(String(reader.value()), reader.value());
-      if (performance.now() - turn > ROJO_READ_SLICE_MS) { await new Promise((resolve) => { setImmediate(resolve); }); turn = performance.now(); }
-    }
-  }
-  return String(root);
-}
+export const readScripts = (port, hashed) => new Promise((resolve, reject) => {
+  const worker = new Worker(new URL('./servedWorker.js', import.meta.url), { workerData: { port, hashed } });
+  worker.on('message', ({ tree, error }) => (error ? reject(new Error(error)) : resolve(tree)));
+  worker.on('error', reject);
+  worker.on('exit', (code) => reject(new Error(`reading what Rojo serves stopped (exit code ${code})`))); // after its answer: changes nothing
+});
 
 /** Whether nothing listens on a loopback port. @param {number} port @returns {Promise<boolean>} */
 export const portFree = (port) => new Promise((resolve) => {
@@ -212,7 +138,7 @@ export function spawnRojo({ command, args, cwd, logPath }) {
 export const realProcesses = Object.freeze({
   spawn: spawnRojo, alive: pidAlive, isRojo: isRojoProcess, kill: killTree,
   probe: (/** @type {number} */ port, /** @type {string|undefined} */ host) => probe(port, host ? { host } : {}),
-  instances: readInstances, portFree,
+  scripts: readScripts, portFree,
 });
 
 /** An IPv4 address as a number. @param {string} ip */

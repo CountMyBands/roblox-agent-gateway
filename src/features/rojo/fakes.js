@@ -7,6 +7,7 @@
 // Used by test/rojo-*.test.mjs.
 import { readFileSync } from 'node:fs';
 import { SYNC_ONCE_OLD_PLUGIN } from './luau.js';
+import { servedScripts } from './served.js';
 
 /**
  * @typedef {import('./adapters.js').RojoProcesses} RojoProcesses
@@ -45,7 +46,7 @@ export class FakeRojoProcesses {
       isRojo: async (pid) => Boolean(pid && this.procs.get(pid)?.alive && this.procs.get(pid)?.rojo),
       kill: async (pid) => { this.killed.push(pid); const p = this.procs.get(pid); if (p) { p.alive = false; p.serving = false; } },
       probe: async (port) => this.probe(port),
-      instances: async (port, take) => {
+      scripts: (port, hashed) => servedScripts(port, hashed, async (_port, take) => {
         let n = 0;
         /** @param {FakeInstance} i @returns {string} */
         const give = (i) => {
@@ -54,7 +55,7 @@ export class FakeRojoProcesses {
           return id;
         };
         return give(this.trees.get(port) ?? this.tree);
-      },
+      }),
       portFree: async (port) => !this.takenPorts.has(port),
     };
   }

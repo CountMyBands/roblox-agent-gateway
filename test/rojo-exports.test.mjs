@@ -7,6 +7,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';
+import { readScripts } from '../src/features/rojo/adapters.js';
+import { sourceHash } from '../src/features/scripted/layers.js';
 import { ROJO_EXPORTS_FILE, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_SECRET_HEADER, ROJO_START_TIMEOUT_MS } from '../src/constants/rojo.js';
 
 const PLACE = 555;
@@ -96,14 +98,37 @@ test('the list of scripts: what Rojo serves, folders without any left out unless
     { name: 'Lighting', className: 'Lighting', keeps: true },
   ] };
   const served = w.open();
-  const root = await served.scripts((s) => `#${s}`);
+  const root = await served.scripts();
   assert.deepEqual(root, { name: 'game', className: 'DataModel', keeps: true, hash: null, children: [
     { name: 'ServerStorage', className: 'ServerStorage', keeps: true, hash: null, children: [
-      { name: 'Server', className: 'Folder', keeps: false, hash: null, children: [{ name: 'Round', className: 'ModuleScript', keeps: false, hash: '#return 1', children: [] }] },
+      { name: 'Server', className: 'Folder', keeps: false, hash: null, children: [{ name: 'Round', className: 'ModuleScript', keeps: false, hash: sourceHash('return 1'), children: [] }] },
     ] },
   ] });
   await new Promise((resolve) => { setImmediate(resolve); });
   assert.equal(w.running().length, 1, 'and its server ends again');
+});
+
+test("a real server's answer is read on a thread of its own: the scripts with their hashes, or why it could not be read", async (t) => {
+  // Just enough MessagePack to stand in for Rojo's answers.
+  const str = (s) => Buffer.concat([Buffer.from([0xd9, s.length]), Buffer.from(s)]);
+  const enc = (v) => (typeof v === 'string' ? str(v) : typeof v === 'boolean' ? Buffer.from([v ? 0xc3 : 0xc2]) : Array.isArray(v) ? Buffer.concat([Buffer.from([0x90 | v.length]), ...v.map(enc)])
+    : Buffer.concat([Buffer.from([0x80 | Object.keys(v).length]), ...Object.entries(v).flatMap(([k, x]) => [str(k), enc(x)])]));
+  const instances = {
+    r: { Name: 'game', ClassName: 'DataModel', Children: ['s'], Properties: {}, Metadata: { ignoreUnknownInstances: true } },
+    s: { Name: 'ServerStorage', ClassName: 'ServerStorage', Children: ['m', 'e'], Properties: {}, Metadata: { ignoreUnknownInstances: true } },
+    m: { Name: 'Round', ClassName: 'ModuleScript', Children: [], Properties: { Source: { String: 'return 1\r\n' } }, Metadata: { ignoreUnknownInstances: true } },
+    e: { Name: 'Map', ClassName: 'Part', Children: [], Properties: {}, Metadata: { ignoreUnknownInstances: true } },
+  };
+  let status = 200;
+  const server = http.createServer((req, res) => { res.statusCode = req.url === '/api/rojo' ? 200 : status; res.end(enc(req.url === '/api/rojo' ? { rootInstanceId: 'r' } : { sessionId: 'x', instances })); });
+  t.after(() => server.close());
+  await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+  const { port } = server.address();
+  const names = (root) => [root.className, root.children[0].name, ...root.children[0].children.map((c) => [c.name, c.hash])];
+  assert.deepEqual(names(await readScripts(port, true)), ['DataModel', 'ServerStorage', ['Round', sourceHash('return 1\n')]]);
+  assert.deepEqual(names(await readScripts(port, false)), ['DataModel', 'ServerStorage', ['Round', '']]);
+  status = 500;
+  await assert.rejects(readScripts(port, true), /Rojo answered 500 for \/api\/read\/r/);
 });
 
 test("live: the scripts a project's live server serves now, and those of another project for the same place; never one that is off, elsewhere or for another place", async () => {

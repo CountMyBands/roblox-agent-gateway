@@ -15,7 +15,7 @@ import { PLAYTESTS_SCRIPTED_EXPORT_PARALLEL_FILES } from '../../constants/playte
  * @typedef {object} Layer  where a run's files are read from
  * @property {(at: string) => Promise<Node|null>} look  what is at an absolute path, links followed (null: nothing)
  * @property {(dir: DirNode) => Promise<{name: string, node: Node|null, to?: string}[]>} list  a folder's entries (node null: a link to nothing; to: where it points)
- * @property {(files: FileNode[], take: (file: FileNode, bytes: Buffer) => Promise<void>) => Promise<void>} read  every file's bytes, in any order; one gone since the look is left out
+ * @property {(files: FileNode[], take: (file: FileNode, bytes: Buffer) => Promise<void>) => Promise<void>} read  every file's bytes, in any order, only until take is done; one gone since the look is left out
  */
 
 /** What a path that is not there (any more) fails with. */
@@ -30,16 +30,42 @@ export const isIn = (dir, at) => { const rel = path.relative(dir, at); return re
 
 /**
  * Runs task over items, a few at once. The first failure ends it, once the tasks already running are done.
- * @template T @param {T[]} items @param {(item: T) => Promise<void>} task
+ * @template T, L @param {T[]} items @param {(item: T, own: L) => Promise<void>} task
+ * @param {() => L} [ownOf]  what each of those few keeps for all its items
  */
-export async function each(items, task) {
+export async function each(items, task, ownOf = () => /** @type {L} */ (undefined)) {
   let next = 0;
   /** @type {{error: unknown}|null} */
   let failed = null;
   await Promise.all(Array.from({ length: Math.min(PLAYTESTS_SCRIPTED_EXPORT_PARALLEL_FILES, items.length) }, async () => {
-    while (!failed && next < items.length) { try { await task(items[next++]); } catch (error) { failed ??= { error }; } }
+    const own = ownOf();
+    while (!failed && next < items.length) { try { await task(items[next++], own); } catch (error) { failed ??= { error }; } }
   }));
   if (failed) throw /** @type {{error: unknown}} */ (failed).error;
+}
+
+/**
+ * Reads files one after another into the same piece of memory: what it answers holds until the next read. A run reads its
+ * thousands of files twice, and new memory for each of them stopped the app when the PC was short of it.
+ * @returns {(file: string) => Promise<Buffer>}
+ */
+export function fileReader() {
+  let held = Buffer.alloc(0);
+  return async (file) => {
+    const handle = await fs.promises.open(file);
+    try {
+      let length = 0;
+      // One byte more than it has: only an empty read says it is the end.
+      let room = (await handle.stat()).size + 1;
+      for (;;) {
+        if (room > held.length) { const more = Buffer.allocUnsafeSlow(room); held.copy(more, 0, 0, length); held = more; }
+        const { bytesRead } = await handle.read(held, length, held.length - length, length);
+        if (!bytesRead) return held.subarray(0, length);
+        length += bytesRead;
+        if (length === held.length) room = length * 2; // it grew meanwhile; not-a-rule: doubled
+      }
+    } finally { await handle.close(); }
+  };
 }
 
 /**
@@ -77,10 +103,10 @@ export function diskLayer({ redirect } = {}) {
         return { name: e.name, node, ...(!node && e.isSymbolicLink() ? { to: await fs.promises.readlink(at).catch(() => undefined) } : {}) };
       }));
     },
-    read: (files, take) => each(files, async (file) => {
+    read: (files, take) => each(files, async (file, readFile) => {
       let bytes;
-      try { bytes = await fs.promises.readFile(file.real); } catch (e) { if (GONE.has(/** @type {*} */ (e)?.code)) return; throw e; }
+      try { bytes = await readFile(file.real); } catch (e) { if (GONE.has(/** @type {*} */ (e)?.code)) return; throw e; }
       await take(file, bytes);
-    }),
+    }, fileReader),
   };
 }

@@ -75,7 +75,6 @@ import { createSources } from './sources.js';
 import { createCodeCheck, deliveryError } from './codeCheck.js';
 import { createScriptList, eachScript, emptyRoot, namesText, shownPath, shownScript } from './scriptList.js';
 import { placeScriptEntries } from './placeScripts.js';
-import { sourceHash } from './layers.js';
 import { casesRan, compactAnswer, pageAnswer, verdictIsError, verdictOf } from './answer.js';
 import {
   PLAYTESTS_SCRIPTED_CALL_CODE_UNKNOWN_TEXT, PLAYTESTS_SCRIPTED_HELD_CODE_TEXT, PLAYTESTS_SCRIPTED_HELD_IN_LINE_TEXT, PLAYTESTS_SCRIPTED_HELD_RESTART_TEXT, PLAYTESTS_SCRIPTED_HELD_TEXT, PLAYTESTS_SCRIPTED_HELD_UPDATE_TEXT, PLAYTESTS_SCRIPTED_KEPT_CODE_LOST_TEXT, PLAYTESTS_SCRIPTED_KEPT_FORMAT,
@@ -3008,7 +3007,7 @@ export function createFeature(ctx) {
     const listAt = now();
     /** @type {ScriptNode} */
     let root;
-    try { [root] = await Promise.all([served ? served.scripts(sourceHash) : emptyRoot(), frozen.whole]); } catch (e) {
+    try { [root] = await Promise.all([served ? served.scripts() : emptyRoot(), frozen.whole]); } catch (e) {
       return { ...base, ok: false, error: `nothing was tested: ${errorText(e)}`, fault: /** @type {*} */ (e)?.fault ?? 'gateway' };
     }
     await looked;

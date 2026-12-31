@@ -10,7 +10,7 @@ import path from 'node:path';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
 import { createSources } from '../src/features/scripted/sources.js';
-import { diskLayer, sourceHash } from '../src/features/scripted/layers.js';
+import { diskLayer, fileReader, sourceHash } from '../src/features/scripted/layers.js';
 import { discoverTests } from '../src/features/scripted/harness.js';
 import { PLAYTESTS_SCRIPTED_EXPORT_LATE_PAUSE_MS, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN } from '../src/constants/playtests.js';
 
@@ -51,6 +51,15 @@ function world({ values = {}, layer, dataDir = tmp() } = {}) {
 }
 const read = (at) => fs.readFileSync(at, 'utf8');
 const left = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir) : []);
+
+test('fileReader: each file whole, whatever the one before it was: longer, shorter, empty', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-'));
+  const files = ['a longer first file', '', 'short', 'x'.repeat(200_000), 'last'].map((text, i) => { const at = path.join(dir, String(i)); fs.writeFileSync(at, text); return { at, text }; });
+  const readFile = fileReader();
+  for (const { at, text } of files) assert.equal((await readFile(at)).toString('utf8'), text);
+  await assert.rejects(readFile(path.join(dir, 'gone')), { code: 'ENOENT' });
+  fs.rmSync(dir, { recursive: true });
+});
 
 test('freeze: everything the project uses is copied, the source is left alone, and later edits do not reach the copy', async () => {
   const root = tmp();

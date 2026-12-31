@@ -9,7 +9,8 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';
-import { decodeMsgpack, pluginsFolder, probe, resolveRojoCommand } from '../src/features/rojo/adapters.js';
+import { pluginsFolder, probe, resolveRojoCommand } from '../src/features/rojo/adapters.js';
+import { decodeMsgpack } from '../src/features/rojo/served.js';
 import { ROJO_MANAGER_PORT, ROJO_PLUGIN_SECRET_HEADER } from '../src/constants/rojo.js';
 
 /** The machine secret requests carry (a test issues one per world). */

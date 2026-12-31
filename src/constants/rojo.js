@@ -840,13 +840,6 @@ export const ROJO_EXPORT_START_TIMEOUT_MS = 300_000;
  */
 export const ROJO_EXPORT_POLL_MS = 100;
 
-/**
- * How long reading everything a Rojo server serves may hold the app's main thread before other work gets its turn (ms).
- *
- * Why: a big game's answer is tens of megabytes, and every agent's call runs on that thread.
- * Applies to: run_playtest
- */
-export const ROJO_READ_SLICE_MS = 10;
 
 /**
  * Server logs folder, under the data folder.

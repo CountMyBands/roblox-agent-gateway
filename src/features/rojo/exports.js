@@ -21,12 +21,11 @@ import { errorText } from '../../core/text.js';
  * @typedef {object} Served
  * @property {string} id
  * @property {() => Promise<() => Promise<void>>} use  starts the server if nobody else uses it; answers when it serves, with what ends the use
- * @property {(hashOf: (source: string) => string) => Promise<ScriptNode>} scripts  every script it serves, and what is kept beside them
+ * @property {() => Promise<ScriptNode>} scripts  every script it serves with its source's hash, and what is kept beside them
  * @property {() => Promise<void>} close
  */
 
 const RUN_ENDED = "the run's code is no longer served: the run has ended";
-const SCRIPTS = new Set(['ModuleScript', 'Script', 'LocalScript']);
 
 /**
  * @param {{projects: import('./projects.js').Projects, processes: import('./adapters.js').RojoProcesses, dataDir: string,
@@ -93,27 +92,6 @@ export function createExports({ projects, processes, dataDir, activity, now, sle
     if (pid) await end(pid);
   }
 
-  /** Every script the Rojo server on a port serves, and what is kept beside them. @param {number} port @param {(source: string) => string} hashOf @returns {Promise<ScriptNode>} */
-  async function scriptsOn(port, hashOf) {
-    if (!processes.instances) throw new Error('this gateway cannot read what Rojo serves');
-    /** @type {Map<string, ScriptNode & {ids: string[]}>} */
-    const all = new Map();
-    const root = await processes.instances(port, (id, i) => {
-      const script = SCRIPTS.has(i.ClassName);
-      all.set(id, { name: i.Name, className: i.ClassName, keeps: i.Metadata?.ignoreUnknownInstances === true, hash: script ? hashOf(String(i.Properties?.Source?.String ?? '')) : null, children: [], ids: i.Children ?? [] });
-    });
-    /** What is worth keeping of an instance: its scripts, and where what is kept changes. @param {string} id @param {boolean|null} above @returns {ScriptNode|null} */
-    const pruned = (id, above) => {
-      const n = all.get(id);
-      if (!n) return null;
-      const children = n.ids.map((c) => pruned(c, n.keeps)).filter((c) => c !== null);
-      return n.hash !== null || children.length || n.keeps !== above ? { name: n.name, className: n.className, keeps: n.keeps, hash: n.hash, children } : null;
-    };
-    const tree = pruned(root, null);
-    if (!tree) throw new Error('Rojo served nothing');
-    return tree;
-  }
-
   /**
    * The scripts the live syncs into a project's place serve now: the project's own, and those of any other project here
    * for one of the same places (two people's folders of one game). Their sources are not hashed: hash is ''.
@@ -127,7 +105,7 @@ export function createExports({ projects, processes, dataDir, activity, now, sle
     const places = new Set(own.placeIds ?? []);
     const here = (/** @type {{id: string}} */ p) => { const { project } = projects.find(p.id); return Boolean(project && !projects.isRemote(project)); };
     const beside = all.filter((p) => p === own || (p.state === 'running' && here(p) && (p.placeIds ?? []).some((/** @type {number} */ id) => places.has(id))));
-    return Promise.all(beside.map((p) => scriptsOn(p.port, () => '')));
+    return Promise.all(beside.map((p) => processes.scripts(p.port, false)));
   }
 
   /** @param {ExportInit} o @returns {Served} */
@@ -166,9 +144,9 @@ export function createExports({ projects, processes, dataDir, activity, now, sle
     };
     return {
       id: p.id, use,
-      async scripts(hashOf) {
+      async scripts() {
         const release = await use();
-        try { return await scriptsOn(p.port, hashOf); } finally { void release(); }
+        try { return await processes.scripts(p.port, true); } finally { void release(); }
       },
       async close() {
         closed = true;

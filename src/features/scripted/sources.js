@@ -26,7 +26,7 @@ import { errorText, fill } from '../../core/text.js';
 import { sleep as realSleep } from '../../core/sleep.js';
 import { parseJsonc } from '../../core/jsonc.js';
 import { createGitSources } from './gitSources.js';
-import { diskLayer, each, isIn, sha256, sourceError, sourceHash } from './layers.js';
+import { diskLayer, each, fileReader, isIn, sha256, sourceError, sourceHash } from './layers.js';
 import { gameFileOf } from './placeRows.js';
 import { placeScriptsFileOf, readPlaceScripts } from './placeScripts.js';
 import { namesText } from './scriptList.js';
@@ -318,17 +318,17 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
         const call = await read(AT_CALL_FILE);
         return call && { atCall: new Map(call.files) };
       }
-      await each(m.files, async ([rel, hash]) => {
+      await each(m.files, async ([rel, hash], readFile) => {
         const file = path.join(dir, rel);
         const { dev, ino, size } = await fs.promises.stat(file, { bigint: true });
         const key = `${dev}:${ino}`;
-        const found = readBack.get(key) ?? sha256(await fs.promises.readFile(file));
+        const found = readBack.get(key) ?? sha256(await readFile(file));
         readBack.set(key, found);
         if (found !== hash) throw new Error(`${rel.replaceAll('\\', '/')} is not what was frozen`);
         written.set(file, hash);
         const kept = stored.get(hash);
         if (kept) kept.at.add(file); else { stored.set(hash, { at: new Set([file]), size: Number(size) }); bytesStored += Number(size); }
-      });
+      }, fileReader);
       return frozenOf(m, dir, Promise.resolve(), dropper(written, dir));
     } catch (e) {
       await dropper(written, dir)();
@@ -485,9 +485,9 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
       for (const f of rels) if (f.script) byScript.set(f.script, [...(byScript.get(f.script) ?? []), f.at]);
       // Read back while Rojo starts: the export holds what was read, and a virus scanner has looked at its files by the time
       // Rojo opens them one after another (which took it 20 s and more on 6,000 new files, 2026-12-28).
-      const whole = each([...written], async ([file, hash]) => {
-        if (used.has(dir) && sha256(await fs.promises.readFile(file)) !== hash) throw sourceError(`${path.relative(dir, file).replaceAll('\\', '/')} in the run's frozen code is not what was read`, 'gateway');
-      });
+      const whole = each([...written], async ([file, hash], readFile) => {
+        if (used.has(dir) && sha256(await readFile(file)) !== hash) throw sourceError(`${path.relative(dir, file).replaceAll('\\', '/')} in the run's frozen code is not what was read`, 'gateway');
+      }, fileReader);
       whole.catch(() => {});
       const placeFile = placeScriptsFileOf(project.projectPath);
       const placeScripts = { file: path.basename(placeFile), list: plan.files.has(placeFile) ? readPlaceScripts(await fs.promises.readFile(out(placeFile), 'utf8'), path.basename(placeFile)) : null };
