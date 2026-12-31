@@ -94,6 +94,17 @@ export const HEALTH_PING_AGAIN_BEFORE_RESTART_TEXT = "Did not restart '{machine}
 export const HEALTH_STOP_CLOSE_TIMEOUT_MS = 10_000;
 
 /**
+ * How long a Studio MCP server whose link closes has to end by itself, its input closed, before it is killed with every
+ * process under it (ms); the kill itself is waited for as long at most.
+ *
+ * Why: On Windows it runs under cmd.exe (mcp.bat). The MCP SDK waits as long, then ends only cmd.exe: a server that had
+ * stopped answering lived on and kept the port every Studio there connects to, so no restart of the link helped.
+ * Learned from: a playtest machine that ran out of memory took no test copy for over half an hour (2026-12-31)
+ * Applies to: the hub's own Studio MCP server and the one each paired machine's app runs
+ */
+export const HEALTH_STUDIO_MCP_END_WAIT_MS = 2_000;
+
+/**
  * Longest wait for each step of stopping the gateway (ms): each feature, the device link, the machines.
  *
  * Why: A step whose stop never settled kept the whole gateway from stopping: clean checks hung after their last test,

@@ -18,7 +18,7 @@ import { z } from 'zod';
 import { DATA_LOGS_BACKEND_STDERR } from '../constants/data.js';
 import {
   HEALTH_CONNECT_TIMEOUT_MS, HEALTH_END_CALLS_ON_STUDIO_DISCONNECT, HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT, HEALTH_PING_TIMEOUT_MS,
-  HEALTH_PING_AGAIN_BEFORE_RESTART, HEALTH_PING_AGAIN_BEFORE_RESTART_TEXT, HEALTH_NO_RESTART_WHILE_APP_SILENT, HEALTH_NO_RESTART_WHILE_APP_SILENT_TEXT, HEALTH_STUDIO_DISCONNECT_PATTERNS, HEALTH_RECONNECT_INITIAL_MS, HEALTH_RECONNECT_MAX_MS, HEALTH_STOP_CLOSE_TIMEOUT_MS, HEALTH_TOOLS_LIST_TIMEOUT_MS,
+  HEALTH_STUDIO_MCP_END_WAIT_MS, HEALTH_PING_AGAIN_BEFORE_RESTART, HEALTH_PING_AGAIN_BEFORE_RESTART_TEXT, HEALTH_NO_RESTART_WHILE_APP_SILENT, HEALTH_NO_RESTART_WHILE_APP_SILENT_TEXT, HEALTH_STUDIO_DISCONNECT_PATTERNS, HEALTH_RECONNECT_INITIAL_MS, HEALTH_RECONNECT_MAX_MS, HEALTH_STOP_CLOSE_TIMEOUT_MS, HEALTH_TOOLS_LIST_TIMEOUT_MS,
 } from '../constants/health.js';
 import { MACHINES_DEVICE_LINK_WAITING_MESSAGE, MACHINES_EMPTY_TOOLS_RELIST_MS, MACHINES_LENIENT_TOOL_SCHEMAS, MACHINES_LINK_DOWN_WORDS, MACHINES_LENIENT_TOOL_SCHEMAS_STRIP_KEYS } from '../constants/machines.js';
 import { fill, errorText } from '../core/text.js';
@@ -69,18 +69,61 @@ export class StudioDisconnected extends Error {
 const SECOND_MS = 1000; // not-a-rule: milliseconds in a second
 
 /**
+ * A stdio link whose close() leaves nothing it started running: the SDK's own kills only the process it started, which
+ * on Windows is the cmd.exe around StudioMCP.exe (HEALTH_STUDIO_MCP_END_WAIT_MS).
+ */
+class StudioMcpTransport extends StdioClientTransport {
+  /** @type {Promise<void>|null} */
+  #closing = null;
+
+  /** @param {import('@modelcontextprotocol/sdk/client/stdio.js').StdioServerParameters} server @param {{killTree: (pid: number) => Promise<void>, endWaitMs: number}} o */
+  constructor(server, { killTree, endWaitMs }) {
+    super(server);
+    this.killTree = killTree;
+    this.endWaitMs = endWaitMs;
+  }
+
+  /** @returns {Promise<void>} */
+  close() {
+    this.#closing ??= this.#end().finally(() => { this.#closing = null; });
+    return this.#closing;
+  }
+
+  async #end() {
+    /** @type {import('node:child_process').ChildProcess|undefined} the SDK keeps it to itself */
+    const child = /** @type {*} */ (this)._process;
+    if (child?.pid && child.exitCode === null && child.signalCode === null) {
+      const ended = new Promise((resolve) => { child.once('close', resolve); });
+      /** @param {Promise<*>} what @returns {Promise<boolean>} whether it came within endWaitMs */
+      const within = async (what) => {
+        /** @type {NodeJS.Timeout|undefined} */
+        let timer;
+        const came = await Promise.race([what.then(() => true), new Promise((resolve) => { timer = setTimeout(() => resolve(false), this.endWaitMs); })]);
+        clearTimeout(timer);
+        return came;
+      };
+      try { child.stdin?.end(); } catch { /* already closed */ }
+      // The tree goes while its top still runs: once that is gone, nothing says what it started.
+      if (!(await within(ended))) await within(this.killTree(child.pid).catch(() => {}));
+    }
+    await super.close();
+  }
+}
+
+/**
  * The stdio link to a local Studio MCP command (the hub's own StudioMCP). The
  * device's app (src/devices/client.js) starts its own StudioMCP with this too.
  * @param {Transport} t
+ * @param {{killTree?: (pid: number) => Promise<void>, endWaitMs?: number}} [o]  tests pass their own
  */
-export function studioMcpTransport(t) {
-  return new StdioClientTransport({
+export function studioMcpTransport(t, { killTree = killProcessTree, endWaitMs = HEALTH_STUDIO_MCP_END_WAIT_MS } = {}) {
+  return new StudioMcpTransport({
     command: t.command,
     args: t.args ?? [],
     // StudioMCP (mcp.bat on Windows) needs more than the SDK's reduced default environment.
     env: /** @type {Record<string, string>} */ ({ ...process.env, ...(t.env ?? {}) }),
     stderr: 'pipe',
-  });
+  }, { killTree, endWaitMs });
 }
 
 // Accepts anything shaped like a tool list; the tools are cleaned up after.
