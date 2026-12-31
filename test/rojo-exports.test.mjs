@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';
-import { ROJO_EXPORTS_FILE, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_SECRET_HEADER } from '../src/constants/rojo.js';
+import { ROJO_EXPORTS_FILE, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_SECRET_HEADER, ROJO_START_TIMEOUT_MS } from '../src/constants/rojo.js';
 
 const PLACE = 555;
 const MARKER = 2 ** 47 + 5;
@@ -60,6 +60,30 @@ test("a server that is not the run's own is never taken for it, and one Rojo ref
   const spawn = w.procs.spawn.bind(w.procs);
   w.procs.spawn = (o) => { const r = spawn(o); w.procs.crash(r.pid); fs.writeFileSync(o.logPath, '\u001b[31m[ERROR rojo] File does not exist: src\u001b[0m\n'); return r; };
   await assert.rejects(broken.use(), (e) => e.fault === 'yours' && /could not serve the run's code: \[ERROR rojo\] File does not exist: src$/.test(e.message));
+});
+
+test('a server still loading on a busy hub is waited for, never ended and started anew; a run that ends stops waiting', async () => {
+  const w = await world();
+  const before = w.procs.spawned.length;
+  const probe = w.procs.probe.bind(w.procs);
+  const from = w.clock.now();
+  w.procs.probe = async (port) => (w.clock.now() - from < ROJO_START_TIMEOUT_MS * 3 ? null : probe(port));
+  const served = w.open();
+  const done = await served.use();
+  assert.equal(w.procs.spawned.length, before + 1, 'the one server, which kept what it had loaded');
+  assert.ok(w.clock.now() - from >= ROJO_START_TIMEOUT_MS * 3);
+  await done();
+
+  // It never answers, and the run ends meanwhile.
+  const late = w.open({ id: 'run_2' });
+  let asked = 0;
+  /** @type {Promise<void>|undefined} */
+  let closing;
+  w.procs.probe = async () => { if (++asked === 3) closing = late.close(); return null; };
+  await assert.rejects(late.use(), /the run has ended/);
+  await closing;
+  assert.ok(asked < 6, 'at once, not after the whole wait');
+  assert.equal(w.running().length, 1, "only the project's own server is left");
 });
 
 test('the list of scripts: what Rojo serves, folders without any left out unless they change what is kept', async () => {
