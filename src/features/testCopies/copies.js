@@ -2337,6 +2337,14 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   });
 
   /**
+   * How many copies are on their way on a machine: from its pick until its Studio is open and synced, or the opening
+   * failed, and a copy being restarted. Unlike beingMade it goes on once the file is there: the launch can still wait
+   * for its turn then, with no Studio to see yet (its machine's app must not restart: DEVICES_UPDATES_WAIT_FOR_TESTS).
+   * @param {string} machine
+   */
+  const comingCount = (machine) => startingOn(machine).length;
+
+  /**
    * A copy launched on a machine whose launch has not connected yet, by the file its Studio opened: Studio lists its
    * window before the launch matches it, and that window is this copy, never a plain Studio (Devices, list_roblox_studios).
    * @param {string} machine @param {string} file @returns {ListedCopy|null}
@@ -2435,7 +2443,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     emptyStudiosHeld,
     /** How long a machine's last test copies took from being made to their window connecting, newest first; connected: false: it had not after that long. @param {string} machine */
     recentOpenings: (machine) => (openings.get(machine) ?? []).map((o) => ({ ...o })),
-    whileReopening, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, launchingFor, byTarget, openCount, downloadPlace: download,
+    whileReopening, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, comingCount, launchingFor, byTarget, openCount, downloadPlace: download,
     playChildren, stopPlayChildren, playtestMachines, machinesOut, machinesAway, openTrial, reserve, claimBlender,
     /** The Blender jobs taking room now, and the slots they take on a machine. */
     blenders: () => [...blenders].map((b) => ({ ...b })),

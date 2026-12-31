@@ -259,7 +259,9 @@ test('DEVICES_UPDATES_WAIT_FOR_TESTS: a machine whose app has an update ready ta
   gw.features.playtests.playtests.summary = () => queues;
   const copies = gw.features.testCopies.copies;
   /** @type {*[]} */ let making = [];
-  copies.beingMade = () => making;
+  copies.comingCount = (/** @type {string} */ machine) => making.filter((c) => c.machine === machine).length;
+  let launching = 0;
+  gw.features.launch.launcher.openingOn = (/** @type {string} */ machine) => (machine === 'macbook' ? launching : 0);
   const at = new Date().toISOString();
   const copy = { machine: 'macbook', kind: 'test', openedAt: at, lastUsedAt: at };
   copies.list = () => [{ ...copy, target: 'macbook:harbor', file: 'a.rbxl', state: 'open' }];
@@ -300,8 +302,13 @@ test('DEVICES_UPDATES_WAIT_FOR_TESTS: a machine whose app has an update ready ta
     // The turn ends while a copy is being made there, then nothing is left but an open copy nobody uses.
     making = [{ ...copy, target: '', file: '', state: 'starting' }];
     queues = {};
-    await waitFor(() => gw.devices.updateOf('macbook')?.waitingFor.join() === 'test copies being made: 1', 10000, 'the copy being made to be waited for');
+    await waitFor(() => gw.devices.updateOf('macbook')?.waitingFor.join() === 'test copies being opened: 1', 10000, 'the copy being opened to be waited for');
+    // A Studio waiting for its launch turn there is waited for the same way.
+    launching = 1;
     making = [];
+    await waitFor(() => gw.devices.updateOf('macbook')?.waitingFor.join() === 'Studios opening: 1', 10000, 'the Studio being opened to be waited for');
+    assert.ok(!gw.activity.list().some((/** @type {*} */ e) => /installs update 3\.2\.0 now/.test(e.message ?? '')), 'not told to install meanwhile');
+    launching = 0;
     assert.equal(await settled(first.done), true);
     assert.match(why(), /about to update/, 'nothing new goes there while it restarts');
     // It could not install: it takes copies again.

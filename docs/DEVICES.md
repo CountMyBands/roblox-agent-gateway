@@ -462,8 +462,8 @@ nothing is being tested there, quits; a small script then swaps the app in place
 
 **Playtests finish first** (`DEVICES_UPDATES_WAIT_FOR_TESTS`). An unpacked update waits
 until nothing is being tested on that machine: no playtest turn is held there, no
-`run_playtest` copy runs, no copy or Studio is being opened, and no call runs in a test
-copy. The hub knows these, so the app tells it over the device link that an update is
+`run_playtest` copy runs, no copy or Studio is being opened (one still waiting for its
+launch turn included), and no call runs in a test copy. The hub knows these, so the app tells it over the device link that an update is
 ready, and the hub answers when they have ended. Meanwhile new test copies and
 `run_playtest` shares go to other machines, so the wait ends by itself; there is no time
 limit. An open copy nobody plays or calls is not waited for: its Studio stays open through

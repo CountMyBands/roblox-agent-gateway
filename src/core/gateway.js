@@ -644,7 +644,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   /** run_playtest's copies on a machine and Studios opening there, each in a few words. @param {string} machine */
   const runsOn = (machine) => {
     const runs = scripted.summary().machines.find((x) => x.machine === machine)?.running ?? 0;
-    const opening = (L.launcher.summary?.().active ?? []).filter((l) => String(l.key ?? '').startsWith(`${machine}|`)).length;
+    const opening = L.launcher.openingOn(machine);
     const trial = scripted.machineHealth.trialOn(machine);
     return [...(runs ? [`run_playtest copies: ${runs}`] : []), ...(trial ? [trial] : []), ...(opening ? [`Studios opening: ${opening}`] : [])];
   };
@@ -656,10 +656,10 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     const held = queuesOn(machine).filter(([, q]) => q?.holder);
     const turns = new Set(held.map(([fullId]) => fullId));
     const calls = testCopies.copies.list().filter((c) => c.machine === machine && c.target && !turns.has(c.target) && S.inUse(c.target));
-    const making = testCopies.copies.beingMade().filter((c) => c.machine === machine).length;
+    const making = testCopies.copies.comingCount(machine);
     return [
       ...held.map(([fullId, q]) => `${q.holder.label ?? 'a playtest'} in ${fullId}`), ...calls.map((c) => `a call in ${c.target}`),
-      ...(making ? [`test copies being made: ${making}`] : []), ...runsOn(machine), ...blender.running(machine),
+      ...(making ? [`test copies being opened: ${making}`] : []), ...runsOn(machine), ...blender.running(machine),
     ];
   };
   machinesChangedRef = () => scripted.machinesChanged();
