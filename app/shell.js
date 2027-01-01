@@ -64,6 +64,7 @@ import {
 } from '../src/constants/app.js';
 import { DATA_FOLDER, DATA_FOLDER_NAME, DATA_MACHINES_FILE } from '../src/constants/data.js';
 import { NETWORK_DOORWAY_WATCHDOG_CHECK_MS, NETWORK_GATEWAY_DRAIN_MS } from '../src/constants/network.js';
+import { MISSING_FILES_SCRIPT, missingFilesLine } from './pageFiles.js';
 import { portCensus } from './portCensus.js';
 import { SECRETS_STORE } from '../src/constants/accounts.js';
 import {
@@ -170,6 +171,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const STATE_COLOURS = { good: '#0ca30c', warning: '#fab219', critical: '#d03b3b', off: '#898781' }; // the tray's fallback dots, v2's colours
 const WINDOW_BACKGROUND = '#18191e'; // the dashboard's dark background, so the window does not flash white
 const CHROMIUM_CONSOLE_ERROR = 3; // not-a-rule: Chromium's numeric console level for errors (older Electron)
+const HTTP_ERROR = 400; // not-a-rule: the first HTTP status that is an error
 const USER_ABORTED = -3; // not-a-rule: Chromium's ERR_ABORTED (a navigation replaced by another)
 const MB = 1024 * 1024; // not-a-rule: bytes per MB
 const MINUTE_MS = 60_000; // not-a-rule: one minute, the unit of APP_ERRORS_TO_ACTIVITY_PER_MINUTE
@@ -1203,21 +1205,26 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     });
     // Each page the window ends on, and each that fails, is one line in desktop.log, so what the window shows can be
     // told from the log alone. A load another load replaced (ERR_ABORTED) is not a failure: the newer one reports.
+    // Electron counts an HTTP error page as loaded, so the status is read here (did-navigate comes before did-finish-load).
+    let onErrorPage = false;
+    window.webContents.on('did-navigate', (/** @type {*} */ _event, /** @type {string} */ url, /** @type {number} */ status) => {
+      onErrorPage = status >= HTTP_ERROR;
+      if (onErrorPage) pageFailed(window, url, `it answered HTTP ${status}`);
+    });
     window.webContents.on('did-finish-load', () => {
-      log(`window: showing ${pageName(window.webContents.getURL?.() || pageAsked)}`);
+      if (onErrorPage) return;
+      const url = window.webContents.getURL?.() || pageAsked;
+      if (url.startsWith('data:')) { log(`window: showing ${pageName(url)}`); return; }
+      const seq = pageSeq;
+      void missingFiles(window).then((missing) => {
+        if (seq !== pageSeq || window.isDestroyed()) return;
+        if (missing.length) pageFailed(window, url, missingFilesLine(missing), missing.map((m) => m.file));
+        else log(`window: showing ${pageName(url)}`);
+      });
     });
     window.webContents.on('did-fail-load', (/** @type {*} */ _event, /** @type {number} */ code, /** @type {string} */ description, /** @type {string} */ url, /** @type {boolean} */ isMainFrame) => {
       if (!isMainFrame || code === USER_ABORTED) return;
-      const retry = !isQuitting && url.startsWith(String(windowOrigin));
-      const waitMs = mode === 'device' ? DEVICES_APP_RELOAD_AFTER_FAIL_MS : APP_WINDOW_RELOAD_AFTER_FAIL_MS;
-      log(`window: ${pageName(url)} didn't load: ${description || 'no reason given'} (${code})${retry ? `; trying again in ${Math.round(waitMs / SECOND_MS)} s` : ''}`);
-      if (!retry) return;
-      // The gateway may be restarting; a device waits longer for a hub that may be asleep, then loads the link's route.
-      timers.setTimeout(() => {
-        if (window.isDestroyed()) return;
-        if (mode === 'device') { const origin = linkOrigin(); if (origin) windowOrigin = gatewayOrigin = origin; }
-        showPage(window, freshUrl());
-      }, waitMs);
+      pageFailed(window, url, `${description || 'no reason given'} (${code})`);
     });
     // The page's own errors and a crashed or hung renderer go to desktop.log (APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE), so a blank window leaves a trace.
     window.webContents.on('console-message', (/** @type {*} */ event, /** @type {*[]} */ ...rest) => {
@@ -1295,6 +1302,61 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     };
     if (typeof next === 'string') load(next);
     else next.then(load, failed);
+  }
+
+  /** The dashboard's own files the window's page did not get (pageFiles.js); none when the page can't say. @param {*} window @returns {Promise<import('./pageFiles.js').MissingFile[]>} */
+  async function missingFiles(window) {
+    try { return (await window.webContents.executeJavaScript(MISSING_FILES_SCRIPT)) ?? []; } catch { return []; }
+  }
+
+  /**
+   * The window's page didn't load: a line in desktop.log, and for the dashboard a page that says it is trying again,
+   * until it loads (tryAgain).
+   * @param {*} window @param {string} url @param {string} why @param {string[]} [files] the page's own files that failed
+   */
+  function pageFailed(window, url, why, files = []) {
+    const retry = !isQuitting && url.startsWith(String(windowOrigin));
+    log(`window: ${pageName(url)} didn't load: ${why}${retry ? `; trying again in ${Math.round(reloadWaitMs() / SECOND_MS)} s` : ''}`);
+    if (!retry) return;
+    showPage(window, messagePage("The dashboard isn't opening yet.", 'Trying again…'));
+    tryAgain(window, pageSeq, why, files);
+  }
+
+  /** The gateway may be restarting; a device waits longer, for a hub that may be asleep. */
+  const reloadWaitMs = () => (mode === 'device' ? DEVICES_APP_RELOAD_AFTER_FAIL_MS : APP_WINDOW_RELOAD_AFTER_FAIL_MS);
+
+  /**
+   * After the wait, asks for what failed and loads the dashboard (a device: on the link's route) once it is there.
+   * Asked first, so the window keeps its message page instead of flickering through a failed load at each try. Over when
+   * the window closed or another page was asked of it (seq); only a new reason is logged.
+   * @param {*} window @param {number} seq @param {string} why @param {string[]} files
+   */
+  function tryAgain(window, seq, why, files) {
+    const over = () => isQuitting || seq !== pageSeq || window.isDestroyed();
+    timers.setTimeout(async () => {
+      if (over()) return;
+      if (mode === 'device') { const origin = linkOrigin(); if (origin) windowOrigin = gatewayOrigin = origin; }
+      const still = await pageProblem(files);
+      if (over()) return;
+      if (!still) { showPage(window, freshUrl()); return; }
+      if (still !== why) log(`window: ${pageName(String(windowOrigin))} still doesn't load: ${still}`);
+      tryAgain(window, seq, still, files);
+    }, reloadWaitMs());
+  }
+
+  /** Why the dashboard's page, or one of these files of it, can't be had now, or null when they all can. @param {string[]} files */
+  async function pageProblem(files) {
+    for (const file of ['/', ...files]) {
+      try {
+        const res = await hubFetch(`${windowOrigin}${file}`, { signal: AbortSignal.timeout(DEVICES_APP_HUB_PROBE_TIMEOUT_MS) });
+        void res.body?.cancel().catch(() => {});
+        if (res.status >= HTTP_ERROR) return file === '/' ? `it answered HTTP ${res.status}` : missingFilesLine([{ file, status: res.status }]);
+      } catch (e) {
+        const error = /** @type {*} */ (e);
+        return `no answer (${error?.cause?.code ?? error?.message ?? error})`;
+      }
+    }
+    return null;
   }
 
   /** The window's address with a token read now (a device's comes from its pairing). */

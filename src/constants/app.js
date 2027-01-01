@@ -466,7 +466,7 @@ export const APP_WINDOW_LOCK_TO_DASHBOARD = true;
 /**
  * Reload the dashboard after a failed load (ms).
  *
- * Why: The gateway may be restarting; a device waits 5 s instead, for a hub that may be asleep.
+ * Why: The gateway may be restarting; a device waits 5 s instead, for a hub that may be asleep. An HTTP error for the page, its script or a stylesheet counts as a failed load too (a window stayed blank after a 404, 2027-01-01).
  * v2: electron/main.cjs:557-566
  * Was the fixed rule app.window.reloadAfterFailMs.
  */
