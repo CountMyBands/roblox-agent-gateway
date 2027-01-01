@@ -4,6 +4,7 @@
 // them"). The settings a person can change are in src/rules/catalog/testCopies.js.
 // Each constant says what it is, why it has this value and where it lived in
 // v2. Conventions: README.md.
+import { ROJO_FIRST_SYNC_SECONDS } from './rojo.js';
 
 // ---------------------------------------------------------------- making the copy
 
@@ -687,13 +688,12 @@ export const TEST_COPIES_ROJO_SYNC = true;
 export const TEST_COPIES_ROJO_SYNC_EVERY_COPY = true;
 
 /**
- * How long (s) a copy's one-time sync may take: the plugin's wait for Rojo to say it synced (TEST_COPIES_ROJO_SYNC).
+ * How long (s) a copy's one-time sync may take at most: the plugin's wait for Rojo to say it synced (TEST_COPIES_ROJO_SYNC).
  *
- * Why: a big project's first sync into a fresh window takes some seconds over a tunnel; a minute covers it while
- *   a run waiting on the copy is not held long.
+ * Why: the same as any first sync's (ROJO_FIRST_SYNC_SECONDS). It was a minute for all of it, moving or not.
  * Applies to: TEST_COPIES_ROJO_SYNC
  */
-export const TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS = 60;
+export const TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS = ROJO_FIRST_SYNC_SECONDS;
 
 /**
  * The links a copy's one-time sync may use (TEST_COPIES_ROJO_SYNC): the copy on the project's host, or a tunnel through
