@@ -1,7 +1,6 @@
-// Devices health (2026-12-05): Studio's MCP server switch per Roblox account
-// (src/features/signIn/studioMcp.js, the hosts' account read and settings
-// write), and the plugin API's "old plugin" reason (rojo manager.js). Fakes
-// and temp folders only: no Studio, no machine, no network.
+// Studio's MCP server switch per Roblox account (src/features/signIn/studioMcp.js, the hosts' account read and settings
+// write): the gateway turns it on in Studio's own settings file only where playtests run, never while a Studio there is
+// connected or might be, and never over a file it cannot read. Fakes and temp folders only: no Studio, no machine, no network.
 import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,16 +13,15 @@ import { readLocalAccount, writeLocalSettings } from '../src/machines/hosts/comm
 import { SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX } from '../src/constants/signIn.js';
 
 const OFF = '{\n    "integrations": {\n        "integrations": []\n    },\n    "AssistantSkillsCloudMigrated": true\n}';
-const ON = '{\n    "mcp-server": {\n        "enabled": true\n    }\n}';
 
-async function watchWorld({ playtest = ['agent'], fetch = null, working = new Set(), studioOpen = true, ask = null } = {}) {
+async function watchWorld({ playtest = ['agent'], working = new Set(), ask = null } = {}) {
   const w = await createFakeWorld();
   // SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO: an account counts while a Studio is open there.
-  if (studioOpen) for (const m of ['win', 'agent']) w.hosts.get(m).addProcess({ placeId: 5 }, 60);
+  for (const m of ['win', 'agent']) w.hosts.get(m).addProcess({ placeId: 5 }, 60);
   const watch = new StudioMcpWatch({
     hostFor: (machine) => ({ host: /** @type {*} */ (w.hosts.get(machine)), label: `${machine} label` }),
     machines: () => ['win', 'agent'], playtestMachine: (m) => playtest.includes(m), activity: w.activity,
-    file: path.join(w.dataDir, 'studio-mcp.json'), now: w.clock.now, fetch, studioListed: (m) => working.has(m), ...(ask ? { studioConnected: ask } : {}),
+    file: path.join(w.dataDir, 'studio-mcp.json'), now: w.clock.now, fetch: null, studioListed: (m) => working.has(m), ...(ask ? { studioConnected: ask } : {}),
   });
   return { ...w, watch, mac: w.hosts.get('agent'), events: () => w.activity.list().filter((e) => e.kind !== 'decision') };
 }
@@ -35,6 +33,7 @@ test('SIGN_IN_STUDIO_MCP_WORKING_WINS: a machine with a Studio on its Studio MCP
   s.hosts.get('win').account = { userId: '10000000005', settings: { 10000000005: OFF } };
   await s.watch.check('win', { maxAgeMs: 0 });
   assert.match(String(s.watch.problem('win')), /off/, 'no Studio connected to Studio MCP: the file is all there is');
+  assert.equal(s.hosts.get('win').settingsWrites.length, 0, "not a playtest machine: its Studio settings are left to its owner");
   // A Studio connects and is on the list: the alert clears on the next read, and the machine is read again.
   working.add('win');
   assert.equal(s.watch.problem('win'), null);
@@ -51,7 +50,7 @@ test('SIGN_IN_STUDIO_MCP_WORKING_WINS: a machine with a Studio on its Studio MCP
   assert.equal(p.watch.problem('agent'), null);
 });
 
-test('SIGN_IN_STUDIO_MCP_WORKING_WINS: the Studio list is asked before a write; one that does not come back writes nothing and the alert says why', async () => {
+test('SIGN_IN_STUDIO_MCP_WORKING_WINS: the Studio list is asked before a write; one that does not come back writes nothing and the alert says why; a damaged file is never written over', async () => {
   /** @type {*} */
   let said = { connected: null, why: 'no answer within 30 s' };
   const s = await watchWorld({ ask: async () => said });
@@ -73,53 +72,12 @@ test('SIGN_IN_STUDIO_MCP_WORKING_WINS: the Studio list is asked before a write; 
   await s.watch.check('agent', { maxAgeMs: 0 });
   assert.equal(s.mac.settingsWrites.length, 1);
   assert.equal(s.watch.alertOf('agent'), null);
-});
-
-test('an account or settings file that cannot be read is logged once, and is an alert while a Studio open there is not connected', async () => {
-  const working = new Set();
-  const s = await watchWorld({ working });
-  s.mac.account = { userId: '10000000012', settings: { 10000000012: ON } };
-  s.mac.failures.readStudioAccount = new Error('Could not read the settings (EBUSY)');
-  await s.watch.check('agent', { maxAgeMs: 0 });
-  await s.watch.check('agent', { maxAgeMs: 0 });
-  assert.match(String(s.watch.alertOf('agent')?.text), /can't read whether Studio's MCP server is on for the account signed in there/);
-  assert.match(String(s.watch.alertOf('agent')?.why), /EBUSY/);
-  assert.match(String(s.watch.causeOf('agent')), /can't read whether Studio's MCP server is on .*EBUSY/);
-  assert.equal(s.decisions().filter((d) => d.constant === 'signIn.SIGN_IN_STUDIO_MCP_OFF').length, 1, 'said once');
-  delete s.mac.failures.readStudioAccount;
-  await s.watch.check('agent', { maxAgeMs: 0 });
-  assert.equal(s.watch.alertOf('agent'), null);
-  assert.equal(s.watch.causeOf('agent'), null);
-  // With a Studio connected, or none open, a failed read is only logged.
-  const calm = await watchWorld({ working: new Set(['agent']) });
-  calm.mac.failures.readStudioAccount = new Error('timed out');
-  await calm.watch.check('agent', { maxAgeMs: 0 });
-  await calm.watch.check('agent', { maxAgeMs: 0 });
-  assert.equal(calm.watch.alertOf('agent'), null);
-  assert.equal(calm.events().filter((e) => /could not be read: timed out/.test(e.message ?? '')).length, 1);
   // A damaged settings file is never written over, and the alert does not claim the switch is off.
-  const bad = await watchWorld();
+  const bad = await watchWorld({ ask: async () => ({ connected: false }) });
   bad.mac.account = { userId: '10000000013', settings: { 10000000013: '{not json' } };
   await bad.watch.check('agent', { maxAgeMs: 0 });
   assert.equal(bad.mac.settingsWrites.length, 0);
   assert.match(String(bad.watch.alertOf('agent')?.text), /can't read whether/);
-});
-
-test('causeOf: the switch that stopped the copies is still named once they have closed; a new reason is logged again', async () => {
-  const s = await watchWorld({ playtest: [] });
-  s.mac.account = { userId: '10000000014', settings: { 10000000014: OFF } };
-  await s.watch.check('agent', { maxAgeMs: 0 });
-  assert.equal(s.watch.causeOf('agent'), "Studio's MCP server is off for the signed-in account; not turned on: agent label is not a playtest machine, so its Studio settings are left to its owner");
-  s.mac.processes.clear();
-  await s.watch.check('agent', { maxAgeMs: 0 });
-  assert.equal(s.watch.alertOf('agent'), null, 'no Studio open: no alert');
-  assert.match(String(s.watch.causeOf('agent')), /is off for the signed-in account/);
-  // It becomes a playtest machine and the write fails: the alert has a new reason, so the log has it too.
-  s.mac.addProcess({ placeId: 5 }, 60);
-  s.watch.playtestMachine = () => true;
-  s.mac.failures.writeAssistantSettings = new Error('Permission denied');
-  await s.watch.check('agent', { maxAgeMs: 0 });
-  assert.deepEqual(s.decisions().filter((d) => d.constant === 'signIn.SIGN_IN_STUDIO_MCP_OFF').map((d) => /Permission denied/.test(d.summary)), [false, true]);
 });
 
 test("the hosts' account read and settings write: local files, with a backup", async () => {

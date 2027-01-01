@@ -1,8 +1,8 @@
 // Tunnels over the device link (machines/linkTunnel.js, devices/tunnels.js, devices/tunnelPipes.js): what ssh -R and
-// ssh -L did for a machine reached over SSH, for a machine paired by code. A real hub (createGateway) and a real app
-// (createDeviceClient) on one machine, paired by code; one frozen clock for both (as devices-route-list.test.mjs), so a
-// busy test run never misses a heartbeat.
-import { after, test } from 'node:test';
+// ssh -L did for a machine reached over SSH, for a machine paired by code. One real hub (createGateway) and one real app
+// (createDeviceClient) for the file, on one machine, paired by code; one frozen clock for both (as devices-link.test.mjs),
+// so a busy test run never misses a heartbeat.
+import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -12,11 +12,10 @@ import { FakePlaceHost, FakeClock } from '../src/machines/placeHostFake.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import { DEVICES_TUNNEL_CHUNK_BYTES } from '../src/constants/devices.js';
 import { HEALTH_PING_TIMEOUT_MS } from '../src/constants/health.js';
-import { createDeviceClient, createGateway } from './closing.mjs';
-import { endLeftoverChildren, mockMachine, testDeps, tmpDir, waitFor, MOCK } from './helpers.mjs';
-
-// A failed test once left the app's mock Studio MCP running and the check hung on it (2026-12-11): end any left.
-after(() => { endLeftoverChildren('devices-tunnel.test.mjs'); });
+import { createGateway } from '../src/core/gateway.js';
+import { createDeviceClient } from '../src/devices/client.js';
+import { createPipes } from '../src/devices/tunnelPipes.js';
+import { endLeftoverChildren, mockMachine, patientFetch, testDeps, tmpDir, waitFor, MOCK } from './helpers.mjs';
 
 const CODE = '424242';
 // Requests get 20 s, not 3: the hub and the app share this process, and a test run busy enough to stall it 3 s (two mock
@@ -67,31 +66,35 @@ async function roundTrip(port, bytes) {
   return { back: Buffer.concat(got), socket };
 }
 
-/** A hub and a paired app ('laptop') on this machine, connected. @param {{tunnels?: *}} [o] */
-async function linked({ tunnels } = {}) {
-  const gw = await createGateway({
+/** The hub and the paired app ('laptop') on this machine. @type {Awaited<ReturnType<typeof createGateway>>} */
+let gw;
+/** @type {ReturnType<typeof createDeviceClient>} */
+let client;
+before(async () => {
+  gw = await createGateway({
     machines: [mockMachine('win')], dataDir: tmpDir(), port: 0, devicePort: 0, mode: 'full',
     deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 20_000, requestTimeoutMs: REQUEST_TIMEOUT_MS }, now: LINK_CLOCK.now } }),
   });
-  const base = gw.url.replace(/\/mcp$/, '');
-  const lines = [];
-  const client = createDeviceClient({
+  client = createDeviceClient({
     secrets: new MemorySecretStore(), placeHost: /** @type {*} */ (new FakePlaceHost({ machine: 'laptop', os: 'windows', remote: false, clock: new FakeClock() })),
-    version: '3.0.0-test', hostname: 'laptop', platform: 'win32', log: (l) => lines.push(l),
+    version: '3.0.0-test', hostname: 'laptop', platform: 'win32', log: () => {}, fetch: patientFetch, formFactor: async () => null,
     timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 5000, missedHeartbeats: 8 }, now: LINK_CLOCK.now,
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'laptop-studio' } },
-    ...(tunnels ? { tunnels } : {}),
   });
-  const res = await fetch(`${base}/api/devices/pairing`, { method: 'POST', headers: { [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() } });
+  const res = await fetch(`${gw.url.replace(/\/mcp$/, '')}/api/devices/pairing`, { method: 'POST', headers: { [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() } });
   assert.equal(res.status, 201);
   await client.pair({ hubUrl: `http://127.0.0.1:${gw.devices.listening.port}`, code: CODE });
   client.start();
   await waitFor(() => gw.devices.describe('laptop').connected, 15000, 'the app to connect');
-  return { gw, client, lines, close: async () => { await client.stop(); await gw.close(); } };
-}
+});
+after(async () => {
+  await client?.stop();
+  await gw?.close();
+  // A failed test once left the app's mock Studio MCP running and the check hung on it (2026-12-11): end any left.
+  endLeftoverChildren('devices-tunnel.test.mjs');
+});
 
 test('R: a server on the hub\'s loopback is reached at the app\'s loopback port, both ways in many pieces; L: a server on the app\'s machine is reached at the hub\'s port', async () => {
-  const { gw, client, close } = await linked();
   const hubEcho = await echoServer();
   const appEcho = await echoServer();
   try {
@@ -135,12 +138,10 @@ test('R: a server on the hub\'s loopback is reached at the app\'s loopback port,
   } finally {
     await hubEcho.close();
     await appEcho.close();
-    await close();
   }
 });
 
 test('the app refuses any address but loopback, and ids or ports the hub would never send', async () => {
-  const { gw, close } = await linked();
   const appEcho = await echoServer();
   try {
     const port = await freePort();
@@ -156,12 +157,10 @@ test('the app refuses any address but loopback, and ids or ports the hub would n
     await assert.rejects(gw.devices.call('laptop', 'tunnel.connect', { conn: 'h902', port }), /nothing answers on 127\.0\.0\.1/);
   } finally {
     await appEcho.close();
-    await close();
   }
 });
 
 test('every connection closes when the link drops; the tunnel comes back up with the app', async () => {
-  const { gw, client, close } = await linked();
   const hubEcho = await echoServer();
   try {
     const appPort = await freePort();
@@ -187,12 +186,10 @@ test('every connection closes when the link drops; the tunnel comes back up with
     r.stop();
   } finally {
     await hubEcho.close();
-    await close();
   }
 });
 
 test('a sync that sends faster than the route carries leaves room for a ping: what waits ahead of it on a slow link is sent well within its time limit', async () => {
-  const { createPipes } = await import('../src/devices/tunnelPipes.js');
   const SLOW_ROUTE_BYTES_PER_S = 5_000_000 / 8;
   let buffered = 0;
   let most = 0;

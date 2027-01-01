@@ -1,10 +1,7 @@
-// A stranger's install names no one's machines, people, folders, models or
-// games: the defaults are neutral and Alex's own values are settings. This
-// greps src/ for the Alex-specific values v3 used to carry (code and text, not
-// comments or learnedFrom history). run_playtest finds a game's harness by
-// its PlayTest folder under src, whatever the layout. And no file anywhere in
-// the repo (code, tests, docs, comments) holds a real network address, login,
-// Roblox ID or account name: tests use fakes.
+// No file anywhere in the repo (code, tests, docs, comments) holds a real
+// network address, login, Roblox ID or account name: tests use fakes. The
+// guard that checks each push to the public repo relies on this scan. It reads
+// built files too (the Studio plugin): they are published like the rest.
 import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,15 +10,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-
-const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
-
-/** @param {string} dir @returns {string[]} */
-const files = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
-  const p = path.join(dir, e.name);
-  if (e.isDirectory()) return files(p);
-  return /\.(m?js|luau?)$/.test(e.name) ? [p] : [];
-});
 
 /**
  * Real values that must never be in the repo (names, logins, addresses, Roblox
@@ -40,7 +28,7 @@ const REAL_VALUE_HASHES = new Set(fs.existsSync(HASHES_FILE)
   ? fs.readFileSync(HASHES_FILE, 'utf8').split(/\r?\n/).map((l) => l.trim()).filter((l) => /^[0-9a-f]{24}$/.test(l))
   : []);
 
-const REPO = path.dirname(SRC);
+const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 /** Where the repo's own files live (bin/'s subfolders are built tools, not source). */
 const SCANNED = ['.github', 'app', 'dashboard', 'docs', 'reference', 'scripts', 'src', 'test'];
 
@@ -62,7 +50,20 @@ export function realValueCandidates(text) {
 }
 
 /** @param {string} candidate */
-const isRealValue = (candidate) => REAL_VALUE_HASHES.has(crypto.createHash('sha256').update(`rag-scrub:${candidate}`).digest('hex').slice(0, 24));
+const hashOf = (candidate) => crypto.createHash('sha256').update(`rag-scrub:${candidate}`).digest('hex').slice(0, 24);
+/** @param {string} candidate */
+const isRealValue = (candidate) => REAL_VALUE_HASHES.has(hashOf(candidate));
+
+test('the scan finds each kind of value', () => {
+  // Fakes hashed the same way stand in for the real ones: a scan that stopped finding anything would pass below.
+  const fakes = new Set(['word:someone', 'winuser:someone', 'ip:100.64.1.2', 'subnet:192.168.77', 'id:12345678901'].map(hashOf));
+  const found = (text) => [...realValueCandidates(text)].filter((c) => fakes.has(hashOf(c))).sort();
+  assert.deepEqual(found('ssh someone@host'), ['word:someone']);
+  for (const home of ['C:\\Users\\someone\\x', 'C:/Users/someone/y', '"C:\\\\Users\\\\someone"']) assert.deepEqual(found(home), ['winuser:someone', 'word:someone'], home);
+  assert.deepEqual(found('ws://100.64.1.2:4760 192.168.77.9'), ['ip:100.64.1.2', 'subnet:192.168.77']);
+  assert.deepEqual(found('placeId: 12345678901,'), ['id:12345678901']);
+  assert.deepEqual(found('112345678901 1.100.64.1.2'), [], 'part of a longer number or address');
+});
 
 test('no file in the repo holds a real address, login, Roblox ID or account name', { skip: REAL_VALUE_HASHES.size ? false : `no real-value hash list at ${HASHES_FILE}` }, () => {
   const files = [

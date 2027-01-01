@@ -139,7 +139,7 @@ export async function startGateway(machines, { values = [], waitConnected = true
   try {
     for (const m of withApps) {
       const { studioMcp, placeHost, rojoHost, repairHost } = /** @type {{studioMcp: *, placeHost: *, rojoHost: *, repairHost: *}} */ (APPS.get(m));
-      const app = createDeviceClient({ secrets: new MemorySecretStore(), version: '3.0.0-test', hostname: m.label, platform: m.os === 'windows' ? 'win32' : 'darwin', fetch: patientFetch, studioMcp, placeHost, rojoHost, repairHost });
+      const app = createDeviceClient({ secrets: new MemorySecretStore(), version: '3.0.0-test', hostname: m.label, platform: m.os === 'windows' ? 'win32' : 'darwin', fetch: patientFetch, studioMcp, placeHost, rojoHost, repairHost, formFactor: async () => null /* the real laptop-or-desktop probe starts PowerShell, and the first connection waits for it */ });
       apps.push(app);
       const res = await fetch(`${gw.url.replace(/\/mcp$/, '')}/api/devices/pairing`, { method: 'POST', headers: { 'content-type': 'application/json', [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() }, body: JSON.stringify({ attach: m.id }) });
       const made = await res.json();

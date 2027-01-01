@@ -42,31 +42,26 @@ function sourceTar() {
 
 /**
  * A fake build: checks the commit was unpacked where the script runs, prints a few lines, writes a zip of several pieces in
- * <cache>/out and prints RELEASE_SHA256 / RELEASE_ZIP as the real scripts do. gate: a promise the build waits for first.
- * @param {{cache: () => string, plans: *[], fail?: string, gate?: Promise<void>, badHash?: boolean}} o
+ * <cache>/out and prints RELEASE_SHA256 / RELEASE_ZIP as the real scripts do.
+ * @param {{cache: string, plans: *[]}} o
  * @returns {import('../src/devices/releaseHost.js').BuildRunner}
  */
 const fakeRunner = (o) => async (plan, onLine) => {
   o.plans.push(plan);
-  if (o.gate) await o.gate;
   assert.equal(fs.readFileSync(path.join(plan.cwd, 'marker.txt'), 'utf8'), 'this commit', 'the commit is unpacked where the script runs');
   onLine('[fake] npm ci (package-lock.json changed)');
   onLine('[fake] electron-builder');
-  if (o.fail) throw new Error(o.fail);
-  const out = path.join(o.cache(), 'out');
+  const out = path.join(o.cache, 'out');
   fs.mkdirSync(out, { recursive: true });
   const zip = path.join(out, `RAG-${V}-fake.zip`);
   const bytes = crypto.randomBytes(3 * CHUNK + 7);
   fs.writeFileSync(zip, bytes);
-  onLine(`RELEASE_SHA256:${o.badHash ? sha256(Buffer.from('other')) : sha256(bytes)}`);
+  onLine(`RELEASE_SHA256:${sha256(bytes)}`);
   onLine(`RELEASE_ZIP:${zip}`);
 };
 
-/**
- * A hub and a paired app ('laptop') that builds releases with a fake runner, or an older app with no release.* (release: false).
- * @param {{platform?: string, release?: boolean, fail?: string, gate?: Promise<void>, badHash?: boolean}} [o]
- */
-async function linked({ platform = 'win32', release = true, fail, gate, badHash } = {}) {
+/** A hub and a paired Windows app ('laptop') that builds releases with a fake runner. */
+async function linked() {
   const dataDir = tmpDir();
   const gw = await createGateway({
     machines: [mockMachine('win')], dataDir, port: 0, devicePort: 0, mode: 'full',
@@ -79,10 +74,10 @@ async function linked({ platform = 'win32', release = true, fail, gate, badHash 
   const plans = [];
   /** @type {string[]} */
   const lines = [];
-  const host = release ? createReleaseHost({ dataDir: appData, cacheDir: cache, platform, execPath: 'app-runtime.exe', run: fakeRunner({ cache: () => cache, plans, fail, gate, badHash }), chunkBytes: CHUNK, log: (l) => lines.push(`Release: ${l}`) }) : null;
+  const host = createReleaseHost({ dataDir: appData, cacheDir: cache, platform: 'win32', execPath: 'app-runtime.exe', run: fakeRunner({ cache, plans }), chunkBytes: CHUNK, log: (l) => lines.push(`Release: ${l}`) });
   const client = createDeviceClient({
-    secrets: new MemorySecretStore(), placeHost: /** @type {*} */ (new FakePlaceHost({ machine: 'laptop', os: platform === 'win32' ? 'windows' : 'mac', remote: false, clock: new FakeClock() })),
-    version: '3.0.0-test', hostname: 'laptop', platform, log: (l) => lines.push(l), releaseHost: host,
+    secrets: new MemorySecretStore(), placeHost: /** @type {*} */ (new FakePlaceHost({ machine: 'laptop', os: 'windows', remote: false, clock: new FakeClock() })),
+    version: '3.0.0-test', hostname: 'laptop', platform: 'win32', log: (l) => lines.push(l), releaseHost: host,
     timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 5000, missedHeartbeats: 8 }, now: LINK_CLOCK.now,
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'laptop-studio' } },
   });
@@ -95,16 +90,7 @@ async function linked({ platform = 'win32', release = true, fail, gate, badHash 
     client.start();
     await waitFor(() => gw.devices.describe('laptop').connected, 15000, 'the app to connect');
   } catch (e) { await close(); throw e; }
-  const work = tmpDir();
-  return {
-    gw, client, lines, plans, cache, appData, dataDir, work,
-    config: () => gw.backends.get('laptop')?.machine,
-    /** @param {string} method @param {*} params */
-    ask: (method, params) => gw.devices.call('laptop', method, params),
-    /** The source put in one piece; its upload id. @param {Buffer} bytes */
-    put: async (bytes) => { const upload = crypto.randomBytes(4).toString('hex'); await gw.devices.call('laptop', 'release.put', { upload, index: 0, data: bytes.toString('base64') }); return upload; },
-    close,
-  };
+  return { gw, lines, plans, cache, appData, work: tmpDir(), config: () => gw.backends.get('laptop')?.machine, close };
 }
 
 test('a Windows builder through its app: the source in pieces, the build run by the app, its log relayed, the zip back with its SHA-256 checked', async () => {

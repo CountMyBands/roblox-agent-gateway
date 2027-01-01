@@ -31,14 +31,13 @@ test('a batch of images is one request, screened clear, uploaded at once under t
   assert.equal(d.rule, 'uploads.autoUpload.images');
 });
 
-test('with clear-approval off it waits: STILL PENDING, then the dashboard approves and the agent polls the result', async () => {
+test('a type whose switch is off waits: STILL PENDING, then the dashboard approves and the agent polls the result; each type has its own switch', async () => {
   const u = await makeUploads({ values: { global: { 'uploads.autoUpload.images': false } } });
   await addAccount(u);
   const r = await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'a.png'), model: MODEL });
   assert.equal(r.data.state, 'pending');
   assert.equal(r.data.ok, null);
   assert.match(r.data.note, /^STILL PENDING: nothing has been sent to Roblox\. Call asset_request_status with request_id 1/);
-  await u.feature.service.settled();
   const list = u.feature.api.list();
   assert.equal(list.pending.length, 1);
   assert.equal(list.needsYou, 1);
@@ -54,6 +53,12 @@ test('with clear-approval off it waits: STILL PENDING, then the dashboard approv
   const polled = await waiting;
   assert.equal(polled.data.state, 'completed');
   assert.equal(polled.data.decided_by, 'user');
+
+  u.rules.useValues({ global: { 'uploads.autoUpload.audio': false } });
+  const audio = await u.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(u.dataDir, 'boom.wav') }], model: MODEL });
+  assert.equal(audio.data.state, 'pending', 'audio, which nothing screens, waits for a person');
+  const img = await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'b.png'), model: MODEL });
+  assert.equal(img.data.state, 'completed', 'clear images go up again');
 });
 
 test('a few flagged images are left out and the rest upload; the result says PARTLY UPLOADED', async () => {
@@ -113,6 +118,7 @@ test('badges: counted against the free daily quota, blocked past it unless paid 
   const req = u.feature.api.get(1);
   assert.equal(req.blocked, true);
   assert.match(req.blockedReason, /Not enough free badge quota \(1 left, 2 requested\)/);
+  await assert.rejects(u.feature.api.approve(1, u.hub), /Not enough free badge quota/, 'not even the hub approves it');
   const paid = await u.call('upload_badges', { target_studio_id: TARGET, badges: [{ name: 'Three', icon: writePng(u.dataDir, 'three.png') }, { name: 'Four' }], paid: 'user', model: MODEL });
   assert.equal(paid.data.state, 'completed');
   assert.deepEqual(paid.data.items.map((i) => i.cost), [0, 100]);
@@ -196,14 +202,4 @@ test('upload_animations runs in the Studio without approval by default; the rule
   assert.match(gated.studio.log.at(-1).args.code, /local GROUP_ID = 42/);
   const status = await gated.call('asset_request_status', { request_id: 1, wait: false });
   assert.equal(status.data.items[0].ok, true);
-});
-
-test('each type has its own switch: audio off waits while video and images still go up', async () => {
-  const u = await makeUploads({ values: { global: { 'uploads.autoUpload.audio': false } } });
-  await addAccount(u);
-  const audio = await u.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(u.dataDir, 'boom.wav') }], model: MODEL });
-  assert.equal(audio.data.state, 'pending', 'audio waits for a person');
-  const img = await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'a.png'), model: MODEL });
-  assert.equal(img.data.ok, true, 'images still go up when the screening calls them clear');
-  assert.equal(u.decisions().at(-1).rule, 'uploads.autoUpload.images');
 });

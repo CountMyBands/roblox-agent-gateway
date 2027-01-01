@@ -37,11 +37,23 @@ Values nobody changes (poll intervals, backoffs, caches, platform facts such as 
 ## Run
 
 ```
-npm test
-npm run check
+node scripts/run-tests.mjs test/<file>.test.mjs    # while you work: the tests of the part you changed
+npm run check                                      # once per release, on the finished release
 ```
 
 `node bin/dev.mjs` runs the gateway as the product (4747, full mode). Pass `--beside` for any dev run next to a live gateway: the dev ports 5747/5750, free ports for the device port and the plugin API, no tailnet publishing, and observe mode (`src/core/beside.js`). `node bin/demo.mjs` runs it on fakes for the dashboard. The desktop app is `app/` (`package.json` `main`, `npm start` once the cut-over adds it; see `app/README.md`): it runs the gateway in its own process behind the doorway, with the tray, the dashboard window, Start at login, updates and, on a paired machine, the device side. Never start it beside the installed v2 app or with the real machines configured. A machine paired by code (Add a machine) is reached through the gateway app on it: the hub opens the device port (`DEVICES_PORT`) and the app runs `startDevice()` from `src/devices/index.js` (`node bin/device.mjs --hub <url> --code <code>` in dev runs): the link (`client.js`) and an agent endpoint on that machine (`agentMcp.js`, `http://127.0.0.1:<DEVICES_AGENT_MCP_PORT>/mcp`) whose calls reach the hub over the link. The device port also serves the dashboard to paired machines and is published on the tailnet. See "The device port" in `src/core/API.md`.
+
+## Tests
+
+Every release waits for the whole suite, so a test has to earn its place (the user, 2027-01-01, when 2,015 tests were cut to about 500):
+
+- A new test must fail when something a user would notice breaks: a lost link, wrong or lost files, a wrong playtest result, the wrong Studio or place, a skipped approval, a leaked secret, a broken update, a dashboard that does not load.
+- Put it in the file that already covers that part. A new file only for a new part of the app.
+- No tests for wording, colours, icons, order on a page, default values or removed features, and none that search the source for a phrase, unless that is the only possible guard against something serious.
+- A bug fix gets one test, and it fails without the fix.
+- No real waiting: pass short times or a fake clock, and share one gateway, browser or git repo per file. Never require something to finish within a tight real-time limit: the PC may be busy.
+
+`test/slow/` is not part of `npm run check`. Run `updates.test.mjs` there when `app/updater.js` changes, and `dashboard-layout.test.mjs` when the dashboard's layout changes.
 
 ## Licence
 

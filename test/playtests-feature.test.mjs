@@ -1,8 +1,7 @@
 // The playtests feature against fake machines behind the real Router:
-// wait_for_playtest (turns, release, picking a Studio, refusals), agent Play
-// off, start_stop_play's warm-up hold, READY polling and the async-start
-// answer, datamodel hints, the close-your-copy note, the enforced queue, and
-// get_console_output's filters. Nothing touches a real machine.
+// wait_for_playtest (turns, release, what ends a turn), agent Play off, the
+// Studios and places agents may not play in, and start_stop_play's warm-up
+// hold. Nothing touches a real machine.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRegistry } from '../src/rules/catalog/index.js';
@@ -16,10 +15,10 @@ import { PLAYTESTS_QUEUE_GRANT_TTL_MS } from '../src/constants/playtests.js';
 
 const text = (value, isError = false) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], isError });
 const textOf = (r) => (r?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
-const STUDIO_TOOLS = ['list_roblox_studios', 'get_studio_state', 'execute_luau', 'start_stop_play', 'get_console_output'];
+const STUDIO_TOOLS = ['list_roblox_studios', 'get_studio_state', 'execute_luau', 'start_stop_play'];
 const place = (placeId, name = `Place ${placeId}`) => ({ placeId, universeId: placeId * 10, creatorId: 7, creatorType: 'User', name });
 
-/** A fake Studio MCP server: studios {id, name, place, mode, asyncStart?, console?, logs?}. */
+/** A fake Studio MCP server: studios {id, name, place, mode}. */
 function fakeBackend(id, studios, { remote = false } = {}) {
   const b = {
     id, label: `${id} label`, enabled: true, state: 'connected', remote, generation: 0, calls: [], studios,
@@ -34,16 +33,9 @@ function fakeBackend(id, studios, { remote = false } = {}) {
           return text(`- Current Studio Mode: ${s.mode ?? 'Edit'}\n- Available DataModels: ${(s.mode ?? 'Edit') === 'Play' ? 'Client, Server' : 'Edit'}`);
         case 'start_stop_play':
           s.mode = args.is_start ? 'Play' : 'Edit';
-          return args.is_start && s.asyncStart ? text("Start play hasn't finished yet", true) : text(args.is_start ? 'Started play' : 'Stopped play');
-        case 'get_console_output':
-          return text(s.console ?? 'line one\nError: attempt to index nil\nline three\nWarning: deprecated call');
+          return text(args.is_start ? 'Started play' : 'Stopped play');
         case 'execute_luau':
           if (String(args.code).includes('gateway:place-info')) return text(JSON.stringify(s.place ?? { placeId: 0 }));
-          if (String(args.code).includes('LogService')) {
-            const since = Number(/entry\.timestamp >= ([\d.]+)/.exec(String(args.code))?.[1] ?? 0);
-            return text(JSON.stringify((s.logs?.[args.datamodel_type] ?? []).filter((e) => e.t >= since)));
-          }
-          if (s.mode !== 'Play' && args.datamodel_type === 'Server') return text('Target is not reachable (the Server datamodel is not available)', true);
           return text({ ran: true });
         default:
           return text(`unknown ${tool}`, true);
@@ -67,15 +59,14 @@ function setup(backends, { values = {}, now, hooks = {}, mode = 'full' } = {}) {
   // The gateway acts (mode full), as v2 always did; GATEWAY_MODE is observe until the cut-over.
   const router = new Router({ rules, activity, backends, mode });
   const clock = now ? { ...realClock, now } : realClock;
-  const slept = [];
-  const sleep = async (ms) => { slept.push(ms); };
+  const sleep = async () => {};
   const studiosFeature = createStudios({ rules, activity, router, deps: { clock, hooks } });
   const feature = createPlaytests({ rules, activity, router, deps: { studios: studiosFeature.studios, clock, sleep, hooks } });
   const tool = (name) => feature.tools.find((t) => t.name === name);
   const call = async (name, args) => tool(name).handler(args, {});
   const json = async (name, args) => JSON.parse(textOf(await call(name, args)));
   const decisions = (reason) => activity.list().filter((e) => e.kind === 'decision' && (e.rule === reason || e.constant === reason));
-  return { rules, activity, router, feature, studios: studiosFeature.studios, tool, call, json, decisions, slept, stop: () => { feature.stop(); studiosFeature.stop(); } };
+  return { rules, activity, router, feature, studios: studiosFeature.studios, tool, call, json, decisions, stop: () => { feature.stop(); studiosFeature.stop(); } };
 }
 
 test('wait_for_playtest: the first agent gets the turn, the next waits behind it, and stopping Play hands the turn on', async (t) => {
@@ -258,6 +249,18 @@ test('testCopies.idleCloseMinutes ends an unused Play turn too (the user 2026-12
   now += 2 * 60 * 60 * 1000;
   await s.feature.playtests.queue.sweep();
   assert.equal(s.feature.playtests.holderOf('pc:a').state, 'playing', '0: held until Play stops');
+});
+
+test("Places agents can't playtest: no turn, no Play and no automatic pick in a window an agent opened of a listed place; stopping still works", async (t) => {
+  const mac = fakeBackend('mac', [{ id: 'map', name: 'Big Map', place: place(1, 'Big Map') }, { id: 'game', name: 'Guns', place: place(2, 'Guns') }]);
+  const s = setup([mac], { values: { global: { 'playtests.placesAgentsCantPlaytest': ['1'] }, machines: { mac: { 'machines.mode': 'both' } } } });
+  t.after(s.stop);
+  await s.studios.list();
+  assert.equal((await s.json('wait_for_playtest', { target_studio_id: 'mac:map', wait_seconds: 0 })).reason, 'place_off_limits');
+  const play = async (is_start) => (await s.call('start_stop_play', { target_studio_id: 'mac:map', is_start })).structuredContent?.reason;
+  assert.equal(await play(true), 'place_off_limits');
+  assert.notEqual(await play(false), 'place_off_limits');
+  assert.equal((await s.json('wait_for_playtest', { wait_seconds: 0 })).target_studio_id, 'mac:game', 'the other one is picked');
 });
 
 test("PLAYTESTS_ONLY_GATEWAY_WINDOWS: no turn, no Play and no automatic pick in the user's own Studio or a Start Page window", async (t) => {

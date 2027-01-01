@@ -48,6 +48,7 @@ test('the dashboard loads when its files can be read but not opened (app.asar wh
   t.mock.method(fs, 'open', (/** @type {*} */ file, /** @type {*[]} */ ...rest) => (packed(file) ? rest.at(-1)(notFound(file)) : /** @type {*} */ (real.open)(file, ...rest)));
   t.mock.method(fs, 'createReadStream', (/** @type {*} */ file, /** @type {*} */ o) => real.createReadStream(file, packed(file) ? { ...o, fs: { ...fs, open: fs.open } } : o));
   assert.equal((await ask(old, '/')).status, 404, 'express.static, as it was: the fault is there');
+  assert.equal(await dashboardProblem(`http://127.0.0.1:${old}`), 'GET / answered 404', 'and the update says so, not "up"');
   for (const file of files) {
     const res = await ask(port, `/${file}`);
     assert.equal(res.status, 200, file);

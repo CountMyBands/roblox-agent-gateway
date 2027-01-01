@@ -2,7 +2,7 @@
 // (src/features/blender/), the test slots they share with test copies, and Devices' rows and Stop. A real hub
 // (createGateway) and a real app (createDeviceClient) on one machine. No Blender ever starts: its process is a fake that
 // writes the log and the results a script would.
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -14,26 +14,33 @@ import { BLENDER_ANSWERS_FOLDER, BLENDER_START_ARGS } from '../src/constants/ble
 import { allow, CHUNK, exports, fakeBlender, mode, scriptOf, sha256, slots, withLaptop } from './blenderFakes.mjs';
 import { tmpDir, waitFor } from './helpers.mjs';
 
+/** @type {Awaited<ReturnType<typeof withLaptop>>} */
+let x;
+const laptop = fakeBlender();
+/** One hub and one laptop, with a Blender each, for the tests that leave both as they were; the hub's may take no job. */
+before(async () => { x = await withLaptop({ hub: fakeBlender({ do: exports }), blender: laptop, values: [allow('laptop'), mode('laptop', 'both'), slots('laptop', 3)] }); });
+after(() => x?.close());
+
 test('a job runs on a paired machine and its results come back whole, with its log', async () => {
-  const x = await withLaptop({ values: [allow('laptop'), mode('laptop', 'developer')] });
-  try {
-    const extra = path.join(tmpDir(), 'tex.png');
-    fs.writeFileSync(extra, crypto.randomBytes(2 * CHUNK + 9));
-    const r = await x.call('run_blender', { script: 'print("hi")', files: [extra], args: ['a b', 'c'], purpose: 'Export the cube' });
-    assert.equal(r.ok, true, r.text);
-    assert.deepEqual([r.state, r.machine, r.blender], ['done', 'laptop', '5.2.0']);
-    assert.deepEqual(r.files.map((/** @type {*} */ f) => path.relative(r.folder, f.path).split(path.sep).join('/')), ['cube.fbx', 'sub/notes.txt']);
-    assert.equal(fs.readFileSync(r.files[0].path).length, 3 * CHUNK + 5);
-    assert.equal(fs.readFileSync(r.files[1].path, 'utf8'), 'print("hi")');
-    assert.deepEqual(r.log, ['args a b|c']);
-    const [p] = x.blender.started;
-    assert.deepEqual(p.args.slice(0, BLENDER_START_ARGS.length), [...BLENDER_START_ARGS]);
-    assert.equal(scriptOf(p), path.join(p.cwd, 'script.py'));
-    // Nothing of it is left on the machine, no room is held, and the answer can be read again.
-    await waitFor(() => fs.readdirSync(x.blender.host.workDir).length === 0, 5000, 'its folder there to go');
-    assert.equal(x.gw.features.testCopies.copies.blenderSlots('laptop'), 0);
-    assert.equal((await x.call('blender_result', { job: r.job })).state, 'done');
-  } finally { await x.close(); }
+  laptop.does(exports);
+  x.gw.store.set({ by: 'test', ...mode('laptop', 'developer') });
+  const extra = path.join(tmpDir(), 'tex.png');
+  fs.writeFileSync(extra, crypto.randomBytes(2 * CHUNK + 9));
+  const r = await x.call('run_blender', { script: 'print("hi")', files: [extra], args: ['a b', 'c'], purpose: 'Export the cube' });
+  assert.equal(r.ok, true, r.text);
+  assert.deepEqual([r.state, r.machine, r.blender], ['done', 'laptop', '5.2.0']);
+  assert.deepEqual(r.files.map((/** @type {*} */ f) => path.relative(r.folder, f.path).split(path.sep).join('/')), ['cube.fbx', 'sub/notes.txt']);
+  assert.equal(fs.readFileSync(r.files[0].path).length, 3 * CHUNK + 5);
+  assert.equal(fs.readFileSync(r.files[1].path, 'utf8'), 'print("hi")');
+  assert.deepEqual(r.log, ['args a b|c']);
+  const [p] = laptop.started;
+  assert.deepEqual(p.args.slice(0, BLENDER_START_ARGS.length), [...BLENDER_START_ARGS]);
+  assert.equal(scriptOf(p), path.join(p.cwd, 'script.py'));
+  // Nothing of it is left on the machine, no room is held, and the answer can be read again.
+  await waitFor(() => fs.readdirSync(laptop.host.workDir).length === 0, 5000, 'its folder there to go');
+  assert.equal(x.gw.features.testCopies.copies.blenderSlots('laptop'), 0);
+  assert.equal((await x.call('blender_result', { job: r.job })).state, 'done');
+  x.gw.store.set({ by: 'test', ...mode('laptop', 'both') });
 });
 
 test('where a job may run: only where Can open Blender is on, never in Off mode, never on an app or machine without one', async () => {
@@ -55,78 +62,73 @@ test('where a job may run: only where Can open Blender is on, never in Off mode,
 });
 
 test('an agent on a paired device uses its own machine only, and never names files on the hub', async () => {
-  const hub = fakeBlender({ do: exports });
-  const x = await withLaptop({ hub, values: [allow('laptop'), allow('win'), mode('laptop', 'both')] });
-  try {
-    const own = await x.call('run_blender', { script: 'x' }, 'laptop');
-    assert.equal(own.machine, 'laptop', own.text);
-    const other = await x.call('run_blender', { script: 'x', machine: 'win' }, 'laptop');
-    assert.equal(other.ok, false);
-    assert.match(other.error, /Can run Blender on other machines|own machine/);
-    const secret = path.join(tmpDir(), 'secret.txt');
-    fs.writeFileSync(secret, 'x');
-    assert.match((await x.call('run_blender', { script: 'x', files: [secret] }, 'laptop')).error, /only agents on the hub/);
-    // Nor another agent's job.
-    const hubs = await x.call('run_blender', { script: 'x', machine: 'win' });
-    assert.equal(hubs.machine, 'win', hubs.text);
-    assert.match((await x.call('blender_result', { job: hubs.job }, 'laptop')).error, /There is no Blender job/);
-    x.gw.store.set({ by: 'test', rule: 'devices.canRunBlender', scope: 'machine', target: 'laptop', value: true });
-    assert.equal((await x.call('run_blender', { script: 'x', machine: 'win' }, 'laptop')).machine, 'win');
-  } finally { await x.close(); }
+  laptop.does(exports);
+  x.gw.store.set({ by: 'test', ...allow('win') });
+  const own = await x.call('run_blender', { script: 'x' }, 'laptop');
+  assert.equal(own.machine, 'laptop', own.text);
+  const other = await x.call('run_blender', { script: 'x', machine: 'win' }, 'laptop');
+  assert.equal(other.ok, false);
+  assert.match(other.error, /Can run Blender on other machines|own machine/);
+  const secret = path.join(tmpDir(), 'secret.txt');
+  fs.writeFileSync(secret, 'x');
+  assert.match((await x.call('run_blender', { script: 'x', files: [secret] }, 'laptop')).error, /only agents on the hub/);
+  // Nor another agent's job.
+  const hubs = await x.call('run_blender', { script: 'x', machine: 'win' });
+  assert.equal(hubs.machine, 'win', hubs.text);
+  assert.match((await x.call('blender_result', { job: hubs.job }, 'laptop')).error, /There is no Blender job/);
+  const others = { rule: 'devices.canRunBlender', scope: 'machine', target: 'laptop' };
+  x.gw.store.set({ by: 'test', ...others, value: true });
+  assert.equal((await x.call('run_blender', { script: 'x', machine: 'win' }, 'laptop')).machine, 'win');
+  x.gw.store.set({ by: 'test', ...others, value: false });
+  x.gw.store.set({ by: 'test', ...allow('win', false) });
 });
 
 test('a job takes blender.slots test slots: the next one waits for room, Devices counts and lists it, and Stop ends it', async () => {
-  const blender = fakeBlender({ do: (p) => { p.say('working\n'); fs.writeFileSync(path.join(p.out, 'half.txt'), 'half'); } });
-  const x = await withLaptop({ blender, values: [allow('laptop'), mode('laptop', 'both'), slots('laptop', 3)] });
-  try {
-    const first = await x.call('run_blender', { script: 'x', purpose: 'Bake the lights', wait_seconds: 0 });
-    await waitFor(() => blender.started.length === 1, 5000, 'the first to start');
-    const second = await x.call('run_blender', { script: 'x', purpose: 'Second', wait_seconds: 0 });
-    await waitFor(async () => (await x.call('blender_result', { job: second.job, wait_seconds: 0 })).waiting_for, 5000, 'the second to wait');
-    assert.equal(blender.started.length, 1);
+  laptop.does((p) => { p.say('working\n'); fs.writeFileSync(path.join(p.out, 'half.txt'), 'half'); });
+  const first = await x.call('run_blender', { script: 'x', purpose: 'Bake the lights', wait_seconds: 0 });
+  await waitFor(() => laptop.started.length === 1, 5000, 'the first to start');
+  const second = await x.call('run_blender', { script: 'x', purpose: 'Second', wait_seconds: 0 });
+  await waitFor(async () => (await x.call('blender_result', { job: second.job, wait_seconds: 0 })).waiting_for, 5000, 'the second to wait');
+  assert.equal(laptop.started.length, 1);
 
-    await waitFor(async () => (await x.api('GET', '/devices-map')).body.testCopies[0]?.blender?.state === 'running', 5000, 'its row');
-    const map = (await x.api('GET', '/devices-map')).body;
-    const m = map.machines.find((/** @type {*} */ y) => y.id === 'laptop');
-    assert.deepEqual([m.testCopiesOpen, m.testCopiesMax], [2, 3]);
-    assert.deepEqual([m.blender.allowed, m.blender.slots, m.blender.versions], [true, 2, ['5.2.0', '5.0.0']]);
-    assert.equal(map.testCopies.length, 1, 'one that waits has no row');
-    assert.equal(map.links.find((/** @type {*} */ l) => l.machineId === 'laptop').state, 'inUse', 'the machine shows as in use');
-    const row = map.testCopies[0];
-    assert.deepEqual([row.state, row.slots, row.purpose, row.heldId, row.blender.version], ['blender', 2, 'Bake the lights', `blender:${first.job}`, '5.2.0']);
-    // A test copy counts it too.
-    assert.equal(x.gw.features.testCopies.copies.openCount('laptop'), 2);
-    // An update waits for both.
-    assert.equal(x.gw.features.blender.running().length, 2);
+  await waitFor(async () => (await x.api('GET', '/devices-map')).body.testCopies[0]?.blender?.state === 'running', 5000, 'its row');
+  const map = (await x.api('GET', '/devices-map')).body;
+  const m = map.machines.find((/** @type {*} */ y) => y.id === 'laptop');
+  assert.deepEqual([m.testCopiesOpen, m.testCopiesMax], [2, 3]);
+  assert.deepEqual([m.blender.allowed, m.blender.slots, m.blender.versions], [true, 2, ['5.2.0', '5.0.0']]);
+  assert.equal(map.testCopies.length, 1, 'one that waits has no row');
+  assert.equal(map.links.find((/** @type {*} */ l) => l.machineId === 'laptop').state, 'inUse', 'the machine shows as in use');
+  const row = map.testCopies[0];
+  assert.deepEqual([row.state, row.slots, row.purpose, row.heldId, row.blender.version], ['blender', 2, 'Bake the lights', `blender:${first.job}`, '5.2.0']);
+  // A test copy counts it too.
+  assert.equal(x.gw.features.testCopies.copies.openCount('laptop'), 2);
+  // An update waits for both.
+  assert.equal(x.gw.features.blender.running().length, 2);
 
-    const stopped = await x.api('POST', '/blender/stop', { job: first.job });
-    assert.equal(stopped.status, 200);
-    const r = await x.call('blender_result', { job: first.job });
-    assert.equal(r.state, 'stopped', r.text);
-    assert.deepEqual(r.files.map((/** @type {*} */ f) => path.basename(f.path)), ['half.txt'], 'what it wrote so far is kept');
-    await waitFor(() => blender.started.length === 2, 5000, 'the second to start once there is room');
-    assert.equal((await x.call('blender_result', { job: second.job, cancel: true })).state, 'stopped');
-    assert.equal((await x.api('POST', '/blender/stop', { job: second.job })).status, 404);
-  } finally { await x.close(); }
+  const stopped = await x.api('POST', '/blender/stop', { job: first.job });
+  assert.equal(stopped.status, 200);
+  const r = await x.call('blender_result', { job: first.job });
+  assert.equal(r.state, 'stopped', r.text);
+  assert.deepEqual(r.files.map((/** @type {*} */ f) => path.basename(f.path)), ['half.txt'], 'what it wrote so far is kept');
+  await waitFor(() => laptop.started.length === 2, 5000, 'the second to start once there is room');
+  assert.equal((await x.call('blender_result', { job: second.job, cancel: true })).state, 'stopped');
+  assert.equal((await x.api('POST', '/blender/stop', { job: second.job })).status, 404);
 });
 
 test('a link that drops while Blender runs is waited for: the job goes on there and its results still come back', async () => {
   /** @type {*} */
   let running;
-  const blender = fakeBlender({ do: (p) => { running = p; } });
-  const x = await withLaptop({ blender, values: [allow('laptop'), mode('laptop', 'both')] });
-  try {
-    const r = await x.call('run_blender', { script: 'x', wait_seconds: 0 });
-    await waitFor(() => running && x.gw.features.blender.rows()[0]?.state === 'running', 5000, 'it to run');
-    const at = x.gw.devices.describe('laptop').connectedAt;
-    x.dropLink();
-    await waitFor(() => { const d = x.gw.devices.describe('laptop'); return d.connected && d.connectedAt !== at; }, 15000, 'the link to come back');
-    exports(running);
-    const done = await x.call('blender_result', { job: r.job });
-    assert.equal(done.state, 'done', done.text);
-    assert.equal(done.files.length, 2);
-    assert.equal(blender.started.length, 1, 'never run twice');
-  } finally { await x.close(); }
+  laptop.does((p) => { running = p; });
+  const r = await x.call('run_blender', { script: 'x', wait_seconds: 0 });
+  await waitFor(() => running && x.gw.features.blender.rows()[0]?.state === 'running', 5000, 'it to run');
+  const at = x.gw.devices.describe('laptop').connectedAt;
+  x.dropLink();
+  await waitFor(() => { const d = x.gw.devices.describe('laptop'); return d.connected && d.connectedAt !== at; }, 15000, 'the link to come back');
+  exports(running);
+  const done = await x.call('blender_result', { job: r.job });
+  assert.equal(done.state, 'done', done.text);
+  assert.equal(done.files.length, 2);
+  assert.equal(laptop.started.length, 1, 'never run twice');
 });
 
 // 2026-12-30: a machine went away for good 20 s after two jobs started there, and hours later an update waited for them
@@ -220,20 +222,18 @@ test('a crash of Blender itself says so, brings its report back, and is not blam
   fs.writeFileSync(report, '# Python backtrace: script.py line 3');
   /** @type {((p: *) => void)[]} */
   const ends = [(p) => { p.say(`about to\nWriting: ${report}\n`); p.end(null, 'SIGSEGV'); }, (p) => p.end(0xC0000005), (p) => p.end(null, 'SIGKILL'), (p) => p.end(3)];
-  const x = await withLaptop({ blender: fakeBlender({ do: (p) => ends.shift()?.(p) }), values: [allow('laptop'), mode('laptop', 'both')] });
-  try {
-    const mac = await x.call('run_blender', { script: 'x' });
-    assert.deepEqual([mac.state, mac.fault], ['failed', 'yours'], mac.text);
-    assert.match(mac.error, /Blender itself crashed \(SIGSEGV\).*blender\.crash\.txt among its results/);
-    assert.match(fs.readFileSync(mac.files[0].path, 'utf8'), /line 3/);
-    const win = await x.call('run_blender', { script: 'x' });
-    assert.match(win.error, /crashed \(code 3221225477\).*its log ends/);
-    const killed = await x.call('run_blender', { script: 'x' });
-    assert.deepEqual([killed.fault, killed.error], ['gateway', 'something else on that machine ended Blender']);
-    const three = await x.call('run_blender', { script: 'x' });
-    assert.deepEqual([three.fault, three.exit_code], ['yours', 3]);
-    assert.match(three.error, /ended with code 3: .*where its log ends/);
-  } finally { await x.close(); }
+  laptop.does((p) => ends.shift()?.(p));
+  const mac = await x.call('run_blender', { script: 'x' });
+  assert.deepEqual([mac.state, mac.fault], ['failed', 'yours'], mac.text);
+  assert.match(mac.error, /Blender itself crashed \(SIGSEGV\).*blender\.crash\.txt among its results/);
+  assert.match(fs.readFileSync(mac.files[0].path, 'utf8'), /line 3/);
+  const win = await x.call('run_blender', { script: 'x' });
+  assert.match(win.error, /crashed \(code 3221225477\).*its log ends/);
+  const killed = await x.call('run_blender', { script: 'x' });
+  assert.deepEqual([killed.fault, killed.error], ['gateway', 'something else on that machine ended Blender']);
+  const three = await x.call('run_blender', { script: 'x' });
+  assert.deepEqual([three.fault, three.exit_code], ['yours', 3]);
+  assert.match(three.error, /ended with code 3: .*where its log ends/);
 });
 
 test('too long, or closed with its app: Blender is ended and says why', async () => {

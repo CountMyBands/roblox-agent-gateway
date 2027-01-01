@@ -1,4 +1,6 @@
-import './temp.mjs';
+// The rules store: saved values survive a bad moment and every older file
+// version; and the hub machine's own defaults (hubDefault), under every stored
+// value.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,17 +10,13 @@ import { defineRule, t } from '../src/rules/define.js';
 import { Registry } from '../src/rules/registry.js';
 import { RuleStore, SCHEMA_VERSION } from '../src/rules/store.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
+import { startGateway, mockMachine } from './helpers.mjs';
 
 const gap = defineRule({
   id: 'studio.launch.gapMs', title: 'Gap between Studio launches', group: 'launches',
   type: t.duration('ms', { min: 0 }), default: 15000, scopes: ['global', 'machine'], safetyRail: true,
   why: 'Two Studios starting together sign your Roblox account out.',
   agentText: 'Waiting {remaining} s before this launch.',
-});
-const copies = defineRule({
-  id: 'testCopies.max', title: 'Test copies at once', group: 'playtests',
-  type: t.number({ min: 1, nullable: true }), default: null, scopes: ['machine'],
-  why: 'Caps how many throwaway copies a machine runs.',
 });
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'rules-'));
@@ -32,48 +30,65 @@ test('a failed existence probe cannot hide saved rules', (t) => {
   assert.equal(new RuleStore(dir, new Registry([gap])).registry.get(gap.id), 9000);
 });
 
-test('schema 8 -> 9: playtests.queue.idleTurnMinutes values are dropped at every scope (no alias: testCopies.idleCloseMinutes keeps its own), backed up and recorded (the user, 2026-12-10)', () => {
+test('a rules file of an old version takes every later step in one load, backed up first: dropped settings go, kept ones stay, Playtests here becomes Mode', () => {
   const dir = tmp();
   const old = { schemaVersion: 8, migrations: [], values: {
     global: { 'playtests.queue.idleTurnMinutes': 30, 'testCopies.idleCloseMinutes': 15 },
-    machines: { mac: { 'playtests.queue.idleTurnMinutes': 5, 'testCopies.idleCloseMinutes': 20 } },
-  } };
-  fs.writeFileSync(path.join(dir, 'rules.json'), JSON.stringify(old));
-  const s = new RuleStore(dir, createRegistry());
-  assert.equal(s.registry.get('testCopies.idleCloseMinutes'), 15);
-  assert.equal(s.registry.get('testCopies.idleCloseMinutes', { machine: 'mac' }), 20);
-  assert.throws(() => s.registry.get('playtests.queue.idleTurnMinutes'), /unknown rule/);
-  const file = JSON.parse(fs.readFileSync(path.join(dir, 'rules.json'), 'utf8'));
-  assert.equal(file.schemaVersion, SCHEMA_VERSION);
-  assert.deepEqual(file.values, { global: { 'testCopies.idleCloseMinutes': 15 }, machines: { mac: { 'testCopies.idleCloseMinutes': 20 } } });
-  const backup = path.join(dir, 'rules.json.v8.bak');
-  assert.deepEqual(JSON.parse(fs.readFileSync(backup, 'utf8')), old);
-  assert.deepEqual(file.migrations.map((m) => [m.from, m.to, m.backup]), [[8, 9, backup], [9, 10, backup], [10, 11, backup], [11, 12, backup], [12, 13, backup], [13, 14, backup], [14, 15, backup]], 'a schema 8 file takes every later step in one load, one backup');
-});
-
-test("schema 12 -> 13: each machine's Playtests here became its Mode: on Playtest, off Developer; nothing saved keeps the default; a saved Mode wins (the user 2026-12-19)", () => {
-  const dir = tmp();
-  const old = { schemaVersion: 12, migrations: [], values: {
     machines: {
-      mac: { 'playtests.allowed': true, 'testCopies.maxPerMachine': 4 },
+      mac: { 'playtests.queue.idleTurnMinutes': 5, 'testCopies.idleCloseMinutes': 20, 'playtests.allowed': true },
       pc: { 'playtests.allowed': false },
       lap: { 'machines.label': 'Lap' },
       both: { 'playtests.allowed': false, 'machines.mode': 'both' },
     },
   } };
   fs.writeFileSync(path.join(dir, 'rules.json'), JSON.stringify(old));
-  const s = new RuleStore(dir, createRegistry());
-  assert.equal(s.registry.get('machines.mode', { machine: 'mac' }), 'playtest');
-  assert.equal(s.registry.get('machines.mode', { machine: 'pc' }), 'developer');
-  assert.equal(s.registry.get('machines.mode', { machine: 'lap' }), 'developer', 'the default off the hub');
-  assert.equal(s.registry.get('machines.mode', { machine: 'both' }), 'both');
-  assert.throws(() => s.registry.get('playtests.allowed', { machine: 'mac' }), /unknown rule/);
+  const { registry } = new RuleStore(dir, createRegistry());
   const file = JSON.parse(fs.readFileSync(path.join(dir, 'rules.json'), 'utf8'));
-  assert.deepEqual(file.values.machines, {
-    mac: { 'testCopies.maxPerMachine': 4, 'machines.mode': 'playtest' },
-    pc: { 'machines.mode': 'developer' },
-    lap: { 'machines.label': 'Lap' },
-    both: { 'machines.mode': 'both' },
-  });
-  assert.deepEqual(file.migrations.map((m) => [m.from, m.to]), [[12, 13], [13, 14], [14, 15]]);
+  assert.equal(file.schemaVersion, SCHEMA_VERSION);
+  assert.deepEqual(file.values, {
+    global: { 'testCopies.idleCloseMinutes': 15 },
+    machines: {
+      mac: { 'testCopies.idleCloseMinutes': 20, 'machines.mode': 'playtest' },
+      pc: { 'machines.mode': 'developer' },
+      lap: { 'machines.label': 'Lap' },
+      both: { 'machines.mode': 'both' },
+    },
+  }, 'on is Playtest, off Developer; a saved Mode wins');
+  assert.equal(registry.get('testCopies.idleCloseMinutes', { machine: 'mac' }), 20);
+  assert.equal(registry.get('machines.mode', { machine: 'mac' }), 'playtest');
+  assert.equal(registry.get('machines.mode', { machine: 'lap' }), 'developer', 'the default off the hub');
+  for (const gone of ['playtests.queue.idleTurnMinutes', 'playtests.allowed']) assert.throws(() => registry.get(gone), /unknown rule/);
+  const backup = path.join(dir, 'rules.json.v8.bak');
+  assert.deepEqual(JSON.parse(fs.readFileSync(backup, 'utf8')), old);
+  assert.deepEqual(file.migrations.map((m) => [m.from, m.to, m.backup]), Array.from({ length: SCHEMA_VERSION - 8 }, (_, i) => [8 + i, 9 + i, backup]), 'every step recorded, one backup');
+});
+
+test("the hub takes playtests by default, one copy at a time; another machine doesn't; a stored value wins", async () => {
+  const reg = createRegistry();
+  assert.equal(reg.def('machines.mode').hubDefault, 'both');
+  assert.equal(reg.def('testCopies.maxPerMachine').hubDefault, 1);
+  const g = await startGateway([mockMachine('win'), mockMachine('mac')], { mode: 'full' });
+  try {
+    const hub = g.gw.router.hub();
+    const other = hub === 'win' ? 'mac' : 'win';
+    assert.equal(g.gw.rules.get('machines.mode', { machine: hub }), 'both');
+    assert.equal(g.gw.rules.get('testCopies.maxPerMachine', { machine: hub }), 1);
+    assert.equal(g.gw.rules.get('machines.mode', { machine: other }), 'developer');
+    assert.equal(g.gw.rules.get('testCopies.maxPerMachine', { machine: other }), 3);
+    assert.deepEqual(g.gw.router.playtestMachines(), [hub]);
+    const settings = (await g.api('GET', '/settings')).body;
+    const allowed = settings.rules.find((/** @type {*} */ x) => x.id === 'machines.mode');
+    assert.equal(allowed.hubDefault, 'both');
+    assert.deepEqual(allowed.machines[hub], { value: 'both', from: 'hub default', changed: false });
+    // Stored off (as an install that turned it off): stays off.
+    const off = await g.api('POST', '/settings', { rule: 'machines.mode', scope: 'machine', target: hub, value: 'developer' });
+    assert.equal(off.status, 200, JSON.stringify(off.body));
+    assert.equal(g.gw.rules.get('machines.mode', { machine: hub }), 'developer');
+    assert.deepEqual(g.gw.router.playtestMachines(), []);
+    assert.deepEqual(g.gw.router.openPlaceMachines(), [hub, other], 'Developer on both');
+    // Playtest: copies, no open_place; Off: neither.
+    await g.api('POST', '/settings', { rule: 'machines.mode', scope: 'machine', target: hub, value: 'playtest' });
+    await g.api('POST', '/settings', { rule: 'machines.mode', scope: 'machine', target: other, value: 'off' });
+    assert.deepEqual([g.gw.router.playtestMachines(), g.gw.router.openPlaceMachines()], [[hub], []]);
+  } finally { await g.close(); }
 });

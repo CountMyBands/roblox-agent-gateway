@@ -8,13 +8,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { createGateway } from '../src/core/gateway.js';
-import { startDevice } from '../src/devices/index.js';
 import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import { createFilesHost, pathsIn } from '../src/devices/filesHost.js';
 import { DEVICES_LINK_PIECES_ABANDONED_MS } from '../src/constants/devices.js';
+import { createGateway, startDevice } from './closing.mjs';
 import { MOCK, mockMachine, testDeps, textOf, tmpDir, waitFor } from './helpers.mjs';
 import { writePlace } from './placeFixture.mjs';
 import { searchPlace, takeFromPlace } from '../src/places/index.js';
@@ -109,10 +108,20 @@ test('writing: whole or not at all, never over a file unless asked, and a call t
   } finally { f.host.close(); }
 });
 
-test('results: saved in the app\'s own results folder without a call, opened again by path, and tidied by age', async () => {
+test('results: saved in the app\'s own results folder without a call, opened again by path, tidied by age; a folder that cannot be made fails nothing else', async () => {
   let at = 1_000_000;
   const f = fixture({ now: () => at });
   try {
+    // While its folder can't be made, only what is saved there fails: a file a call names is still read.
+    const inTheWay = path.join(f.dataDir, 'results');
+    fs.writeFileSync(inTheWay, 'a file where the folder goes');
+    await assert.rejects(f.write({ result: 'images/shot.png' }, 'a shot'), /results/);
+    assert.deepEqual(await f.m('tidy', { folder: 'images', days: 1 }), { deleted: 0 });
+    const over = f.host.calling(call({ file: path.join(f.art, 'note.txt') }));
+    assert.equal(await f.read(path.join(f.art, 'note.txt')), 'hello');
+    over();
+    fs.rmSync(inTheWay);
+
     const saved = await f.write({ result: 'images/shot.png' }, 'a shot');
     assert.equal(saved.path, fs.realpathSync.native(path.join(f.dataDir, 'results', 'images', 'shot.png')));
     assert.equal(await f.read(saved.path), 'a shot');
@@ -185,23 +194,6 @@ test('a folder setting counts by where a path really is on this PC', async () =>
   } finally { f.host.close(); }
 });
 
-test('a results folder that cannot be made fails only what is saved there: the rest works, and so does saving once it can', async () => {
-  const f = fixture();
-  try {
-    const inTheWay = path.join(f.dataDir, 'results');
-    assert.ok(!fs.existsSync(inTheWay), 'nothing is made while the app starts');
-    fs.writeFileSync(inTheWay, 'a file where the folder goes');
-    await assert.rejects(f.write({ result: 'images/a.png' }, 'a picture'), /results/);
-    assert.deepEqual(await f.m('tidy', { folder: 'images', days: 1 }), { deleted: 0 });
-    const over = f.host.calling(call({ file: path.join(f.art, 'note.txt') }));
-    assert.equal(await f.read(path.join(f.art, 'note.txt')), 'hello');
-    over();
-    fs.rmSync(inTheWay);
-    const saved = await f.write({ result: 'images/a.png' }, 'a picture');
-    assert.equal(fs.readFileSync(saved.path, 'utf8'), 'a picture');
-  } finally { f.host.close(); }
-});
-
 test('a request that waits for a person on a Mac is answered meanwhile, holds up no other, and is done once', async () => {
   let allow = () => {};
   const done = [];
@@ -224,7 +216,7 @@ test('over the link: while an agent on the paired machine waits for its call, th
   const gw = await createGateway({ machines: [mockMachine('win')], dataDir: tmpDir(), port: 0, devicePort: 0, mode: 'full', deps: testDeps({ addMachines: { randomCode: () => '424242' } }) });
   const dataDir = tmpDir();
   const app = await startDevice({
-    secrets: new MemorySecretStore(), version: '3.0.0-test', hostname: 'imac', platform: 'darwin', agentMcpPort: 0, dataDir,
+    secrets: new MemorySecretStore(), version: '3.0.0-test', hostname: 'imac', platform: 'darwin', agentMcpPort: 0, dataDir, formFactor: async () => null,
     placeHost: new FakePlaceHost({ machine: 'imac', os: 'mac', remote: false, clock: new FakeClock() }),
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'imac-studio' } },
   });

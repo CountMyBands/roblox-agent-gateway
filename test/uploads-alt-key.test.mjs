@@ -65,7 +65,7 @@ test('an alt key in a slot signs; its asset is created as the alt; open-use kind
   assert.equal(done.grant ?? null, null);
 });
 
-test('audio by an alt: a key without asset-permissions:write warns; one with it always grants the game Use at approval (no switch)', async () => {
+test('audio by an alt: a key without asset-permissions:write warns; one with it grants the game Use at approval, unless uploads.altKey.grantUse is off', async () => {
   const without = await setup();
   await without.u.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(without.u.dataDir, 'boom.wav') }], model: MODEL });
   const w = await without.card(1);
@@ -76,7 +76,6 @@ test('audio by an alt: a key without asset-permissions:write warns; one with it 
   assert.equal(without.grants().length, 0);
 
   const s = await setup({ altScopes: [...ASSETS, GRANTS] });
-  assert.equal((await s.keys.list()).options, undefined, 'no switch');
   await s.u.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(s.u.dataDir, 'boom.wav') }], model: MODEL });
   const c = await s.card(1);
   assert.equal(c.grant.auto, true);
@@ -90,6 +89,15 @@ test('audio by an alt: a key without asset-permissions:write warns; one with it 
   const done = s.u.feature.api.list().history[0];
   assert.deepEqual(done.grant, { universeId: '2', ok: true });
   assert.equal(done.result.items[0].grant.ok, true);
+
+  // A grant can't be undone: with the setting off none is sent, and the card says what is left to do.
+  s.u.rules.useValues({ global: { 'uploads.autoUpload.audio': false, 'uploads.altKey.grantUse': false } });
+  await s.u.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(s.u.dataDir, 'boom2.wav') }], model: MODEL });
+  const off = await s.card(2);
+  assert.equal(off.grant.auto, false);
+  assert.match(off.warning, /until Alt Guy grants it on Creator Hub \(automatic grants are off in Settings\)/);
+  assert.equal((await s.u.feature.api.approve(2, s.u.hub)).state, 'completed');
+  assert.equal(s.grants().length, 1, 'no second grant');
 });
 
 test('a product signed by an alt warns on its card and still goes ahead (Q3 = A); a key swapped into the slot while it waits signs instead', async () => {

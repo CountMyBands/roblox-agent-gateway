@@ -1,36 +1,44 @@
 // open_place (src/features/launch): never opens a place twice, spaces launches
-// on a machine, cools down after a launch that never connected, refuses a
-// signed-out machine, persists its launches. Everything runs on the fake
-// world (src/machines/placeHostFake.js): no processes, no Studio, virtual time.
+// on a machine, cools down after a launch that never connected, opens only
+// where agents may, and persists its launches: one a restart left unfinished is
+// watched by the next gateway process (STUDIO_LAUNCH_RESUME_AFTER_RESTART).
+// Everything runs on the fake world (src/machines/placeHostFake.js): no
+// processes, no Studio, virtual time.
 import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { createFeature as createLaunch } from '../src/features/launch/index.js';
+import { createStudioAccess } from '../src/features/launch/studios.js';
 import { createFeature as createSignIn } from '../src/features/signIn/index.js';
+import { createRegistry } from '../src/rules/catalog/index.js';
+import { STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_LAUNCH_START_PAGE_FAIL_MS } from '../src/constants/launches.js';
 
 const GAP = 15000;
+const COOLDOWN = 600000;
 
 async function setup(o = {}) {
   const w = await createFakeWorld(o);
-  w.router.mode = o.mode ?? 'full'; // these tests are about what the gateway does in full mode; observe mode: test/testcopies-observe.test.mjs
+  w.router.mode = o.mode ?? 'full'; // these tests are about what the gateway does in full mode; observe mode: test/testcopies-sweep.test.mjs
   const signIn = createSignIn({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost } });
-  const universes = [];
-  const launch = createLaunch({
+  /** A launch feature on this world: the first, and the one a restarted gateway makes on the same files. */
+  const make = () => createLaunch({
     ...w, now: w.clock.now,
-    deps: { placeHost: w.placeHost, studios: w.studios, signIn: signIn.watch, sleep: w.clock.sleep, findUniverse: async (id) => { universes.push(id); return id === 404 ? null : id * 10; }, ...o.deps },
+    deps: { placeHost: w.placeHost, studios: w.studios, signIn: signIn.watch, sleep: w.clock.sleep, findUniverse: async (id) => id * 10, ...o.deps?.(w) },
   });
+  const launch = make();
   const open = async (args) => (await launch.tools.find((t) => t.name === 'open_place').handler(args)).structuredContent;
-  return { ...w, signIn, launch, open, universes };
+  return { ...w, launch, open, make };
 }
 
 const FILE = 'C:\\Games\\Hollow.rbxl';
 
-test('opens a file in the background, answers connected, and a second call never launches again', async () => {
+test('opens a file in the background, answers connected, and a second call never launches again, at the same moment or later', async () => {
   const s = await setup();
   s.hosts.get('win').files.set(FILE, Buffer.from('x'));
-  const first = await s.open({ machine: 'win', file: FILE });
+  const [first, twin] = await Promise.all([s.open({ machine: 'win', file: FILE }), s.open({ machine: 'win', file: FILE })]);
   assert.equal(first.status, 'connected', first.message);
+  assert.equal(twin.target_studio_id, first.target_studio_id);
   assert.equal(first.ok, true);
   assert.match(first.target_studio_id, /^win:/);
   assert.equal(s.hosts.get('win').launches.length, 1);
@@ -106,7 +114,7 @@ test('launches are persisted: a restarted launcher still knows the windows it op
   const s = await setup();
   const r = await s.open({ machine: 'win', place_id: 11 });
   s.launch.stop();
-  const again = createLaunch({ ...s, now: s.clock.now, deps: { placeHost: s.placeHost, studios: s.studios, sleep: s.clock.sleep, findUniverse: async (id) => id } });
+  const again = s.make();
   const opened = again.launcher.openedAs(r.target_studio_id);
   assert.equal(opened.launched, true);
   assert.equal(opened.machine, 'win');
@@ -115,4 +123,101 @@ test('launches are persisted: a restarted launcher still knows the windows it op
   const second = s.hosts.get('win').launches[1].at;
   assert.ok(second - s.hosts.get('win').launches[0].at >= GAP, 'the gap holds across a restart');
   assert.ok(second >= t0);
+});
+
+/** Opens a test copy on agent and stops the launcher while the window is still starting, as a deploy does. */
+async function startThenRestart(s) {
+  const copy = `${s.hosts.get('agent').placesDir}/harbor-20261205-094733.v3.rbxl`;
+  s.hosts.get('agent').files.set(copy, Buffer.from('x'));
+  const first = s.launch;
+  const r = await first.launcher.open({ machine: 'agent', file: copy, wait_seconds: 0 }, { testCopy: true });
+  assert.equal(r.status, 'starting', r.message);
+  first.launcher.drain();
+  first.stop();
+  return { copy, next: s.make() };
+}
+
+test('a window still starting at a restart is adopted by the next process, and a caller coming back gets it with no second launch', async () => {
+  const s = await setup({ plan: { connectAfterMs: 60_000 } });
+  const { copy, next } = await startThenRestart(s);
+  await s.clock.sleep(90_000);
+  const listed = (await s.studios.listOn('agent'))[0];
+  assert.ok(listed, 'the window connected while nobody watched it');
+  assert.equal(next.launcher.openedAs(listed.target_studio_id), null, 'unidentified until it is picked up');
+
+  assert.deepEqual(next.launcher.resumeLeftover((m) => m === 'agent').length, 1);
+  assert.deepEqual(next.launcher.resumeLeftover(), [], 'picked up once');
+  await s.clock.sleep(10_000);
+  const opened = next.launcher.openedAs(listed.target_studio_id);
+  assert.equal(opened?.outcome, 'connected');
+  assert.equal(opened?.testCopy, true);
+  assert.equal(next.launcher.stateOf('agent', copy)?.outcome, 'connected');
+  const back = await next.launcher.open({ machine: 'agent', file: copy, wait_seconds: 120 }, { testCopy: true });
+  assert.deepEqual([back.status, back.target_studio_id], ['connected', listed.target_studio_id], back.message);
+  assert.equal(s.hosts.get('agent').launches.length, 1);
+});
+
+test('a test copy that never connects after the restart is closed and its file deleted', async () => {
+  const s = await setup({ plan: { connectAfterMs: null } });
+  const { copy, next } = await startThenRestart(s);
+  assert.equal(s.hosts.get('agent').processes.size, 1);
+  assert.deepEqual(next.launcher.resumeLeftover((m) => m !== 'agent'), [], 'not before its machine is ready');
+  assert.equal(next.launcher.resumeLeftover().length, 1);
+  await s.clock.sleep(STUDIO_LAUNCH_CONNECT_TIMEOUT_MS + 10_000);
+  assert.equal(s.hosts.get('agent').processes.size, 0, 'the abandoned copy is closed');
+  assert.equal(s.hosts.get('agent').files.has(copy), false, 'and its file deleted');
+  assert.ok(s.decisions().some((d) => d.constant === 'testCopies.TEST_COPIES_CLOSE_ABANDONED'));
+  assert.notEqual(next.launcher.stateOf('agent', copy)?.outcome, 'starting', 'its slot is no longer held');
+});
+
+test('a place Alex opens from Projects is his own Studio (openedAs launched: false), with the same gap and never-twice', async () => {
+  const s = await setup();
+  const mine = await s.launch.launcher.open({ machine: 'win', place_id: 7 }, { byUser: true });
+  assert.equal(mine.status, 'connected', mine.message);
+  assert.equal(s.hosts.get('win').launches.length, 1);
+  const opened = s.launch.launcher.openedAs(mine.target_studio_id);
+  assert.deepEqual([opened.launched, opened.byUser], [false, true], 'agents treat it as the user\'s own Studio');
+  // An agent's open_place finds it open: no second window.
+  const agent = await s.open({ machine: 'win', place_id: 7 });
+  assert.equal(agent.target_studio_id, mine.target_studio_id);
+  assert.equal(s.hosts.get('win').launches.length, 1);
+  // close_studio refuses it for agents, as any window the gateway did not open.
+  const closed = (await s.launch.tools.find((t) => t.name === 'close_studio').handler({ target_studio_id: mine.target_studio_id })).structuredContent;
+  assert.equal(closed.ok, false);
+  assert.equal(closed.reason, 'not_opened_by_gateway');
+});
+
+test('a launch that never connected is not repeated until the cooldown passes', async () => {
+  const s = await setup({ plan: { kind: 'none' } });
+  const failed = await s.open({ machine: 'agent', place_id: 5 });
+  assert.equal(failed.status, 'failed');
+  assert.match(failed.message, /do not retry/);
+  const refused = await s.open({ machine: 'agent', place_id: 5 });
+  assert.equal(refused.status, 'refused');
+  assert.match(refused.message, /\(rule: Wait before reopening a place that never connected\)$/);
+  assert.equal(s.hosts.get('agent').launches.length, 1);
+  s.clock.advance(COOLDOWN);
+  s.hosts.get('agent').plan.kind = 'process';
+  assert.equal((await s.open({ machine: 'agent', place_id: 5 })).status, 'connected');
+});
+
+test('STUDIO_LAUNCH_START_PAGE_FAIL_MS: a copy whose Studio came up on its Start Page fails within a minute and is closed, never left to pile up (2026-12-06)', async () => {
+  const s = await setup({ plan: { connectAfterMs: null }, deps: (/** @type {*} */ w) => ({ startPageOf: async (/** @type {string} */ machine, /** @type {number} */ since) => (w.clock.now() - since >= STUDIO_LAUNCH_START_PAGE_FAIL_MS ? `${machine}:startpage` : null) }) });
+  const host = s.hosts.get('agent');
+  const copy = `${host.placesDir}/harbor-20261205-120000.v3.rbxl`;
+  host.files.set(copy, Buffer.from('x'));
+  const t0 = s.clock.now();
+  const r = await s.open({ machine: 'agent', file: copy });
+  assert.deepEqual([r.status, r.start_page], ['failed', true], r.message);
+  assert.match(r.message, /The gateway closed that window/);
+  assert.ok(s.clock.now() - t0 < 2 * STUDIO_LAUNCH_START_PAGE_FAIL_MS, `failed after ${s.clock.now() - t0} ms`);
+  assert.deepEqual([host.processes.size, host.files.has(copy)], [0, false]);
+});
+
+test('a machine that lists no tools and answers its Studio list with an error has no Studio open; with tools listed the error stands (2026-12-25)', async () => {
+  const backend = { tools: /** @type {*[]} */ ([]), call: async () => ({ content: [{ type: 'text', text: 'Unable to reach Roblox Studio right now.' }], isError: true }) };
+  const studios = createStudioAccess({ router: /** @type {*} */ ({ backends: new Map([['home', backend]]) }), rules: createRegistry() });
+  assert.deepEqual(await studios.listOn('home'), []);
+  backend.tools = [{ name: 'execute_luau' }];
+  await assert.rejects(studios.listOn('home'), /Unable to reach Roblox Studio/);
 });

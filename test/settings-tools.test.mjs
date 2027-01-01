@@ -11,6 +11,24 @@ import { RuleStore } from '../src/rules/store.js';
 import { createSettings } from '../src/core/settings.js';
 import { createFeature } from '../src/features/settings/index.js';
 
+/**
+ * Every setting only the user changes: approval, screening, permissions, device switches, what agents may open or write,
+ * ports. Written out here, so taking one off (or losing it in a rewrite of the catalog) is a choice someone makes.
+ */
+const USERS_ONLY = [
+  'blender.allowed', 'capture.focusGuard', 'capture.saveImage.allowedFolders',
+  'devices.allowLan', 'devices.canApprove', 'devices.canChangeOtherModes', 'devices.canChangeSettings', 'devices.canControlStudios',
+  'devices.canManageKeys', 'devices.canManageMachines', 'devices.canManageRojo', 'devices.canPublish', 'devices.canReviewDeclined',
+  'devices.canRunBlender', 'devices.port',
+  'machines.agentsMayFix', 'machines.hub', 'machines.mode', 'network.port',
+  'playtests.placesAgentsCantPlaytest', 'playtests.warmupSeconds', 'rojo.links.allowed',
+  'screening.claudeEndpoint', 'screening.codexEndpoint', 'screening.enabled', 'screening.promptFile',
+  'studio.launch.gapMs', 'studio.launch.placesAgentsCantOpen', 'testCopies.maxPerMachine', 'tools.disabled', 'transfer.insert.allowedFolders',
+  'uploads.altKey.grantUse', 'uploads.approvalExpiryHours', 'uploads.attribution',
+  'uploads.autoUpload.animations', 'uploads.autoUpload.audio', 'uploads.autoUpload.icons', 'uploads.autoUpload.images',
+  'uploads.autoUpload.meshes', 'uploads.autoUpload.models', 'uploads.autoUpload.passEdits', 'uploads.locked',
+];
+
 function world() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'settings-tools-'));
   const rules = createRegistry();
@@ -27,6 +45,22 @@ function world() {
   };
   return { dir, rules, store, events, call, applied: () => applied, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
+
+test('the settings only the user changes: settings_list says so for exactly these, and settings_update and settings_revert refuse each', async () => {
+  const w = world();
+  try {
+    const { settings } = (await w.call('settings_list')).data;
+    assert.deepEqual(settings.filter((s) => !s.agentsMayChange).map((s) => s.id).sort(), [...USERS_ONLY].sort());
+    for (const { id, scopes, default: value } of settings.filter((s) => USERS_ONLY.includes(s.id))) {
+      const where = { rule: id, ...(scopes.includes('global') ? {} : { machine: 'laptop' }) };
+      for (const r of [await w.call('settings_update', { ...where, value }), await w.call('settings_revert', where)]) {
+        assert.equal(r.error, true, id);
+        assert.match(r.text, /safety rail: only the user changes it|is locked/, id);
+      }
+    }
+    assert.equal(w.store.history().length, 0, 'nothing was written');
+  } finally { w.done(); }
+});
 
 test('settings_update refuses safety rails, locked settings, bad values, unknown machines and the wrong scope', async () => {
   const w = world();

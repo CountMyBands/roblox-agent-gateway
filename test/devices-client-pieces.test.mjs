@@ -83,7 +83,7 @@ async function app(t, { better = null, endLeftovers = null, writes = [] } = /** 
       return /** @type {*} */ (hub);
     },
     fetch: /** @type {*} */ (async () => { if (!better?.up) throw new Error('nothing there'); return { ok: true }; }),
-    timing: { betterRouteCheckMs: 25 }, endLeftovers, linkSnapshot: async () => ({ memory: { freeMb: 554, totalMb: 32604 } }),
+    formFactor: async () => null, timing: { betterRouteCheckMs: 25, reconnectMinMs: 20, reconnectMaxMs: 100 }, endLeftovers, linkSnapshot: async () => ({ memory: { freeMb: 554, totalMb: 32604 } }),
   });
   client.start();
   await waitFor(() => client.state.state === 'connected', 5000, 'the app to connect');
@@ -214,13 +214,15 @@ test('stop() while the link is still being set up ends: no connection opens afte
   const secrets = new MemorySecretStore();
   await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ hubUrl: 'http://127.0.0.1:9', machine: 'laptop', token: 't', routes: [{ kind: 'tailnet', url: 'ws://127.0.0.1:9' }] }));
   let dialled = 0;
+  let stopped = false;
+  const probe = /** @type {{promise: Promise<string|null>, resolve: (v: string|null) => void}} */ (Promise.withResolvers());
   const app = createDeviceClient({
     secrets, studioMcp: { kind: 'local', command: process.execPath, args: [] }, version: '3.0.0-test', hostname: 'laptop', platform: 'win32',
     connect: () => { dialled += 1; return /** @type {*} */ ({ on: () => {}, terminate: () => {}, readyState: 0, OPEN: 1, bufferedAmount: 0 }); },
-    onState: (s) => { if (s.state === 'connecting') void ended.resolve(app.stop('the app is quitting')); },
+    formFactor: () => probe.promise, // the first dial waits for it
+    onState: (s) => { if (s.state === 'connecting') { void app.stop('the app is quitting').then(() => { stopped = true; }); probe.resolve(null); } },
   });
-  const ended = /** @type {{promise: Promise<void>, resolve: (v: *) => void}} */ (Promise.withResolvers());
   app.start();
-  const how = await Promise.race([ended.promise.then(() => 'stopped'), new Promise((resolve) => { setTimeout(() => resolve('still waiting'), 3000); })]);
-  assert.deepEqual([how, dialled], ['stopped', 0]);
+  await waitFor(() => stopped, 5000, 'the stop to end');
+  assert.equal(dialled, 0);
 });

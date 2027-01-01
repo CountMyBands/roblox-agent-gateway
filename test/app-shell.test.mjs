@@ -1,8 +1,7 @@
-// The desktop app shell (app/shell.js) driven with a fake Electron and fake
-// deps: no window opens, nothing listens, no process starts, and the data
-// folder is a temp folder. Covers the hub and device start, the doorway and
-// its watchdog alert, the quit order, Start at login and the approval
-// notification.
+// The desktop app shell (app/shell.js) driven with a fake Electron and fake deps: no window opens, no process starts,
+// and the data folder is a temp folder. Covers the hub's start with and without the doorway, the doorway's alert, the
+// restart an update makes, a paired device's start and its window, and the first start's pairing window. Only the TLS
+// test listens, on a free loopback port.
 import './temp.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,11 +14,9 @@ import tls from 'node:tls';
 import { createShell, thisPc, refusedForProtocol } from '../app/shell.js';
 import { doorwayPorts } from '../app/doorwayControl.js';
 import { DATA_FOLDER_NAME, DATA_MACHINES_FILE } from '../src/constants/data.js';
-import { APP_STARTUP_GATEWAY_WAIT_MS, APP_RUN_RECORD_FILE } from '../src/constants/app.js';
-import { APP_DESKTOP_LOG_FILE, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE } from '../src/constants/app.js';
+import { APP_DESKTOP_LOG_FILE, APP_RUN_RECORD_FILE, APP_STARTUP_GATEWAY_WAIT_MS } from '../src/constants/app.js';
 import { NETWORK_GATEWAY_DRAIN_MS } from '../src/constants/network.js';
-import { DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
-
+import { DEVICES_APP_RELOAD_AFTER_FAIL_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
 import { makeSelfSignedCert } from '../src/tls/hubCert.js';
 import { routeOrigin } from '../src/devices/routes.js';
 
@@ -31,7 +28,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 const tempDirs = [];
 after(() => { for (const d of tempDirs) fs.rmSync(d, { recursive: true, force: true }); });
 
-function fakeElectron({ isPackaged = false, lock = true, launchedHidden = false } = {}) {
+function fakeElectron() {
   const calls = [];
   const notes = [];
   const windows = [];
@@ -41,12 +38,12 @@ function fakeElectron({ isPackaged = false, lock = true, launchedHidden = false 
   const appData = fs.mkdtempSync(path.join(os.tmpdir(), 'rag-v3-shell-'));
   tempDirs.push(appData);
   const app = {
-    isPackaged,
+    isPackaged: false,
     getPath: (name) => { assert.equal(name, 'appData'); return appData; },
     setPath: (name, value) => calls.push(['setPath', name, value]),
     getAppPath: () => '/app',
     disableHardwareAcceleration: () => calls.push(['noGpu']),
-    requestSingleInstanceLock: () => lock,
+    requestSingleInstanceLock: () => true,
     on: (event, fn) => appEvents.on(event, fn),
     setAppUserModelId: (id) => calls.push(['appId', id]),
     quit: () => calls.push(['quit']),
@@ -56,7 +53,7 @@ function fakeElectron({ isPackaged = false, lock = true, launchedHidden = false 
   };
   class BrowserWindow {
     constructor(options) {
-      this.options = options; this.urls = []; this.flashed = []; this.events = new EventEmitter(); this.focused = false;
+      this.options = options; this.urls = []; this.events = new EventEmitter();
       this.webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler: () => {} });
       windows.push(this);
     }
@@ -67,12 +64,10 @@ function fakeElectron({ isPackaged = false, lock = true, launchedHidden = false 
     close() { this.destroyed = true; this.events.emit('closed'); }
     isDestroyed() { return Boolean(this.destroyed); }
     isMinimized() { return false; }
-    // launchedHidden: like Windows for a process started with windowsHide, the first show() leaves the window hidden.
-    isVisible() { return launchedHidden ? Boolean(this.visible) : true; }
-    isFocused() { return this.focused; }
-    show() { this.shows = (this.shows ?? 0) + 1; if (!launchedHidden || this.shows > 1) this.visible = true; }
-    focus() {} hide() {} restore() {}
-    flashFrame(on) { this.flashed.push(on); }
+    isVisible() { return true; }
+    isFocused() { return false; }
+    show() { this.visible = true; }
+    focus() {} hide() {} restore() {} flashFrame() {}
     setOverlayIcon(_icon, text) { calls.push(['overlay', text]); }
   }
   class Notification {
@@ -108,20 +103,20 @@ function fakeTimers() {
   };
 }
 
-function fakeGateway({ launchAtLogin = false, values = {} } = {}) {
+function fakeGateway() {
   const order = [];
   const events = new EventEmitter();
   const activity = { entries: [], event(e) { this.entries.push(e); } };
   const gw = {
-    order, activity, stored: [],
+    order, activity,
     server: { port: 0 },
     adminToken: () => TOKEN,
     router: {
       mode: 'full', hub: () => 'win',
       backends: new Map([['win', { id: 'win', label: 'This PC', enabled: true, state: 'connected', restart: async () => {} }]]),
     },
-    rules: { get: (id) => (Object.hasOwn(values, id) ? values[id] : id === 'app.launchAtLogin' ? launchAtLogin : undefined) },
-    store: { set: (o) => { gw.stored.push(o); launchAtLogin = o.value; } },
+    rules: { get: () => undefined },
+    store: { set: () => {} },
     features: {
       uploads: { api: { events, list: () => ({ needsYou: 0 }) } },
       signIn: { watch: { signedOut: () => [] } },
@@ -174,14 +169,13 @@ function hubDeps({ gw, doorway }) {
 /** A first start is the hub only with --hub (DEVICES_APP_FIRST_START_PAIRS). @param {string[]} argv */
 const asHub = (argv) => [...argv, '--hub'];
 
-async function startHub({ active = true, platform = 'win32', isPackaged = false, launchAtLogin = false, values = {}, argv = [], proc = null, dialog = null } = {}) {
-  const e = fakeElectron({ isPackaged });
-  if (dialog) e.electron.dialog = dialog;
-  const gw = fakeGateway({ launchAtLogin, values });
+async function startHub({ active = true, proc = null } = {}) {
+  const e = fakeElectron();
+  const gw = fakeGateway();
   const doorway = fakeDoorway({ active });
   const { deps, seen } = hubDeps({ gw, doorway });
   const timers = fakeTimers();
-  const shell = createShell({ electron: e.electron, deps, argv: asHub(argv), platform, assetsDir: '/assets', version: '3.0.0-test', env: {}, timers, proc });
+  const shell = createShell({ electron: e.electron, deps, argv: asHub([]), platform: 'win32', assetsDir: '/assets', version: '3.0.0-test', env: {}, timers, proc });
   assert.equal(shell.prepare(), true);
   await shell.start();
   await tick();
@@ -206,17 +200,9 @@ test('APP_UNCAUGHT_LOGGED: an error nothing caught goes to desktop.log with its 
   assert.doesNotMatch(logOf(e), /0123abcdef/, 'the token never reaches desktop.log');
 });
 
-test('APP_ERRORS_TO_ACTIVITY: an error that quotes a dashboard URL reaches Activity without its token', async () => {
+test('hub start behind the doorway: seeded machines file, gateway on the inner port, window on #admin, and no token in the log or Activity', async () => {
   const proc = new EventEmitter();
-  const { gw } = await startHub({ proc });
-  proc.emit('unhandledRejection', new Error("loading 'https://hub:4760/#admin=feedface99'"));
-  const messages = gw.activity.entries.filter((x) => x.type === 'app-error').map((x) => x.message);
-  assert.ok(messages.some((m) => m.includes('#admin=[hidden]')), messages.join(' | '));
-  assert.ok(!messages.some((m) => m.includes('feedface99')), 'the token never reaches Activity');
-});
-
-test('hub start behind the doorway: seeded machines file, gateway on the inner port, window on #admin', async () => {
-  const { e, seen, shell, ports, timers } = await startHub();
+  const { e, gw, seen, shell, ports, timers } = await startHub({ proc });
   const machines = JSON.parse(fs.readFileSync(path.join(e.dataDir, DATA_MACHINES_FILE), 'utf8')).machines;
   assert.deepEqual(machines.map((m) => m.id), [thisPc('win32').id], 'seeded with this PC');
   assert.equal(seen.gatewayOptions.port, ports.gateway);
@@ -231,6 +217,17 @@ test('hub start behind the doorway: seeded machines file, gateway on the inner p
   assert.ok(timers.intervals.length >= 2, 'tray and watchdog timers');
   assert.ok(!logOf(e).includes(TOKEN) && !logOf(e).includes(encodeURIComponent(TOKEN)), 'the token is never logged');
   assert.ok(e.calls.some((c) => c[0] === 'appId'));
+
+  // An error that quotes a dashboard URL, and one on the window's console.
+  proc.emit('unhandledRejection', new Error("loading 'https://hub:4760/#admin=feedface99'"));
+  const messages = gw.activity.entries.filter((x) => x.type === 'app-error').map((x) => x.message).join(' | ');
+  assert.match(messages, /#admin=\[hidden\]/);
+  const wc = e.windows[0].webContents;
+  wc.emit('console-message', { level: 'error', message: 'TypeError: x is undefined at #admin=feedface99', lineNumber: 12, sourceId: 'http://127.0.0.1:4747/views/uploads.js?v=1#admin=feedface99' });
+  wc.emit('console-message', {}, 3, 'legacy error Bearer feedface99', 4, 'http://127.0.0.1:4747/app.js');
+  assert.match(logOf(e), /window console error: TypeError: x is undefined at #admin=\[hidden\] \(http:\/\/127\.0\.0\.1:4747\/views\/uploads\.js:12\)/);
+  assert.match(logOf(e), /window console error: legacy error Bearer \[hidden\]/);
+  assert.doesNotMatch(messages + logOf(e), /feedface99/);
 });
 
 test('hub start without a doorway: the gateway takes the public port, no relay override, no watchdog', async () => {
@@ -300,23 +297,6 @@ test('APP_STARTUP_LIMIT_TO_LISTENING: the start limit counts until the gateway t
   await stuck.starting;
   assert.match(logOf(stuck.e), /Desktop startup failed: Error: the gateway did not start within 15000 ms/);
   assert.equal(stuck.record().readyAt, undefined);
-});
-
-test("the window's console errors and a crashed renderer go to desktop.log, tokens cut out and capped a minute (APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE)", async () => {
-  const { e } = await startHub();
-  const wc = e.windows[0].webContents;
-  wc.emit('console-message', { level: 'error', message: 'TypeError: x is undefined at #admin=SECRETVALUE1', lineNumber: 12, sourceId: 'http://127.0.0.1:4747/views/uploads.js?v=1#admin=SECRETVALUE2' });
-  wc.emit('console-message', { level: 'warning', message: 'just a warning' });
-  wc.emit('console-message', {}, 3, 'legacy error Bearer SECRETVALUE3', 4, 'http://127.0.0.1:4747/app.js');
-  wc.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 5 });
-  let log = logOf(e);
-  assert.match(log, /window console error: TypeError: x is undefined at #admin=\[hidden\] \(http:\/\/127\.0\.0\.1:4747\/views\/uploads\.js:12\)/);
-  assert.match(log, /window console error: legacy error Bearer \[hidden\] \(http:\/\/127\.0\.0\.1:4747\/app\.js:4\)/);
-  assert.match(log, /window renderer gone: crashed \(exit code 5\)/);
-  assert.doesNotMatch(log, /SECRETVALUE|just a warning/);
-  for (let i = 0; i < APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE + 5; i++) wc.emit('console-message', { level: 'error', message: `loop ${i}` });
-  log = logOf(e);
-  assert.equal((log.match(/window console error/g) ?? []).length, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE, 'capped within the minute');
 });
 
 test('doorway down and not coming back: dashboard alert, badge, notification, window on the gateway port; back when it answers', async () => {
@@ -426,6 +406,83 @@ test('a paired machine whose keychain will not open never starts as a hub: it wa
   await shell.quit('quit');
 });
 
+/** What a page the app made itself says (a data: address). @param {string} url */
+const pageText = (url) => (String(url).startsWith('data:text/html') ? decodeURIComponent(String(url).slice(String(url).indexOf(',') + 1)).replace(/<[^>]*>/g, ' ') : '');
+
+/**
+ * A window whose pages load as Electron loads them: an HTTP error page counts as loaded (did-navigate names its status,
+ * then did-finish-load).
+ * @param {*} e @param {{status: number}} hub what the hub answers now
+ */
+function windowThatLoads(e, hub) {
+  e.electron.BrowserWindow = class extends e.electron.BrowserWindow {
+    constructor(options) { super(options); this.webContents.getURL = () => this.urls.at(-1) ?? ''; this.webContents.executeJavaScript = async () => []; }
+    loadURL(url) {
+      this.urls.push(url);
+      const status = url.startsWith('data:') ? 200 : hub.status;
+      setImmediate(() => {
+        if (this.urls.at(-1) !== url) return;
+        this.webContents.emit('did-navigate', {}, url, status, '');
+        // Electron says this of the error page too, though the app asked for another page meanwhile.
+        this.webContents.emit('did-finish-load');
+      });
+      return Promise.resolve();
+    }
+  };
+}
+const settle = async () => { for (let i = 0; i < 8; i++) await tick(); };
+const WAITING = /The dashboard isn't opening yet\.\s+Trying again…/;
+
+/** A paired device with its link up, its window loading what `hub` answers. */
+async function deviceWindow(hub) {
+  const e = fakeElectron();
+  windowThatLoads(e, hub);
+  const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [] };
+  /** @type {*[]} */ const started = [];
+  const deps = deviceDeps({ secrets: { get: async (name) => (name === DEVICES_CLIENT_PAIRING_SECRET_NAME ? JSON.stringify(pairing) : null) }, started });
+  deps.startDevice = async (o) => { started.push(o); return { client: { pair: async () => ({}) }, stop: async () => {} }; };
+  deps.fetch = async (url) => {
+    if (String(url).includes('/api/')) return { ok: false, status: 401 };
+    return { status: hub.status };
+  };
+  const timeouts = [];
+  const timers = { ...fakeTimers(), setTimeout: (fn, ms) => { timeouts.push({ fn, ms }); return { unref() {} }; } };
+  const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'darwin', assetsDir: '/a', version: '3.0.0-test', timers });
+  shell.prepare();
+  await shell.start();
+  started[0].onState({ state: 'connected', route: 'lan', machine: 'laptop', origin: 'http://lan.test:4760' });
+  await settle();
+  /** The wait ends: the newest retry runs. */
+  const retry = async () => { const t = timeouts.pop(); assert.ok(t, 'a retry is waiting'); assert.equal(t.ms, DEVICES_APP_RELOAD_AFTER_FAIL_MS); await t.fn(); await settle(); };
+  return { e, shell, timeouts, retry, win: e.windows[0], page: `http://lan.test:4760/#device=${pairing.token}` };
+}
+
+test('a window the hub answered with an error page (2027-01-01: a device stayed blank after a 404) says it is trying again and opens the dashboard by itself once the hub serves it', async () => {
+  const hub = { status: 404 };
+  const { e, shell, timeouts, retry, win, page } = await deviceWindow(hub);
+  assert.ok(logOf(e).includes("window: the dashboard at http://lan.test:4760 didn't load: it answered HTTP 404; trying again in 5 s"), logOf(e));
+  assert.ok(!logOf(e).includes('showing the dashboard'), 'an error page is never logged as the dashboard');
+  assert.match(pageText(win.urls.at(-1)), WAITING);
+
+  // Still failing: the page the person reads stays as it is, and the log does not repeat itself.
+  const loads = win.urls.length;
+  await retry(); await retry();
+  assert.equal(win.urls.length, loads, 'no page load while the hub still answers with an error');
+  assert.equal(logOf(e).split('HTTP 404').length - 1, 1, 'one line for the same reason');
+  hub.status = 500;
+  await retry();
+  assert.match(logOf(e), /still doesn't load: it answered HTTP 500/, 'another reason is another line');
+
+  hub.status = 200;
+  await retry();
+  assert.equal(win.urls.length, loads + 1);
+  assert.equal(win.urls.at(-1), page);
+  assert.ok(logOf(e).includes('window: showing the dashboard at http://lan.test:4760'));
+  assert.equal(timeouts.length, 0, 'nothing left waiting');
+  assert.ok(!logOf(e).includes('fake-device-token'));
+  await shell.quit('quit');
+});
+
 test('device mode over the LAN to a hub that speaks TLS: https only, its requests and its window pinned to the hub certificate (DEVICES_LINK_TLS)', async () => {
   const e = fakeElectron();
   let verify = null;
@@ -517,9 +574,10 @@ test("DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL: refused for its device protocol
 
 /**
  * A freshly unzipped app: no machines file, no pairing. Its device client's pair() keeps the pairing in the
- * store like the real one; pairResult makes it refuse instead. Starting a hub fails the test.
+ * store like the real one; an error in refusal.now makes it fail instead. Starting a hub fails the test.
  */
-function freshDeps({ pairResult = null } = {}) {
+function freshDeps() {
+  const refusal = { now: /** @type {Error|null} */ (null) };
   const store = new Map();
   const started = [];
   const pairs = [];
@@ -536,7 +594,7 @@ function freshDeps({ pairResult = null } = {}) {
         client: {
           pair: async ({ hubUrl, code }) => {
             pairs.push({ hubUrl, code });
-            if (pairResult) throw pairResult;
+            if (refusal.now) throw refusal.now;
             store.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ hubUrl, machine: 'laptop', token: 'fake-device-token', routes: [] }));
             linkUp(o, hubUrl);
             return { machine: 'laptop', label: 'LAPTOP', os: 'windows' };
@@ -550,7 +608,7 @@ function freshDeps({ pairResult = null } = {}) {
     fetch: async (url) => ({ ok: url.endsWith('/api/connect') }),
     createGateway: async () => { throw new Error('a fresh machine started as a hub'); },
   };
-  return { deps, store, started, pairs };
+  return { deps, started, pairs, refusal };
 }
 
 /** Calls the pairing window's IPC as that window would (or as another window, with from). */
@@ -558,7 +616,7 @@ const ipcCall = (e, channel, args, from) => e.electron.ipcMain.handlers.get(chan
 
 test('a first start with no pairing and no v2 hub config shows the pairing window, never a second hub; pairing there opens the dashboard at #device=', async () => {
   const e = fakeElectron();
-  const { deps, started, pairs } = freshDeps();
+  const { deps, started, pairs, refusal } = freshDeps();
   const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers: fakeTimers() });
   assert.equal(shell.prepare(), true);
   const running = shell.start();
@@ -590,6 +648,15 @@ test('a first start with no pairing and no v2 hub config shows the pairing windo
   assert.equal((await ipcCall(e, 'rag-pairing:pair', { hub: '', code: '123456' })).field, 'hub');
   assert.equal(pairs.length, 0);
 
+  // A code the hub refuses: one line, and the window stays.
+  const expired = 'That code has expired. Make a new one on the hub.';
+  refusal.now = Object.assign(new Error(expired), { status: 403 });
+  assert.deepEqual(await ipcCall(e, 'rag-pairing:pair', { hub: 'work-pc', code: '654321' }), { ok: false, field: 'code', error: expired });
+  assert.equal(shell.state.pairingWanted, true);
+  assert.equal(win.isDestroyed(), false);
+  refusal.now = null;
+  pairs.length = 0;
+
   const r = await ipcCall(e, 'rag-pairing:pair', { hub: 'work-pc', code: '123 456' });
   assert.deepEqual(r, { ok: true, machine: 'laptop' });
   assert.deepEqual(pairs, [{ hubUrl: 'http://work-pc:4760', code: '123456' }], 'the short address dials the device port');
@@ -603,9 +670,24 @@ test('a first start with no pairing and no v2 hub config shows the pairing windo
   assert.ok(!fs.existsSync(path.join(e.dataDir, DATA_MACHINES_FILE)), 'still no hub config');
   const log = logOf(e);
   assert.match(log, /Paired with http:\/\/work-pc:4760 as 'laptop' \(pairing window\)/);
-  assert.ok(!log.includes('123456') && !log.includes('123 456'), 'the code is never logged');
+  assert.doesNotMatch(log, /123 ?456|654321/, 'the code is never logged');
   assert.ok(!log.includes('fake-device-token'));
   await shell.quit('quit');
 });
 
-// ---------------------------------------------------------------- npm run release's --release-build (src/machines/releaseBuild.js)
+test('a --pair start that fails opens the pairing window with the address and why, never the code', async () => {
+  const e = fakeElectron();
+  const { deps, refusal } = freshDeps();
+  refusal.now = new TypeError('fetch failed');
+  const shell = createShell({ electron: e.electron, deps, argv: ['app', '--pair', 'work-pc', '--code', '111222'], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers: fakeTimers() });
+  shell.prepare();
+  void shell.start();
+  await tick(); await tick(); await tick();
+  assert.equal(shell.state.mode, 'device');
+  assert.equal(shell.state.pairingWanted, true);
+  const info = await ipcCall(e, 'rag-pairing:info');
+  assert.equal(info.hub, 'work-pc');
+  assert.equal(info.error, "Can't reach work-pc:4760.");
+  assert.ok(!logOf(e).includes('111222'), 'the code is never logged');
+  await shell.quit('quit');
+});

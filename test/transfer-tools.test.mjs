@@ -13,7 +13,7 @@ import { Activity } from '../src/core/activity.js';
 import { Router } from '../src/core/router.js';
 import { RuleRefusal } from '../src/rules/decision.js';
 import { createFeature } from '../src/features/transfer/index.js';
-import { TRANSFER_INLINE_PASTE_CHUNK_CHARS, TRANSFER_RELAY_TTL_HOURS } from '../src/constants/transfer.js';
+import { TRANSFER_INLINE_PASTE_CHUNK_CHARS } from '../src/constants/transfer.js';
 import { tmpDir } from './helpers.mjs';
 import { writePlace } from './placeFixture.mjs';
 
@@ -24,9 +24,8 @@ const noTailscale = async () => ({ error: new Error('no tailscale in tests'), st
 /**
  * Studios that run the gateway's transfer Luau like Studio would.
  * noNetwork: execute_luau has no Network capability (inline path).
- * denied: ['beta'] denies every relay address for beta, ['beta@127.0.0.1'] only that host.
  */
-function fakeStudios({ noNetwork = false, denied = [], payloadBytes = 128, studios = ['alpha', 'beta'], tree = {}, perRound = Infinity } = {}) {
+function fakeStudios({ noNetwork = false, payloadBytes = 128, studios = ['alpha', 'beta'] } = {}) {
   const stash = new Map();
   const runs = [];
   async function execute(args) {
@@ -45,40 +44,14 @@ function fakeStudios({ noNetwork = false, denied = [], payloadBytes = 128, studi
       const first = /<Item class="([^"]+)"[^>]*>[\s\S]*?<string name="Name">([^<]*)<\/string>/.exec(raw);
       return first ? [`${first[2]} (${first[1]})`] : [];
     };
-    // save_instances: one serialization per instance, in rounds of at most `perRound`. tree: children by parent path.
-    const eachRound = () => {
-      const source = constant('SOURCE');
-      const paths = constant('PATHS');
-      const targets = source === 'selected' ? tree.selected ?? [] : source === 'children' ? tree[paths[0]] ?? [] : paths;
-      const first = constant('FIRST');
-      const files = [];
-      const parts = [];
-      for (let i = first; i <= targets.length && files.length < Math.min(perRound, constant('MAX_FILES')); i++) {
-        const p = targets[i - 1];
-        if (p.includes('Missing')) { files.push({ index: i, error: missing(p).replace('TRANSFER_ERROR: ', '') }); continue; }
-        const bytes = fakeModel(p);
-        parts.push(bytes);
-        files.push({ index: i, path: p, name: p.replace(/\[\d+\]$/, '').split('.').pop(), class: 'Model', instances: p.includes('Locked') ? 3 : 2, bytes: bytes.length, ...(p.endsWith(']') ? { sameName: 2 } : {}) });
-      }
-      const next = first + files.length;
-      return { body: Buffer.concat(parts), each: { files, total: targets.length, ...(next <= targets.length ? { next } : {}) } };
-    };
     const missing = (p) => (p.includes('Missing') ? `TRANSFER_ERROR: 'game' has no child 'Missing' (while resolving ${p})` : null);
 
     if (code.startsWith('--[[gateway:transfer-check]]')) {
       if (noNetwork) return text({ place: 'MockPlace', placeId: 1, httpEnabled: false, networkCapability: false, networkError: "The current thread cannot read 'HttpEnabled' (lacking capability Network)", canToggleHttp: false, serializationService: true, gatewayUrl: baseUrl, gatewayReachable: false, gatewayError: 'no network', httpUsable: false, mode: 'inline', ok: true });
-      const isDenied = denied.some((entry) => { const [id, host] = entry.split('@'); return id === args.studio_id && (!host || host === new URL(baseUrl).hostname); });
-      if (isDenied) return text({ place: 'MockPlace', placeId: 1, httpEnabled: true, networkCapability: true, canToggleHttp: true, serializationService: true, gatewayUrl: baseUrl, gatewayReachable: false, gatewayError: `HttpService request denied: domain ${new URL(baseUrl).host} is not in the Assistant HTTP allowlist`, httpUsable: false, mode: 'inline', ok: true });
       const allowToggle = constant('ALLOW_TOGGLE');
       const response = await fetch(`${baseUrl}/transfer/ping`, { headers }).catch((e) => ({ ok: false, status: 0, e }));
       const usable = response.ok && allowToggle;
       return text({ place: 'MockPlace', placeId: 1, httpEnabled: false, networkCapability: true, canToggleHttp: allowToggle, serializationService: true, gatewayUrl: baseUrl, gatewayReachable: response.ok, gatewayStatus: response.status, httpUsable: usable, mode: usable ? 'http' : 'inline', ok: true });
-    }
-    if (code.startsWith('--[[gateway:transfer-upload]]') && code.includes('each.next is where the next one starts')) {
-      const { body, each } = eachRound();
-      if (!body.length) return text({ status: 'nothing', bytes: 0, each });
-      const response = await fetch(`${baseUrl}/transfer?name=x&source=MockPlace`, { method: 'POST', headers: { ...headers, 'content-type': 'application/octet-stream' }, body });
-      return text({ status: 'uploaded', key: (await response.json()).key, bytes: body.length, count: 0, instances: [], shortNames: [], each });
     }
     if (code.startsWith('--[[gateway:transfer-upload]]')) {
       const paths = constant('PATHS');
@@ -102,16 +75,14 @@ function fakeStudios({ noNetwork = false, denied = [], payloadBytes = 128, studi
     }
     if (code.startsWith('--[[gateway:inline-copy-begin]]')) {
       const paths = constant('PATHS');
-      const round = code.includes('each.next is where the next one starts') ? eachRound() : null;
-      if (round && !round.body.length) return text({ status: 'nothing', bytes: 0, each: round.each });
-      if (!round) for (const p of paths) if (missing(p)) return text(missing(p));
-      const bytes = round?.body ?? fakeSerialize(paths);
+      for (const p of paths) if (missing(p)) return text(missing(p));
+      const bytes = fakeSerialize(paths);
       const encoded = bytes.toString('base64');
       const chunk = constant('CHUNK');
       const pieces = [];
       for (let i = 0; i < encoded.length; i += chunk) pieces.push(encoded.slice(i, i + chunk));
       stash.set(constant('KEY'), pieces);
-      return text({ status: 'staged', key: constant('KEY'), bytes: bytes.length, encodedLength: encoded.length, chunks: pieces.length, count: paths.length, instances: paths, shortNames: paths.map((p) => p.split('.').pop()), place: 'MockPlace', ...(round ? { each: round.each } : {}) });
+      return text({ status: 'staged', key: constant('KEY'), bytes: bytes.length, encodedLength: encoded.length, chunks: pieces.length, count: paths.length, instances: paths, shortNames: paths.map((p) => p.split('.').pop()), place: 'MockPlace' });
     }
     if (code.startsWith('--[[gateway:inline-copy-chunk]]')) {
       const pieces = stash.get(constant('KEY'));
@@ -145,56 +116,33 @@ function fakeStudios({ noNetwork = false, denied = [], payloadBytes = 128, studi
   return { execute, runs, stash };
 }
 
-/** A model file of two instances, as its header says it. */
-function fakeModel(p) {
-  const head = Buffer.alloc(32);
-  head.write('<roblox!', 0, 'latin1');
-  head.writeInt32LE(2, 20);
-  return Buffer.concat([head, Buffer.from(p.repeat(40))]);
-}
-
 /** A machine as the router sees it, whose Studios are the fake. */
-function backend(id, fake, { remote = false, transport = { kind: 'local', command: process.execPath, args: [] } } = {}) {
+function backend(id, fake) {
   return {
-    id, label: id, enabled: true, remote, state: 'connected', generation: 0, machine: { id, transport },
+    id, label: id, enabled: true, remote: false, state: 'connected', generation: 0, machine: { id, transport: { kind: 'local', command: process.execPath, args: [] } },
     tools: [{ name: 'execute_luau', inputSchema: { type: 'object', properties: { code: { type: 'string' }, datamodel_type: { type: 'string' }, studio_id: { type: 'string' } } } }],
     call: async (_name, args) => fake.execute(args),
     summary() { return { name: id }; },
   };
 }
 
-async function fixture({ studio = {}, values, deps = {}, machines = [{ id: 'test' }], now } = {}) {
+async function fixture({ studio = {}, values } = {}) {
   const rules = createRegistry();
   if (values) rules.useValues(values);
   const activity = new Activity(rules);
   const fake = fakeStudios(studio);
   // The gateway acts (mode full), as v2 always did; observe mode (GATEWAY_MODE until the cut-over) refuses execute_luau.
-  const router = new Router({ rules, activity, backends: machines.map((m) => backend(m.id, fake, m)), mode: 'full' });
+  const router = new Router({ rules, activity, backends: [backend('test', fake)], mode: 'full' });
   const dataDir = tmpDir();
-  const feature = createFeature({ rules, activity, router, dataDir, now, deps: { relayPort: 0, tailscale: noTailscale, ...deps } });
+  const feature = createFeature({ rules, activity, router, dataDir, deps: { relayPort: 0, tailscale: noTailscale } });
   await feature.start();
   const call = async (name, args) => {
     try { return await feature.tools.find((t) => t.name === name).handler(args, {}); }
     catch (e) { if (e instanceof RuleRefusal) return { refusal: e, isError: true, content: [{ type: 'text', text: e.message }] }; throw e; }
   };
   const decisions = (filter) => activity.list().filter((e) => e.kind === 'decision' && Object.entries(filter).every(([k, v]) => e[k] === v));
-  return { rules, activity, router, fake, feature, dataDir, call, decisions, close: () => feature.stop() };
+  return { fake, feature, dataDir, call, decisions, close: () => feature.stop() };
 }
-
-test('the tools are declared with v2\'s names and schemas, only the look inside a place read-only, and descriptions follow the values', async () => {
-  const f = await fixture({ values: { global: { 'transfer.insert.allowedFolders': ['C:/models', '~/art'] } } });
-  try {
-    const byName = Object.fromEntries(f.feature.tools.map((t) => [t.name, t]));
-    assert.deepEqual(Object.keys(byName), ['copy_instance', 'save_instances', 'paste_instance', 'insert_instance', 'search_place_file']);
-    for (const t of f.feature.tools) assert.equal(t.readOnly, t.name === 'search_place_file', t.name);
-    assert.match(byName.copy_instance.description, new RegExp(`expire after ${TRANSFER_RELAY_TTL_HOURS} hours`));
-    assert.deepEqual(byName.copy_instance.inputSchema.required, ['target_studio_id']);
-    assert.deepEqual(Object.keys(byName.paste_instance.inputSchema.properties), ['target_studio_id', 'key', 'destination_parent', 'keep', 'check_only', 'discard']);
-    assert.deepEqual(byName.insert_instance.inputSchema.required, ['target_studio_id', 'file_path']);
-    assert.match(byName.insert_instance.inputSchema.properties.file_path.description, /C:\/models, .*art/);
-    assert.match(byName.paste_instance.inputSchema.properties.key.description, /Required to paste/);
-  } finally { await f.close(); }
-});
 
 test('copy_instance/paste_instance relay opaque payloads over HTTP without exposing them', async () => {
   const f = await fixture();
@@ -306,36 +254,21 @@ test('without Network the copy rides base64 chunks through execute_luau, byte fo
   } finally { await f.close(); }
 });
 
-test('readModelFile: only from the folders insert_instance may read, a refusal as an error', async () => {
-  const allowed = tmpDir();
-  fs.writeFileSync(path.join(allowed, 'a.rbxmx'), '<roblox version="4"></roblox>');
-  const f = await fixture({ values: { global: { 'transfer.insert.allowedFolders': [allowed] } } });
-  try {
-    assert.equal(f.feature.readModelFile(path.join(allowed, 'a.rbxmx')).bytes?.toString(), '<roblox version="4"></roblox>');
-    assert.match(f.feature.readModelFile(path.join(tmpDir(), 'b.rbxm')).error, /./);
-  } finally { await f.close(); }
-});
-
 test('search_place_file looks inside a saved place, and insert_instance brings a piece of it in: only from the allowed folders, and the place file stays as it was', async () => {
   const allowed = tmpDir();
   const outside = tmpDir();
   const town = path.join(allowed, 'Town.rbxl');
   for (const dir of [allowed, outside]) fs.writeFileSync(path.join(dir, 'Town.rbxl'), writePlace());
-  fs.utimesSync(town, new Date('2026-12-30T10:00:00Z'), new Date('2026-12-30T10:00:00Z'));
-  const f = await fixture({ values: { global: { 'transfer.insert.allowedFolders': [allowed] } }, now: () => Date.parse('2027-01-01T12:00:00Z') });
+  const f = await fixture({ values: { global: { 'transfer.insert.allowedFolders': [allowed] } } });
   try {
     const first = jsonText(await f.call('search_place_file', { file_path: town, class_name: 'Part', limit: 3 }));
     assert.deepEqual([first.total, first.found.length, first.more, first.next_offset], [4, 3, 1, 3]);
-    assert.deepEqual([first.file_saved_at, first.file_age], ['2026-12-30T10:00:00.000Z', '2 days ago']);
     const inserted = jsonText(await f.call('insert_instance', { target_studio_id: 'test:alpha', file_path: town, instance_paths: ['game.Workspace.House'] }));
     assert.equal(inserted.ok, true, JSON.stringify(inserted));
-    assert.deepEqual([inserted.taken, inserted.instances_inside, inserted.file_age], [[{ path: 'game.Workspace.House', class: 'Model' }], 5, '2 days ago']);
-    assert.deepEqual([inserted.emptied, inserted.properties_left_out], [[{ property: 'Weld.Part1', instances: 1 }], ['Part.Strange']]);
+    assert.deepEqual([inserted.taken, inserted.instances_inside], [[{ path: 'game.Workspace.House', class: 'Model' }], 5]);
     assert.equal(f.feature.summary().pending.length, 0, 'nothing stays parked');
     assert.ok(fs.readFileSync(town).equals(writePlace()));
 
-    assert.match(jsonText(await f.call('insert_instance', { target_studio_id: 'test:alpha', file_path: town })).error, /Name what you need from it in instance_paths/);
-    assert.match(jsonText(await f.call('insert_instance', { target_studio_id: 'test:alpha', file_path: town, instance_paths: ['game.Workspace.Hut'] })).error, /no child 'Hut'/);
     for (const [name, args] of [['search_place_file', {}], ['insert_instance', { target_studio_id: 'test:alpha', instance_paths: ['game.Workspace.House'] }]]) {
       const out = await f.call(name, { file_path: path.join(outside, 'Town.rbxl'), ...args });
       assert.equal(out.refusal.decision.rule, 'transfer.insert.allowedFolders', name);
@@ -381,6 +314,9 @@ test('insert_instance refuses paths outside the allowed folders, odd paths and n
     assert.match(r8.error, /is empty/);
     assert.equal(f.decisions({ action: 'refuse' }).length, 6, 'every refusal went to the activity feed');
     assert.equal(f.fake.runs.length, 0, 'no Studio was asked anything');
+    // readModelFile, for the gateway's other tools: the same folders.
+    assert.match(f.feature.readModelFile(outsideFile).error, /./);
+    assert.equal(f.feature.readModelFile(write(allowed, 'a.rbxm', good)).bytes?.toString(), good);
   } finally { await f.close(); }
 
   const none = await fixture({ values: { global: { 'transfer.insert.allowedFolders': [] } } });

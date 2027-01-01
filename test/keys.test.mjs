@@ -46,8 +46,11 @@ async function setup(byKey = { [SECRET]: { body: GOOD } }, o = {}) {
   return { u, keys, intro, tick: (ms) => { now += ms; } };
 }
 
-test('adding a key stores it only in the secret store, checks it with Open Cloud, and no view carries the value', async () => {
+test('adding a key stores it only in the secret store, checks it with Open Cloud, and no view carries the value, nor any secret of the gateway itself', async () => {
   const { u, keys, intro } = await setup();
+  await u.secrets.set('gateway.adminToken', 'ADMIN-TOKEN-VALUE');
+  await u.secrets.set('devices.token.agent.aaaa1111', 'agent');
+  await u.secrets.set('devices.token.agent.bbbb2222', 'agent');
   const view = await keys.add({ label: 'Main key', value: ` ${SECRET} `, uses: ['image', 'badge', 'place'] }, u.hub.caller);
   assert.deepEqual(intro.calls, [SECRET], 'the key went to introspection once');
   assert.equal(view.keys.length, 1);
@@ -65,6 +68,10 @@ test('adding a key stores it only in the secret store, checks it with Open Cloud
   assert.equal(u.feature.service.accounts.active().label, 'Default');
   // Never the value: not in the view, not in keys.json, not in accounts.json, not in Activity.
   assert.doesNotMatch(JSON.stringify(view), new RegExp(SECRET));
+  // The gateway's own secrets: what they are, one row per paired machine, never a value or a token hash.
+  assert.deepEqual(view.gateway.map((g) => g.what), ['Dashboard key for this PC', 'Paired device: agent']);
+  assert.equal(view.gateway[1].tokens, 2);
+  assert.doesNotMatch(JSON.stringify(view), /ADMIN-TOKEN-VALUE|aaaa1111|bbbb2222/);
   for (const f of ['keys.json', 'accounts.json']) assert.doesNotMatch(fs.readFileSync(path.join(u.dataDir, 'uploads', f), 'utf8'), new RegExp(SECRET));
   assert.doesNotMatch(JSON.stringify(u.activity.list()), new RegExp(SECRET));
   // The check survives a restart (keys.json).
@@ -109,21 +116,7 @@ test('the cookie: set (checked with Roblox as it is saved), checked, removed; ne
   await assert.rejects(keys.cookie.set(' ', u.hub.caller), /Paste the cookie/);
 });
 
-test('gateway secrets: what and when, one row per paired machine, never a value or a token hash', async () => {
-  const { u, keys } = await setup();
-  await u.secrets.set('gateway.adminToken', 'ADMIN-TOKEN-VALUE');
-  await u.secrets.set('devices.token.agent.aaaa1111', 'agent');
-  await u.secrets.set('devices.token.agent.bbbb2222', 'agent');
-  await u.secrets.set('devices.token.igloo.cccc3333', 'igloo');
-  const view = await keys.list();
-  const what = view.gateway.map((g) => g.what);
-  assert.deepEqual(what, ['Dashboard key for this PC', 'Paired device: agent', 'Paired device: igloo']);
-  assert.equal(view.gateway.find((g) => g.machine === 'agent').tokens, 2);
-  const text = JSON.stringify(view);
-  assert.doesNotMatch(text, /ADMIN-TOKEN-VALUE|aaaa1111|bbbb2222|cccc3333/);
-});
-
-test('/api/keys: the hub only; adds, checks, replaces, removes through the routes; the cookie routes are not key ids', async () => {
+test('/api/keys: the hub only; adds, checks, replaces, removes through the routes; the cookie and screening endpoint routes are not key ids', async () => {
   const intro = introspection({ [SECRET]: { body: GOOD } });
   const g = await startGateway([], { mode: 'full', deps: { fetch: async (url, init) => (url === KEYS_INTROSPECT_URL ? intro.fetch(url, init) : Promise.reject(new Error(`no network (${url})`))) } });
   try {
@@ -131,6 +124,17 @@ test('/api/keys: the hub only; adds, checks, replaces, removes through the route
     let r = await g.api('GET', '/keys');
     assert.equal(r.status, 200);
     assert.deepEqual(r.body.keys, []);
+    // The screening endpoints' keys, one per engine: not key ids either.
+    assert.equal((await g.api('POST', '/keys/screening-endpoint/claude', { value: 'sk-x' }, { as: null })).status, 401);
+    r = await g.api('POST', '/keys/screening-endpoint/claude', { value: 'sk-route-VALUE' });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.body.screeningEndpoints.claude.set, true);
+    assert.deepEqual(r.body.screeningEndpoints.codex, { set: false });
+    assert.doesNotMatch(r.text, /sk-route-VALUE/);
+    assert.deepEqual(r.body.keys, [], 'not an Open Cloud key');
+    assert.equal((await g.api('POST', '/keys/screening-endpoint/other', { value: 'sk-x' })).status, 400);
+    r = await g.api('DELETE', '/keys/screening-endpoint/claude');
+    assert.deepEqual(r.body.screeningEndpoints.claude, { set: false });
     r = await g.api('POST', '/keys', { label: 'Main', value: SECRET, uses: ['image'] });
     assert.equal(r.status, 200, r.text);
     assert.equal(r.body.keys[0].status, 'ok');
@@ -422,7 +426,7 @@ test('upload_animations with a key in the Animations slot: the Studio serializes
   assert.equal(posts(u).length, 3);
 });
 
-test("the screening endpoint keys (Codex, Claude Code): set, replaced and removed only through the Keys routes (the hub's), one per engine, kept in the secret store, never shown", async () => {
+test("the screening endpoint keys (Codex, Claude Code): set and removed one per engine, kept in the secret store, never shown", async () => {
   const { u, keys } = await setup();
   let view = await keys.list();
   assert.deepEqual(view.screeningEndpoints, { codex: { set: false }, claude: { set: false } });
@@ -443,18 +447,4 @@ test("the screening endpoint keys (Codex, Claude Code): set, replaced and remove
   assert.deepEqual(view.screeningEndpoints, { codex: { set: false }, claude: view.screeningEndpoints.claude });
   assert.equal(await u.secrets.get(SCREENING_ENDPOINT_KEY_SECRETS.codex), null);
   assert.equal(await u.secrets.get(SCREENING_ENDPOINT_KEY_SECRETS.claude), 'sk-claude-VALUE', 'removing one leaves the other');
-
-  const g = await startGateway([], { mode: 'full' });
-  try {
-    assert.equal((await g.api('POST', '/keys/screening-endpoint/claude', { value: 'sk-x' }, { as: null })).status, 401);
-    let r = await g.api('POST', '/keys/screening-endpoint/claude', { value: 'sk-route-VALUE' });
-    assert.equal(r.status, 200, r.text);
-    assert.equal(r.body.screeningEndpoints.claude.set, true);
-    assert.deepEqual(r.body.screeningEndpoints.codex, { set: false });
-    assert.doesNotMatch(r.text, /sk-route-VALUE/);
-    assert.deepEqual(r.body.keys, [], 'not an Open Cloud key');
-    assert.equal((await g.api('POST', '/keys/screening-endpoint/other', { value: 'sk-x' })).status, 400);
-    r = await g.api('DELETE', '/keys/screening-endpoint/claude');
-    assert.deepEqual(r.body.screeningEndpoints.claude, { set: false });
-  } finally { await g.close(); }
 });

@@ -12,7 +12,7 @@ import { claudeArgs, createClaudeProvider } from '../src/features/uploads/provid
 import { codexArgs, createCodexProvider } from '../src/features/uploads/providers/codex.js';
 import { launchLine } from '../src/features/uploads/providers/program.js';
 import { shouldFallBack } from '../src/features/uploads/screening.js';
-import { SCREENING_CLAUDE_ARGS, SCREENING_CMD_UNSAFE_PATTERN, SCREENING_OUTPUT_SCHEMA, SCREENING_CODEX_ENDPOINT, SCREENING_CLAUDE_ENDPOINT } from '../src/constants/screening.js';
+import { SCREENING_CLAUDE_ARGS, SCREENING_CMD_UNSAFE_PATTERN, SCREENING_CODEX_NO_TOOLS_ARGS, SCREENING_CODEX_SANDBOX_ARGS, SCREENING_OUTPUT_SCHEMA, SCREENING_CODEX_ENDPOINT, SCREENING_CLAUDE_ENDPOINT } from '../src/constants/screening.js';
 import { tmpDir, writePng, fakeProvider, makeUploads, addAccount, TARGET, MODEL } from './uploads-fakes.mjs';
 
 const VERDICT = { verdict: 'clear', summary: 'fine', worstCase: 'none found', concerns: [], images: [{ image: 1, verdict: 'clear', reason: '' }] };
@@ -84,15 +84,15 @@ test('Codex: exec with no tools, -m only when set, images by -i, prompt on stdin
   assert.equal(out.verdict, 'clear');
   const [start] = starts;
   assert.equal(start.file, path.join(bin, 'codex'));
-  assert.equal(start.args[0], 'exec');
+  const line = start.args.join(' ');
+  for (const flags of [SCREENING_CODEX_SANDBOX_ARGS, SCREENING_CODEX_NO_TOOLS_ARGS]) assert.ok(line.includes(flags.join(' ')), line);
+  for (const flags of ['-s read-only', '--disable shell_tool', '--disable unified_exec', '--disable plugins', '--ignore-user-config']) assert.ok(line.includes(flags), flags);
   assert.deepEqual(start.args.slice(start.args.indexOf('-m'), start.args.indexOf('-m') + 2), ['-m', 'gpt-5.6-luna']);
   assert.deepEqual(start.args.slice(-3), ['-i', a, '-']);
   assert.equal(start.stdin, 'THE PROMPT');
   assert.equal(start.options.env.ELECTRON_RUN_AS_NODE, undefined);
   assert.ok(!codexArgs({ model: '', effort: 'max', workDir: '/w', schemaPath: '/s', outputPath: '/o', images: [] }).includes('-m'), "empty model: Codex's own default");
 });
-
-// --------------------------------------------------------- finding programs
 
 // ------------------------------------------------- fallback across engines
 
@@ -142,6 +142,21 @@ test('the service screens with the chosen engine, falls back to the other, and h
   assert.equal(gone.feature.api.list().screening.found, false);
 });
 
+test('a screening that fails, or whose prompt file is gone, lets nothing through by itself: a person decides', async () => {
+  for (const [provider, values, why] of [
+    [fakeProvider(() => { throw new Error('model overloaded'); }), {}, /model overloaded/],
+    [fakeProvider(), { 'screening.promptFile': path.join(tmpDir(), 'gone.md') }, /prompt/i],
+  ]) {
+    const u = await makeUploads({ provider, values: { global: { 'uploads.autoUpload.images': true, ...values } } });
+    await addAccount(u);
+    await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: writePng(u.dataDir, 'a.png') }], model: MODEL });
+    const held = u.feature.api.get(1);
+    assert.deepEqual([held.state, held.review.state], ['pending', 'error']);
+    assert.match(held.review.error, why);
+    assert.equal(u.roblox.calls.filter((c) => c.path === '/assets/v1/assets').length, 0);
+  }
+});
+
 // ------------------------------------------- G1: nothing an agent names reaches cmd.exe
 
 /** A Codex that is only an npm .cmd shim (so it runs through cmd.exe), answering clear for every image. */
@@ -154,7 +169,7 @@ function codexShim() {
     fs.writeFileSync(out, JSON.stringify({ ...VERDICT, images: Array.from({ length: count }, (_x, i) => ({ image: i + 1, verdict: 'clear', reason: '' })) }));
     child.emit('close', 0);
   });
-  const env = { PATH: shimDir, PATHEXT: '.EXE;.CMD', ComSpec: 'C:\Windows\cmd.exe' };
+  const env = { PATH: shimDir, PATHEXT: '.EXE;.CMD', ComSpec: 'C:\\Windows\\cmd.exe' };
   return { spawn, starts, provider: createCodexProvider({ spawn, env, platform: 'win32', now: () => 0 }) };
 }
 
@@ -172,7 +187,7 @@ test('G1: hostile file names reach the cmd.exe line only as their position (0.pn
   assert.equal(request.review.state, 'done', JSON.stringify(request.review));
   assert.equal(starts.length, 1, 'Codex ran once, through cmd.exe');
   const [start] = starts;
-  assert.equal(start.file, 'C:\Windows\cmd.exe');
+  assert.equal(start.file, 'C:\\Windows\\cmd.exe');
   assert.equal(start.options.windowsVerbatimArguments, true);
   const line = start.args[3];
   for (const bad of ['calc', '%PATH%', '&', '^', '!']) assert.ok(!line.includes(bad), `${bad} never reaches the command line: ${line}`);
@@ -198,7 +213,8 @@ test('G1: a hostile model setting is refused with a clear reason and never run; 
   assert.equal(held.state, 'pending', 'held for a person');
   assert.match(held.review.error, /is not a plain model name/);
   assert.equal(starts.length, 0, 'never run');
-  const shim = { command: 'C:\npm\codex.cmd', viaShell: true };
+  const shim = { command: 'C:\\npm\\codex.cmd', viaShell: true };
+  assert.doesNotThrow(() => launchLine(shim, ['-i', 'y.png'], {}));
   for (const bad of ['x"^|y.png', 'a&b', '%PATH%', 'line\nbreak', 'tab\x1bescape', 'bang!']) assert.throws(() => launchLine(shim, ['-i', bad], {}), /cmd\.exe would act on/, JSON.stringify(bad));
 });
 
@@ -276,5 +292,3 @@ test('Claude Code endpoint: a bad address or no stored key is a local failure (n
     assert.equal(starts.length, 0);
   }
 });
-
-// ------------------------------------------- Custom screening prompt file (screening.promptFile)

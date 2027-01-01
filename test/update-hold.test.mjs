@@ -112,7 +112,7 @@ test('cancelling a run (run_playtest cancel) is never turned away by an update, 
   await inFlight;
 });
 
-test('router.heldByUpdate: only a pending update holds, only the playtest tools, never result_of or cancel; heldReply carries the id', () => {
+test('router.heldByUpdate: only a pending update holds, only the playtest tools, never result_of or cancel nor a copy or turn already asked for; heldReply carries the id', () => {
   const rules = createRegistry();
   const router = new Router({ rules, activity: new Activity(rules), backends: [], now: () => Date.parse('2026-12-05T12:00:00Z') });
   const call = (name, args = {}) => ({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name, arguments: args } });
@@ -122,6 +122,12 @@ test('router.heldByUpdate: only a pending update holds, only the playtest tools,
   assert.equal(router.heldByUpdate(call('execute_luau')), null);
   assert.equal(router.heldByUpdate(call('run_playtest', { result_of: 'run_1' })), null);
   assert.equal(router.heldByUpdate(call('run_playtest', { cancel: 'run_1' })), null);
+  // With the ticket of a copy or a turn the agent already has, holding the call would hold up the work the update waits for.
+  router.use({ hooks: { turnTicket: (id) => id === 'pt_1' } });
+  for (const [tool, args, held] of /** @type {[string, *, boolean][]} */ ([
+    ['open_test_copy', { ticket: 'tc_1' }, false], ['open_test_copy', { ticket: 'tc_1', release: true }, false], ['open_test_copy', { ticket: ' ', release: true }, true],
+    ['wait_for_playtest', { ticket: 'pt_1' }, false], ['wait_for_playtest', { ticket: 'pt_0', release: true }, false], ['wait_for_playtest', { ticket: 'pt_0' }, true],
+  ])) assert.equal(Boolean(router.heldByUpdate(call(tool, args))), held, `${tool} ${JSON.stringify(args)}`);
   assert.equal(router.heldByUpdate({ jsonrpc: '2.0', id: 1, method: 'tools/list' }), null);
   assert.equal(router.heldByUpdate([call('execute_luau'), call('open_test_copy')])?.tool, 'open_test_copy', 'a batch with one is held whole');
   const reply = heldReply(call('run_playtest'), { tool: 'run_playtest', since: '12:00Z' });

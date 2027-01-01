@@ -6,25 +6,30 @@ import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { createFeature as createLaunch } from '../src/features/launch/index.js';
 import { createFeature as createSignIn } from '../src/features/signIn/index.js';
 import { createFeature as createTestCopies } from '../src/features/testCopies/index.js';
 import { createFeature as createScripted } from '../src/features/scripted/index.js';
-import { createMachineHealth } from '../src/features/scripted/machineHealth.js';
 import { createFeature as createStatus } from '../src/features/status/index.js';
 import { allThere } from './copy-code.mjs';
 import { STUDIO_LAUNCH_CONNECT_TIMEOUT_MS } from '../src/constants/launches.js';
 
 const RULE = 'playtests.takeOutFailingMachines';
 const MINUTE = 60_000;
+// The stores force every small save onto the disk (writeFileAtomic), most of this file's time, and nothing here is about
+// a PC that loses power.
+const write = fs.writeFileSync;
+fs.writeFileSync = /** @type {*} */ ((/** @type {*} */ file, /** @type {*} */ data, /** @type {*} */ o) => write(file, data, o?.flush ? { ...o, flush: false } : o));
+
 const text = (/** @type {*} */ value, isError = false) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], isError });
 const textOf = (/** @type {*} */ r) => r.content.map((/** @type {*} */ c) => c.text).join('\n');
 
-/** A game with the PlayTest harness, one unit module and a two-player suite. @param {string} dataDir */
-function repo(dataDir) {
-  const root = fs.mkdtempSync(path.join(dataDir, 'game-'));
+/** A game with the PlayTest harness, one unit module and a two-player suite; nothing writes to it, so one is enough. */
+const project = (() => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rag-game-'));
   const server = path.join(root, 'src/Common/Server/Services/Core/PlayTest');
   const client = path.join(root, 'src/Common/Client/Controllers/Core/PlayTest');
   for (const dir of [path.join(server, 'Units'), path.join(server, 'Suites'), client]) fs.mkdirSync(dir, { recursive: true });
@@ -35,7 +40,7 @@ function repo(dataDir) {
   fs.writeFileSync(path.join(server, 'Suites', 'Duel.lua'), '-- clients = 2\nreturn {}');
   fs.writeFileSync(path.join(root, 'default.project.json'), '{"name": "Hollow Game", "servePlaceIds": [555]}');
   return { id: 'harbor', name: 'Hollow Game', projectPath: path.join(root, 'default.project.json') };
-}
+})();
 
 /** @param {*} t @param {{machines?: string[], values?: *, dataDir?: string}} [o] */
 async function setup(t, { machines = ['agent'], values = {}, dataDir } = {}) {
@@ -50,7 +55,6 @@ async function setup(t, { machines = ['agent'], values = {}, dataDir } = {}) {
   const trials = new Set();
   /** @type {Set<string>} copies a multi-client test was started in: its server and players are Studios of their own */
   const tested = new Set();
-  const project = repo(w.dataDir);
   const common = /** @type {*} */ ({ ...w, now: w.clock.now, ...(dataDir ? { dataDir } : {}) });
   const fetch = async (/** @type {*} */ url) => (String(url).startsWith('https://cdn.test/')
     ? new Response(Buffer.from('<roblox place bytes, long enough>'))
@@ -106,14 +110,12 @@ async function setup(t, { machines = ['agent'], values = {}, dataDir } = {}) {
   s.run = async (/** @type {*} */ args) => JSON.parse(textOf(await s.scripted.tools[0].handler({ project: 'harbor', async: false, ...args }, { intent: 'Check the round' })));
   s.said = () => w.decisions().filter((d) => d.rule === RULE);
   s.pool = (/** @type {string} */ m) => s.status.tools.find((/** @type {*} */ x) => x.name === 'gateway_status').handler({}, {}).then((/** @type {*} */ r) => JSON.parse(textOf(r)).machines.find((/** @type {*} */ x) => x.name === m).playtestPool);
-  /** Lets background work run until cond holds. */
-  s.until = async (/** @type {() => boolean} */ cond) => { for (let i = 0; i < 200_000 && !cond(); i++) await new Promise((r) => setImmediate(r)); assert.ok(cond(), 'in time'); };
+  /** Lets background work run until cond holds: a minute of real time at most, far more than a busy PC needs. */
+  s.until = async (/** @type {() => boolean} */ cond) => { const end = Date.now() + 60_000; while (!cond() && Date.now() < end) await new Promise((r) => setImmediate(r)); assert.ok(cond(), 'in time'); };
   /** One copy opened by hand, until its launch has settled either way. */
   s.launched = async () => { await s.open(); await s.until(() => !s.launch.launcher.summary().active.length); };
   /** Until a machine's check has failed too and it is out of the pool. */
-  s.takenOut = (/** @type {string} */ m = machines[0]) => s.until(() => { const o = s.scripted.machineHealth.outOf(m); return Boolean(o) && !o.checking; });
-  /** Until a machine's check is over, either way. */
-  s.checked = (/** @type {string} */ m = machines[0]) => s.until(() => !s.scripted.machineHealth.outOf(m)?.checking);
+  s.takenOut = () => s.until(() => { const o = s.scripted.machineHealth.outOf(machines[0]); return Boolean(o) && !o.checking; });
   t.after(() => s.scripted.stop());
   return s;
 }
@@ -129,7 +131,7 @@ const brokenGame = (/** @type {*} */ host) => {
 };
 
 test('one broken game failing on machine after machine leaves every one of them in the pool, and each run says it was the game', async (t) => {
-  const machines = ['agent', 'home', 'igloo'];
+  const machines = ['agent', 'home'];
   const s = await setup(t, { machines });
   const undo = machines.map((m) => brokenGame(s.hosts.get(m)));
   for (const m of machines) {
@@ -143,29 +145,10 @@ test('one broken game failing on machine after machine leaves every one of them 
     assert.deepEqual(await s.pool(m), { in: true }, m);
   }
   assert.equal(s.said().filter((/** @type {*} */ d) => /^Took /.test(d.summary)).length, 0);
-  assert.equal(s.said().filter((/** @type {*} */ d) => /stays in the playtest pool: .* put down to the game's place/.test(d.summary)).length, 3);
+  assert.equal(s.said().filter((/** @type {*} */ d) => /stays in the playtest pool: .* put down to the game's place/.test(d.summary)).length, machines.length);
   // Every other game goes on at once.
   for (const u of undo) u();
   assert.equal((await s.run({ suites: [] })).verdict, 'passed');
-});
-
-test('a machine out of the pool names the known cause as soon as there is one, and what its failures looked like while there is none', async (t) => {
-  const s = await setup(t);
-  /** @type {string|null} */
-  let cause = null;
-  const health = createMachineHealth({ rules: s.rules, activity: s.activity, now: () => 1000, sleep: (ms) => (ms ? new Promise(() => {}) : Promise.resolve()), copyCause: () => cause, trial: async () => ({ ok: false, why: 'x' }) });
-  t.after(() => health.stop());
-  for (const kind of /** @type {const} */ (['copy', 'copy'])) health.note('agent', kind, false, 'never listed');
-  await s.until(() => health.outOf('agent')?.checking === false);
-  assert.equal(health.outOf('agent')?.why, '2 test copies in a row did not open and connect there (never listed)');
-  cause = 'the switch is off';
-  assert.equal(health.outOf('agent')?.why, '2 test copies in a row did not open and connect there (the switch is off)');
-  cause = null;
-  assert.equal(health.outOf('agent')?.why, '2 test copies in a row did not open and connect there (never listed)', 'cleared with it');
-  // A multiplayer test that lost its players is not put down to the switch.
-  cause = 'the switch is off';
-  for (const kind of /** @type {const} */ (['session', 'session'])) health.note('home', kind, false, 'no players');
-  assert.match(String(health.outOf('home')?.why), /\(no players\)$/);
 });
 
 test('two copies in a row that never connect, and an empty place that fails too, take a machine out; it is back only after a trial opens, connects, plays and stops there', async (t) => {

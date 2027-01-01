@@ -33,6 +33,8 @@
 //                      date" error; a link started after it (a restart) answers again
 //   MOCK_EXIT_ON_CODE  execute_luau with this code never answers: its code is added to MOCK_RAN_FILE (as a call
 //                      that ran) and the whole server process ends, as Studio MCP crashing mid-call does
+//   MOCK_ENDS_WITH_INPUT=1 the server ends as soon as its input closes, also with a call still waiting (without it, a
+//                      stuck Studio's call keeps it until the link's own limit ends it)
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } from '@modelcontextprotocol/sdk/types.js';
@@ -212,3 +214,4 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
 });
 
 await server.connect(new StdioServerTransport());
+if (process.env.MOCK_ENDS_WITH_INPUT === '1') process.stdin.once('end', () => process.exit(0));

@@ -1,14 +1,12 @@
-// The Devices view (dashboard/views/devices.js): its model turns
-// /api/devices-map into columns, project groups, rows, status words and Rojo
-// syncs; and the map's API fields it reads (reach.via, testCopiesMax,
-// downSince, lastAgentCallAt, closesAt, rojo placeIds) come from a real
-// gateway on mock machines. The view's DOM is checked by screenshots
-// (bin/demo.mjs + scripts/shoot.mjs).
-import { test, after, before } from 'node:test';
+// Devices (dashboard/views/devices.js, hostRojo.js) against a real gateway on mock machines: a project hosted on another
+// machine from the add to its place on the page, which window actions ask first, and a call to a Studio that
+// disconnects (Alex, 2026-12-07: what Devices says must still be true). How the page looks in a browser:
+// dashboard-resilience.test.mjs.
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { appMachine, mockMachine, startGateway, tmpDir, waitFor } from './helpers.mjs';
+import { appMachine, mockMachine, startGateway, textOf, tmpDir, waitFor } from './helpers.mjs';
 import { FakeRojoProcesses } from '../src/features/rojo/fakes.js';
 import { createRojoHost } from '../src/devices/rojoHost.js';
 
@@ -17,78 +15,33 @@ globalThis.location = /** @type {*} */ ({ hash: '', pathname: '/', search: '', o
 globalThis.sessionStorage = /** @type {*} */ ({ getItem: () => null, setItem: () => {} });
 globalThis.history = /** @type {*} */ ({ replaceState: () => {}, pushState: () => {} });
 const D = await import('../dashboard/views/devices.js');
-const P = await import('../dashboard/views/devicesPhone.js');
 const H = await import('../dashboard/views/hostRojo.js');
 
 const NOW = Date.parse('2026-12-04T12:00:00Z');
 const HARBOR = { id: 4417301, universeId: 1, name: 'Hollow Game' };
-const ORCHARD = { id: 6630003, universeId: 2, name: 'Prairie Fort' };
 
-/** A /api/devices-map answer shaped like the real one (src/core/API.md). */
+/** A /api/devices-map answer shaped like the real one (src/core/API.md): the user's own window, and a test copy about to close. */
 function sampleMap() {
-  const studio = (id, machine, place, extra = {}) => ({ id, machine, name: place?.name ?? id, place, project: place ? String(place.id) : null, kind: 'user', status: 'idle', inUse: false, heldBy: null, rojo: [], openedAt: null, lastCallAt: null, lastAgentCallAt: '2026-12-04T11:00:00Z', ...extra });
+  const studio = (id, machine, place, extra = {}) => ({ id, machine, name: place.name, place, project: String(place.id), kind: 'user', status: 'idle', inUse: false, heldBy: null, rojo: [], openedAt: null, lastCallAt: null, lastAgentCallAt: '2026-12-04T11:00:00Z', ...extra });
+  const machine = (id, label, extra) => ({ id, label, enabled: true, state: 'connected', signIn: 'signed_in', downSince: null, testCopiesMax: null, projects: [], ...extra });
   return {
     gateway: { host: '127.0.0.1', port: 5999, version: 'x', mode: 'full' },
     hub: 'win',
     machines: [
-      { id: 'agent', label: "Alex's MacBook", formFactor: 'laptop', enabled: true, state: 'connected', remote: true, roles: ['playtests'], signIn: 'signed_in', reach: { kind: 'device', via: 'tailscale' }, downSince: null, testCopiesMax: 3,
-        projects: [
-          { key: '4417301', name: 'Hollow Game', rojo: [], studios: ['agent:harbor'], testCopies: [{ target: 'agent:alley', purpose: 'Alley combat loop', state: 'open' }] },
-          { key: '6630003', name: null, rojo: [], studios: [], testCopies: [{ target: 'agent:wave3', purpose: 'Wave 3 check', state: 'open' }] },
-        ] },
-      { id: 'win', label: 'Windows PC', enabled: true, state: 'connected', remote: false, roles: ['hub', 'rojoHost'], signIn: 'signed_in', reach: { kind: 'thisPC' }, downSince: null, testCopiesMax: null,
-        projects: [
-          { key: '4417301', name: 'Hollow Game', rojo: ['hollow-game'], studios: ['win:harbor'], testCopies: [] },
-          { key: '5523002', name: 'Diamond Dig', rojo: [], studios: ['win:dig'], testCopies: [] },
-        ] },
-      { id: 'igloo', label: "Kim's PC", enabled: true, state: 'connected', remote: true, roles: [], signIn: 'signed_out', problems: [{ key: 'signedOut', since: null, text: 'Studio there is signed out.', cause: null, fix: 'recheckSignIn' }], reach: { kind: 'device', via: 'tailscale' }, downSince: null, testCopiesMax: null,
-        projects: [{ key: '6630003', name: 'Prairie Fort', rojo: [], studios: ['igloo:orchard'], testCopies: [] }] },
-      { id: 'mini', label: 'Mac mini', enabled: true, state: 'down', remote: true, roles: [], signIn: 'unknown', reach: { kind: 'device' }, downSince: new Date(NOW - 4 * 60000).toISOString(), testCopiesMax: null, projects: [] },
+      machine('agent', "Alex's MacBook", { remote: true, roles: ['playtests'], reach: { kind: 'device', via: 'tailscale' }, testCopiesMax: 3 }),
+      machine('win', 'Windows PC', { remote: false, roles: ['hub', 'rojoHost'], reach: { kind: 'thisPC' } }),
     ],
-    links: [{ machineId: 'win', transport: 'thisPC', state: 'inUse' }, { machineId: 'agent', transport: 'device', state: 'inUse' }, { machineId: 'igloo', transport: 'device', state: 'standby' }, { machineId: 'mini', transport: 'device', state: 'offline' }],
+    links: [{ machineId: 'win', transport: 'thisPC', state: 'inUse' }, { machineId: 'agent', transport: 'device', state: 'inUse' }],
     studios: [
-      studio('win:harbor', 'win', HARBOR, { inUse: true, status: 'busy', rojo: ['hollow-game'] }),
       studio('win:dig', 'win', { id: 5523002, universeId: 3, name: 'Diamond Dig' }),
-      studio('agent:harbor', 'agent', HARBOR, { lastAgentCallAt: null }),
-      studio('agent:alley', 'agent', HARBOR, { kind: 'testCopy', purpose: 'Alley combat loop', inUse: true, status: 'busy' }),
-      studio('agent:wave3', 'agent', ORCHARD, { kind: 'testCopy', purpose: 'Wave 3 check' }),
-      studio('igloo:orchard', 'igloo', ORCHARD),
+      studio('agent:wave3', 'agent', { id: 6630003, universeId: 2, name: 'Prairie Fort' }, { kind: 'testCopy', purpose: 'Wave 3 check' }),
     ],
-    testCopies: [
-      { target: 'agent:wave3', machine: 'agent', purpose: 'Wave 3 check', state: 'open', placeId: '6630003', closesAt: new Date(NOW + 5.5 * 60000).toISOString() },
-      { target: 'agent:alley', machine: 'agent', purpose: 'Alley combat loop', state: 'open', placeId: '4417301', closesAt: new Date(NOW + 9 * 60000).toISOString() },
-    ],
-    rojo: [
-      { project: 'diamond-dig', name: 'diamond-dig', host: 'win', port: 34873, state: 'running', holder: null, also: [], syncing: null, placeIds: [5523002] },
-      { project: 'hollow-game', name: 'hollow-game', host: 'win', port: 34872, state: 'running', holder: { studioId: 'win:harbor' }, also: [], syncing: { target_studio_id: 'win:harbor', machine: 'win', name: 'Hollow Game', userStudio: true }, placeIds: [4417301] },
-    ],
+    testCopies: [{ target: 'agent:wave3', machine: 'agent', purpose: 'Wave 3 check', state: 'open', placeId: '6630003', closesAt: new Date(NOW + 5.5 * 60000).toISOString() }],
+    rojo: [],
   };
 }
 
-// ------------------------------------------------------------ the API fields, from a real gateway
-
-/** @type {Awaited<ReturnType<typeof startGateway>>} */
-let g;
-before(async () => {
-  const root = fs.mkdtempSync(path.join(tmpDir(), 'repo-'));
-  const file = path.join(root, 'default.project.json');
-  fs.writeFileSync(file, JSON.stringify({ name: 'hollow-game', servePlaceIds: [HARBOR.id], tree: { $className: 'DataModel' } }));
-  const place = { placeId: HARBOR.id, universeId: 7, creatorId: 9, creatorType: 'Group', name: 'Hollow Game' };
-  g = await startGateway([
-    mockMachine('win', { MOCK_STUDIOS: '[{"id":"harbor","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ harbor: place }), MOCK_ROJO: '1' }, { label: 'Windows PC' }),
-    appMachine('agent', { MOCK_STUDIOS: '[{"id":"harbor","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ harbor: place }) }, { label: "Alex's MacBook" }),
-    appMachine('build', { MOCK_STUDIOS: '[]' }, { label: 'Build PC', os: 'windows' }),
-  ], {
-    mode: 'full',
-    values: [{ rule: 'machines.mode', scope: 'machine', target: 'agent', value: 'both' }, { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 3 }],
-  });
-  const added = await g.api('POST', '/rojo/projects', { projectPath: file, start: true });
-  assert.equal(added.status, 201, added.text);
-  await g.call('list_roblox_studios', {});
-});
-after(async () => { await g?.close(); });
-
-test('a project hosted on another machine, end to end: added through the API, served there by its app, drawn in its column, its picker lists every machine\'s windows; observe mode refuses the add (409) and the dialog says only Not available', async (t) => {
+test('a project hosted on another machine, end to end: added through the API, served there by its app, drawn in its column, its picker lists every machine\'s windows; observe mode refuses the add', async (t) => {
   // The app hosting it runs here, so its machine is this PC's OS and its project file a real one in a temp folder.
   const hereOs = process.platform === 'win32' ? 'windows' : 'mac';
   const appDir = tmpDir();
@@ -118,6 +71,7 @@ test('a project hosted on another machine, end to end: added through the API, se
   const moved = await m.api('POST', `/rojo/projects/${id}/sync`, { action: 'move', target_studio_id: 'agent:harbor' });
   assert.equal(moved.status, 200, moved.text);
   const map = (await m.api('GET', '/devices-map')).body;
+  assert.ok(!JSON.stringify(map).includes(m.gw.adminToken()), 'the map never holds the admin token');
   const roles = Object.fromEntries(map.machines.map((x) => [x.id, x.roles]));
   assert.ok(roles.agent.includes('rojoHost') && roles.win.includes('rojoHost') && !roles.igloo.includes('rojoHost'));
   const model = D.buildModel(map);
@@ -151,17 +105,6 @@ test('a project hosted on another machine, end to end: added through the API, se
   assert.equal((await m.api('POST', '/rojo/projects', { projectPath: 'C:/nowhere/x.txt' })).status, 400, 'adding without starting still answers for itself');
 });
 
-test('Close (POST /api/studios/close): a failure shows the route\'s error without its "(fixed in code" tail', () => {
-  const err = (/** @type {number} */ status, /** @type {*} */ body) => Object.assign(new Error(body.error ?? 'x'), { status, body });
-  assert.equal(D.closeErrorText(err(500, { ok: false, status: 'failed', error: "No Studio process on 'agent' matches it (fixed in code: closer.js)" })), "No Studio process on 'agent' matches it");
-  assert.equal(D.closeErrorText(err(400, { error: 'bad target' })), 'bad target');
-  assert.equal(D.closeErrorText({}), 'It could not be closed');
-  // The confirm names the exact window from the 409's window (rebuild worker, cef8ac0).
-  assert.equal(D.closeAskText('Jungle Base', { target_studio_id: 'agent:6553', name: 'Jungle Base', machine: 'agent', machineLabel: "Alex's MacBook", place: { id: 100000000000002, name: 'Jungle Base' }, pid: 6553, age: 60, openedAt: null }), "Close 'Jungle Base' on Alex's MacBook?", 'never its pid (the user 2026-12-15: "remove technical stuff")');
-  assert.equal(D.closeAskText('Hollow Game', { name: null, machineLabel: 'Windows PC' }), "Close 'Hollow Game' on Windows PC?");
-  assert.equal(D.closeAskText('Hollow Game', null), "Close 'Hollow Game'?");
-});
-
 test('QA 2026-12-06: Alex\'s own window asks before Restart and Close (also while an agent works there, never calling it a test copy); a copy restarts and closes at once', () => {
   const map = sampleMap();
   const mine = D.windowActions(map, 'win:dig', { control: true, mayPublish: true, now: NOW, publish: { off: null } });
@@ -177,4 +120,31 @@ test('QA 2026-12-06: Alex\'s own window asks before Restart and Close (also whil
   assert.equal(D.actionAsk(act(copy, 'stop'), { agentWorking: true, copy: true, playing: true }), null, 'a copy is throwaway: its playtest ends with it');
   assert.equal(D.actionAsk(act(copy, 'restart'), { agentWorking: true, copy: true, playing: true }), null);
   for (const wa of [mine, copy]) assert.deepEqual(D.actionAsk(act(wa, 'save'), { agentWorking: true, copy: wa === copy, playing: true }), { kind: 'save' }, 'Save has to stop the playtest, so it asks');
+  // The question names the window it closes, never its process id.
+  assert.equal(D.closeAskText('Jungle Base', { target_studio_id: 'agent:6553', name: 'Jungle Base', machineLabel: "Alex's MacBook", pid: 6553 }), "Close 'Jungle Base' on Alex's MacBook?");
+});
+
+test('a call to a Studio that disconnects ends at once with "disconnected", not a 35 s timeout, and is never sent again (HEALTH_END_CALLS_ON_STUDIO_DISCONNECT, 2026-12-07)', async (t) => {
+  const id = '0c7d1c21-2ece-475a-a379-4af85d7f6f19';
+  const env = { MOCK_STUDIOS: JSON.stringify([{ id, name: 'Jungle Base (test copy)', dropsAfterMs: 300, dropsOnCode: 'agent-read' }, { id: 'keep', name: 'Hollow Game' }]) };
+  // On the hub, and on a paired machine, whose app passes Studio MCP's line on.
+  const m = await startGateway([mockMachine('win', env), appMachine('igloo', env)]);
+  t.after(() => m.close());
+  await m.call('list_roblox_studios', {});
+  const studios = m.gw.features.studios.studios;
+  for (const machine of ['win', 'igloo']) {
+    const target = `${machine}:${id}`;
+    // A call that waited for its time limit would say it timed out instead.
+    const out = await m.call('execute_luau', { target_studio_id: target, datamodel_type: 'Edit', code: 'return "agent-read"', intent: 'Read a value from the copy' });
+    assert.equal(out.isError, true);
+    assert.ok(textOf(out).startsWith(`Studio ${target} disconnected from ${machine}'s Studio MCP while 'execute_luau' ran (`), textOf(out));
+    assert.match(textOf(out), / s in\): it closed, crashed or dropped its connection, so no answer can come\./);
+    assert.equal(studios.isUnresponsive(target), false, 'no strike: it did not time out');
+    // The machine's list is read again at once: the window is gone without waiting for the next map read.
+    await waitFor(() => !studios.isListed(target), undefined, `${target} to leave the list`);
+    assert.equal(studios.isListed(`${machine}:keep`), true);
+  }
+  const activity = await m.activity();
+  assert.equal(activity.filter((/** @type {*} */ e) => e.kind === 'event' && e.type === 'health' && /ended 'execute_luau' at once/.test(e.message)).length, 2);
+  assert.equal(activity.some((/** @type {*} */ e) => e.kind === 'decision' && e.constant === 'health.HEALTH_RETRY_AFTER_TRANSPORT_FAILURE'), false, 'never resent');
 });

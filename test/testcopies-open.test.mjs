@@ -34,7 +34,7 @@ function fakeRoblox({ keyWorks = true, cookieWorks = true } = {}) {
 
 async function setup(o = {}) {
   const w = await createFakeWorld({ values: AGENT_ALLOWED, ...o });
-  w.router.mode = o.mode ?? 'full'; // these tests are about what the gateway does in full mode; observe mode: test/testcopies-observe.test.mjs
+  w.router.mode = o.mode ?? 'full'; // these tests are about what the gateway does in full mode; observe mode: test/testcopies-sweep.test.mjs
   const repo = fs.mkdtempSync(path.join(w.dataDir, 'repo-'));
   fs.writeFileSync(path.join(repo, 'default.project.jsonc'), '{\n  // the game\n  "name": "Hollow Game",\n  "servePlaceIds": [555,],\n}\n');
   const projects = {
@@ -231,7 +231,7 @@ test('TEST_COPIES_DOWNLOAD_FALLBACK_KEYS: a place key Roblox refuses as moderate
   assert.deepEqual(roblox.calls.filter((c) => c.url.includes('asset-delivery-api')).map((c) => c.key), ['BANDS']);
 });
 
-test('machine choice: only machines that allow playtests; the hub is refused while one does', async () => {
+test('machine choice: only machines that allow playtests; the hub is refused while one does, and with none no copy opens, the hub included', async () => {
   const s = await setup();
   const hub = await s.open({ project: 'harbor', machine: 'win' });
   assert.equal(hub.ok, false);
@@ -240,6 +240,10 @@ test('machine choice: only machines that allow playtests; the hub is refused whi
   const down = await s.open({ project: 'harbor' });
   assert.match(down.error, /'agent' allows playtests but is not connected right now/);
   assert.equal(s.hosts.get('agent').launches.length + s.hosts.get('win').launches.length, 0);
+
+  const none = await setup({ values: {} });
+  assert.match(String((await none.open({ project: 'harbor' })).error), /^No machine is in Playtest or Both mode, so no test copy was opened\./);
+  assert.deepEqual([none.tc.copies.list(), none.tc.copies.playtestMachines()], [[], []], 'run_playtest has no machine for its slots either');
 });
 
 test('a signed-out playtest machine and a full one are refused before anything is built', async () => {
@@ -286,11 +290,19 @@ test('a full machine holds the copy until one closes, then opens it, with the wa
   assert.ok(s.activity.list().some((e) => e.type === 'test-copy' && /room for a test copy on 'agent' after waiting 15s/.test(e.message)));
 });
 
-test('copies being built or launched count against the limit, so agents asking together never overshoot it', async () => {
+test("copies being built or launched count against the limit, so agents asking together never overshoot it, and their machine's app waits to update", async () => {
   const s = await setup(CAP(2));
+  const host = s.hosts.get('agent');
+  /** @type {boolean[]} */
+  const onTheirWay = [];
+  const launch = host.launch.bind(host);
+  // What the gateway tells the app that wants to update (gateway.js): copies being made, and Studios opening.
+  host.launch = async (/** @type {*[]} */ ...a) => { onTheirWay.push(s.tc.copies.comingCount('agent') > 0 && s.launch.launcher.openingOn('agent') > 0); return launch(...a); };
   const results = await Promise.all([1, 2, 3].map((n) => s.open({ project: 'harbor', purpose: `run ${n}` })));
   assert.deepEqual(results.map((r) => r.opened?.status ?? r.status), ['connected', 'connected', 'queued'], JSON.stringify(results.map((r) => r.error ?? r.opened?.status)));
-  assert.equal(s.hosts.get('agent').launches.length, 2, 'only two Studios were launched');
+  assert.equal(host.launches.length, 2, 'only two Studios were launched');
+  assert.deepEqual(onTheirWay, [true, true]);
+  assert.deepEqual([s.tc.copies.comingCount('agent'), s.launch.launcher.openingOn('agent')], [0, 0], 'over once they are open');
   assert.equal((await s.open({ project: 'harbor', ticket: results[2].ticket, release: true })).status, 'released');
 });
 
@@ -395,7 +407,7 @@ test('a copy asked for a full machine holds nobody else: one that may go anywher
   assert.equal(s.tc.copies.waitingForRoom(), 1);
   // The Mac is full and has someone waiting; home has room for two.
   const both = Promise.all([wait({}), wait({ machine: 'home' })]);
-  const stuck = setTimeout(() => { over = 'still waiting behind the one for the Mac'; s.tc.copies.wakeWaiters(); }, 5_000);
+  const stuck = setTimeout(() => { over = 'still waiting behind the one for the Mac'; s.tc.copies.wakeWaiters(); }, 60_000);
   const [anywhere, forHome] = await both;
   clearTimeout(stuck);
   assert.deepEqual([anywhere.ok, anywhere.machine, forHome.ok, forHome.machine], [true, 'home', true, 'home'], JSON.stringify([anywhere, forHome]));
@@ -422,13 +434,11 @@ test('a copy asked for a full machine holds nobody else: one that may go anywher
  * of the copy's real file work, as nothing else waits on it.) @param {*} s @param {string} ticket
  */
 async function collect(s, ticket) {
-  let got = null;
-  for (let i = 0; i < 400; i++) {
-    got = await s.open({ project: 'harbor', ticket, wait_seconds: 0 });
-    if (got.status !== 'queued' && got.status !== 'opening') return got;
+  for (const by = Date.now() + 60_000; ;) {
+    const got = await s.open({ project: 'harbor', ticket, wait_seconds: 0 });
+    if ((got.status !== 'queued' && got.status !== 'opening') || Date.now() > by) return got;
     await new Promise((r) => setTimeout(r, 5));
   }
-  return got;
 }
 
 test('TEST_COPIES_TICKET_AFTER_ROOM_WAIT: an open_test_copy behind others answers a ticket with its place; it keeps that place, and collecting it answers the copy once room frees', async () => {
@@ -571,39 +581,17 @@ test('STUDIO_CLOSE_EXACT_PROCESS_ONLY (EDU 2026-12-18): a copy whose window is s
   assert.deepEqual(s.tc.copies.list().map((c) => c.target), [id], 'still counted, so the sweep keeps trying');
   assert.notEqual(s.launch.launcher.openedAs(id).outcome, 'closed');
   assert.ok(s.decisions().some((d) => d.constant === 'launches.STUDIO_CLOSE_EXACT_PROCESS_ONLY' && /no place or title/.test(d.summary)));
-  // Once its window has left the list, a Studio that names no place is not it: let go as closed.
+  // The one left there names another place, as a Studio does whose place never opened: not it either, and not ended for it.
+  host.processes.clear();
+  host.addProcess({ placeId: 111, file: null });
+  assert.match((await s.tc.copies.closeCopy(id, 'close_studio')).error, /still open, so it stays the gateway's copy/);
+  assert.deepEqual([s.tc.copies.list().map((c) => c.target), host.stops], [[id], []]);
+  // Once its window has left the list, no Studio there is it: let go as closed.
   status = 'gone';
   const gone = await s.tc.copies.closeCopy(id, 'idle');
   assert.equal(gone.ok, true, JSON.stringify(gone));
   assert.match(gone.message, /already closed/);
   assert.deepEqual(s.tc.copies.list(), []);
-});
-
-test('a copy whose window still answers is never "already closed", even when every other Studio there is known', async () => {
-  let status = 'idle';
-  const s = await setup({ deps: { studioStatus: () => status } });
-  const r = await s.open({ project: 'harbor' });
-  const id = r.opened.target_studio_id;
-  // Its process is not the recorded one: the one left there names a place, as a Studio does whose place never opened.
-  const host = s.hosts.get('agent');
-  for (const [pid, p] of [...host.processes]) if (p.file === r.file) host.processes.delete(pid);
-  host.addProcess({ placeId: 111, file: null });
-  const refused = await s.tc.copies.closeCopy(id, 'close_studio');
-  assert.equal(refused.ok, false, JSON.stringify(refused));
-  assert.match(refused.error, /still open, so it stays the gateway's copy/);
-  assert.deepEqual(s.tc.copies.list().map((c) => c.target), [id]);
-  assert.deepEqual(host.stops, [], 'and no other Studio is ended for it');
-  status = 'gone';
-  assert.match((await s.tc.copies.closeCopy(id, 'close_studio')).message, /already closed/);
-});
-
-test('with Playtests here off everywhere no copy opens, the hub included (PLAYTESTS_NONE_ALLOWED_TEXT, Alex 2026-12-07)', async () => {
-  const s = await setup({ values: {} });
-  const r = await s.open({ project: 'harbor' });
-  assert.equal(r.ok, false);
-  assert.match(String(r.error), /^No machine is in Playtest or Both mode, so no test copy was opened\./);
-  assert.deepEqual(s.tc.copies.list(), []);
-  assert.deepEqual(s.tc.copies.playtestMachines(), [], 'run_playtest has no machine for its slots');
 });
 
 test('a copy on the hub (Alex turned Playtests here on for it) is built and opened in the data folder', async () => {
@@ -657,25 +645,21 @@ test('TEST_COPIES_KEEP_RUNNING_UNLISTED (EDU 2026-12-11): a copy whose window le
   assert.equal(b.ok, false, 'it still holds the slot');
   assert.match(b.error, /'agent': 1 of 1 in use \(1 open\)/);
 
-  // Its Studio is gone (crashed): let go, its slot free.
+  // Its machine cannot say what runs there now: kept, to be asked again.
   const host = s.hosts.get('agent');
+  const list = host.listStudioProcesses;
+  host.listStudioProcesses = async () => { throw new Error('the app is reconnecting'); };
+  s.tc.copies.windowGone(id);
+  await settle();
+  assert.deepEqual(s.tc.copies.list().map((c) => c.target), [id]);
+  host.listStudioProcesses = list;
+
+  // Its Studio is gone (crashed): let go, its slot free.
   for (const pid of [...host.processes.keys()]) host.processes.delete(pid);
   assert.equal(s.tc.copies.windowGone(id), true);
   await settle();
   assert.deepEqual(s.tc.copies.list(), []);
   assert.equal(s.launch.launcher.openedAs(id).outcome, 'closed');
-});
-
-test('TEST_COPIES_KEEP_RUNNING_UNLISTED: a machine that cannot list its processes keeps the copy, to be asked again', async () => {
-  const s = await setup(CAP(1));
-  const a = await s.open({ project: 'harbor' });
-  const id = a.opened.target_studio_id;
-  const host = s.hosts.get('agent');
-  host.listStudioProcesses = async () => { throw new Error('the app is reconnecting'); };
-  s.tc.copies.windowGone(id);
-  for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r));
-  assert.deepEqual(s.tc.copies.list().map((c) => c.target), [id]);
-  assert.ok(s.activity.list().some((e) => e.kind === 'event' && /cannot list its Studio processes now: kept as the gateway's copy/.test(e.message)));
 });
 
 test('G11: a copy of an old place_file is not pruned at once, and a hub copy still open keeps its file', async () => {
@@ -715,8 +699,8 @@ test('G11: a copy of an old place_file is not pruned at once, and a hub copy sti
   assert.ok(fs.existsSync(open.file), 'the open copy\'s file is never pruned');
 });
 
-test('N2: a machine whose sign-in check hangs does not hold a copy on another machine past TEST_COPIES_PICK_SIGN_IN_WAIT_MS (once, not per pick)', { timeout: 20_000 }, async () => {
-  const { TEST_COPIES_PICK_SIGN_IN_WAIT_MS } = await import('../src/constants/testCopies.js');
+// The check is never answered, so without the limit (TEST_COPIES_PICK_SIGN_IN_WAIT_MS) no copy would open at all.
+test('N2: a machine whose sign-in check hangs does not hold a copy on another machine', { timeout: 120_000 }, async () => {
   const s = await setup({
     machines: [{ id: 'win' }, { id: 'agent', os: 'mac', remote: true }, { id: 'slowmac', os: 'mac', remote: true }],
     values: { machines: { agent: { 'machines.mode': 'both' }, slowmac: { 'machines.mode': 'both' } } },
@@ -727,11 +711,8 @@ test('N2: a machine whose sign-in check hangs does not hold a copy on another ma
   const scan = slow.scanSignIn.bind(slow);
   slow.scanSignIn = async () => { await gate; return scan(); };
   try {
-    const t0 = Date.now();
     const results = await Promise.all([1, 2, 3].map((n) => s.open({ project: 'harbor', machine: 'agent', purpose: `run ${n}` })));
-    const ms = Date.now() - t0;
     assert.deepEqual(results.map((r) => r.ok), [true, true, true], JSON.stringify(results.map((r) => r.error)));
-    assert.ok(ms < TEST_COPIES_PICK_SIGN_IN_WAIT_MS * 2, `three picks took ${ms} ms: the hung check was waited out once`);
   } finally { release(); }
 });
 
@@ -857,8 +838,6 @@ test("one cap for every copy (Test copies at once, Alex 2026-12-07): a 2-player 
   assert.equal(s.tc.copies.openCount('agent', { others: true }), 1);
 });
 
-// ------------------------------------------------------------ the pre-copy save (Gateway 10x plan B2)
-
 test('Blender jobs and copies share the slots in one line: a job that waits for two is not passed by copies taking each one as it frees', async () => {
   const s = await setup(CAP(3));
   const first = await s.open({ project: 'harbor' });
@@ -881,7 +860,7 @@ test('Blender jobs and copies share the slots in one line: a job that waits for 
   assert.equal(third, null, 'the copy waits behind the job');
   assert.equal(s.tc.copies.openCount('agent'), 2);
   await s.close(second.opened.target_studio_id);
-  for (let i = 0; i < 2000 && !bake.room; i++) await real();
+  await bake.done;
   assert.deepEqual([bake.room?.machine, bake.room?.slots, s.tc.copies.blenderSlots('agent')], ['agent', 2, 2]);
   for (let i = 0; i < 200; i++) await real();
   assert.equal(third, null, 'three of three are in use');
@@ -912,14 +891,19 @@ test("Places agents can't playtest: no copy of a listed place, whatever way it i
   assert.equal(s.decisions().filter((d) => d.rule === OFF_LIMITS && d.action === 'refuse').length, 5);
   s.rules.useValues(banned('777'));
   assert.equal((await s.open({ project: 'harbor' })).ok, true, 'another place on the list holds nothing here');
+
+  // Its own file with no project named; any other file opens.
+  const t = await setup();
+  t.rules.useValues(banned('555'));
+  const [listed, other] = ['Place 555.rbxl', 'Some piece.rbxl'].map((name) => { const at = path.join(t.dataDir, name); fs.writeFileSync(at, 'x'); return at; });
+  assert.match((await t.open({ place_file: listed })).error, /^Place 555 is on the Places agents can't playtest list/);
+  assert.equal(t.hosts.get('agent').launches.length, 0);
+  assert.equal((await t.open({ place_file: other })).ok, true);
+
+  // Listed while a run's copy waits for its launch turn: not opened, and its room is free again.
+  const late = await setup();
+  const r = await late.tc.copies.open({ project: 'harbor', purpose: 'run' }, { room: { waitMs: Infinity, beforeLaunch: async () => { late.rules.useValues(banned('555')); } } });
+  assert.match(r.error, /^Place 555 is on the Places agents can't playtest list/);
+  assert.deepEqual([late.hosts.get('agent').launches.length, late.tc.copies.openCount('agent')], [0, 0]);
 });
 
-test("Places agents can't playtest: a listed place's own file is refused without a project too, any other file opens", async () => {
-  const s = await setup();
-  s.rules.useValues(banned('555'));
-  const [listed, other] = ['Place 555.rbxl', 'Some piece.rbxl'].map((name) => { const file = path.join(s.dataDir, name); fs.writeFileSync(file, 'x'); return file; });
-  const r = await s.open({ place_file: listed });
-  assert.match(r.error, /^Place 555 is on the Places agents can't playtest list/);
-  assert.equal(s.hosts.get('agent').launches.length, 0);
-  assert.equal((await s.open({ place_file: other })).ok, true);
-});

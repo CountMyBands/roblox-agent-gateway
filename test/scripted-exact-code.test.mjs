@@ -5,26 +5,25 @@
 // that as check-sources.luau does it (copy-code.mjs).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { discoverTests, nodeFiles } from '../src/features/scripted/harness.js';
 import { sourceHash } from '../src/features/scripted/layers.js';
 import { PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_REMOVED_TEXT } from '../src/constants/playtests.js';
 import { compared, served } from './copy-code.mjs';
-import { oneProject, setup, text, tmp } from './scripted-fakes.mjs';
+import { commit, git, repo, template } from './git-fixture.mjs';
+import { oneProject, setup, text, tmp, until } from './scripted-fakes.mjs';
 
 const TREE = { $className: 'DataModel', ServerStorage: { Server: { $path: 'src/Server' } }, ReplicatedStorage: { Client: { $path: 'src/Client' } } };
 const SERVER_ONLY = /^(ServerStorage|ServerScriptService)\./;
-const until = async (cond) => { while (!cond()) await new Promise((r) => setTimeout(r, 2)); };
 
 /**
  * A game with its code mapped, and copies that hold sources.
  *   plant(scripts, n): changes copy n's scripts once its sync is done; inPlay(side, scripts, n): what a side has in Play
+ *   root: the project's folder, when it is there already (kept)
  *   place: scripts only the place has; sync(n): the sync's own answer for copy n; opened(n): as copy n opens, before its sync
  */
-function world({ tree = TREE, plant, inPlay, place = {}, sync, opened, studio, repo: repoOptions, files = {}, dataDir = tmp(), liveOff = false, listing, ...rest } = {}) {
-  const root = tmp();
+function world({ root = tmp(), tree = TREE, plant, inPlay, place = {}, sync, opened, studio, repo: repoOptions, files = {}, dataDir = tmp(), liveOff = false, listing, ...rest } = {}) {
   const made = oneProject(root, repoOptions);
   const write = (rel, source) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), source); };
   write('src/Server/Round.luau', 'return "round"');
@@ -103,38 +102,29 @@ function world({ tree = TREE, plant, inPlay, place = {}, sync, opened, studio, r
   return { ...s, root, write, copies, servers, frozen, opens, ran };
 }
 
-const PLANTS = {
-  'a broken file': [(s) => s.set('ServerStorage.Server.Round', { class: 'ModuleScript', source: 'return "half' }), /1 different: ServerStorage\.Server\.Round \(src\/Server\/Round\.luau\)/],
-  'a missing file': [(s) => s.delete('ReplicatedStorage.Client.Hud'), /1 missing: ReplicatedStorage\.Client\.Hud \(src\/Client\/Hud\.luau\)/],
-  'an extra script': [(s) => s.set('ServerStorage.Server.Old', { class: 'ModuleScript', source: 'return "old"' }), /1 extra: ServerStorage\.Server\.Old/],
-  'a script of another kind': [(s) => s.set('ServerStorage.Server.Round', { class: 'Script', source: 'return "round"' }), /1 different: ServerStorage\.Server\.Round/],
-};
-for (const [what, [plant, said]] of Object.entries(PLANTS)) {
-  test(`${what} in the copy: nothing runs, one fresh copy, then untested, naming it`, async () => {
-    const w = world({ plant, machines: () => ['win', 'home'] });
-    const { shown, value, result } = await w.run({ project: 'Game' });
-    assert.equal(shown.verdict, 'untested');
-    assert.equal(result.isError, true);
-    assert.equal(shown.fault, 'gateway');
-    assert.match(shown.reason, said);
-    assert.deepEqual(w.ran(), [], 'no test ran');
-    assert.equal(w.opens().length, 1 + PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES);
-    assert.equal(new Set(w.opens().map((c) => c.args.machine)).size, 2, 'the fresh copy is on another machine');
-    assert.equal(value.requeued, 1);
-    assert.equal(w.closed.length, w.opens().length);
-    assert.deepEqual(w.frozen(), []);
-  });
+const broken = (s) => s.set('ServerStorage.Server.Round', { class: 'ModuleScript', source: 'return "half' });
+const BROKEN = /1 different: ServerStorage\.Server\.Round \(src\/Server\/Round\.luau\)/;
 
-  test(`${what} in the first copy only: the fresh one is tested`, async () => {
-    const w = world({ plant: (s, n) => { if (n === 1) plant(s); } });
-    const { shown } = await w.run({ project: 'Game' });
-    assert.equal(shown.verdict, 'passed', shown.reason);
-    assert.equal(shown.requeued, 1);
-    const [a, b] = [...w.copies.values()];
-    assert.equal(a.synced, b.synced, 'the same frozen code');
-    assert.ok(w.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES' && said.test(e.summary)), 'a Decision names it');
-  });
-}
+// What counts as another copy than the run's (missing, extra, unreadable): wrongWith, in scripted-sources.test.mjs.
+test('a copy that holds other code: nothing runs, one fresh copy on another machine, then untested, naming it; the fresh one is tested when it is right', async () => {
+  const w = world({ plant: broken, machines: () => ['win', 'home'] });
+  const { shown, value, result } = await w.run({ project: 'Game' });
+  assert.deepEqual([shown.verdict, shown.fault, result.isError], ['untested', 'gateway', true]);
+  assert.match(shown.reason, BROKEN);
+  assert.deepEqual(w.ran(), [], 'no test ran');
+  assert.equal(w.opens().length, 1 + PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES);
+  assert.equal(new Set(w.opens().map((c) => c.args.machine)).size, 2, 'the fresh copy is on another machine');
+  assert.equal(value.requeued, 1);
+  assert.equal(w.closed.length, w.opens().length);
+  assert.deepEqual(w.frozen(), []);
+
+  const once = world({ plant: (s, n) => { if (n === 1) broken(s); } });
+  const second = (await once.run({ project: 'Game' })).shown;
+  assert.deepEqual([second.verdict, second.requeued], ['passed', 1], second.reason);
+  const [a, b] = [...once.copies.values()];
+  assert.equal(a.synced, b.synced, 'the same frozen code');
+  assert.ok(once.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES' && BROKEN.test(e.summary)), 'a Decision names it');
+});
 
 test('files edited while the run goes never reach it, not even in the fresh copy of a requeue', async () => {
   const w = world({
@@ -276,19 +266,6 @@ test("a project that does not map its tests gets them from the frozen code, and 
   assert.equal(shown.code.checked.before_play.confirmed, 8);
 });
 
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, windowsHide: true, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b.c' } }).trim();
-/** Puts a world's project folder on main, as it is; answers the commit. */
-function onMain(w) {
-  const origin = tmp();
-  git(origin, 'init', '--bare', '-b', 'main');
-  git(w.root, 'init', '-b', 'main');
-  git(w.root, 'add', '-A');
-  git(w.root, 'commit', '-m', 'one');
-  git(w.root, 'remote', 'add', 'origin', origin);
-  git(w.root, 'push', 'origin', 'main');
-  return git(w.root, 'rev-parse', 'HEAD');
-}
-
 // A script saved in the place itself: old code nobody's project has. A project that lists the ones it expects is stopped by any other.
 const LIST = 'default.place-scripts.json';
 const listing = (...scripts) => JSON.stringify({ scripts });
@@ -317,19 +294,24 @@ test("a script only the place has that is not on the project's list: untested, n
 // folder whose own settings keep what Rojo does not know (init.meta.json) still has it after the copy's own sync.
 const KEEPS = { [LIST]: listing(SPIN), 'src/Server/Util/init.meta.json': '{ "ignoreUnknownInstances": true }', 'src/Server/Util/Old.luau': 'return "old"' };
 const UTIL = 'ServerStorage.Server.Util';
+/** That game's folder, on main as its remote has it. */
+const game = template((root) => {
+  const home = repo(root, 'origin.git', 'game');
+  world({ root: home, files: KEEPS });
+  commit(home, 'one');
+  git(home, 'push', '--quiet', 'origin', 'main');
+  return {};
+});
+const kept = () => path.join(game().root, 'game');
 
 test("the live folder's scripts that are not in the run's code are taken out of the copy before the check, and named", async () => {
   for (const [what, { place, live = {}, gone = [], opened = {}, dropped = [] }, removed] of [
-    ['a new file', { place: { [`${UTIL}.Club`]: 'return "club"' }, live: { 'Util/Club.luau': 'return "club"' } }, ['Club']],
-    ['one saved again since', { place: { [`${UTIL}.Club`]: 'return "club"' }, live: { 'Util/Club.luau': 'return "club 2"' } }, ['Club']],
-    ['a renamed file', { place: { [`${UTIL}.Newer`]: 'return "old"' }, live: { 'Util/Newer.luau': 'return "old"' }, gone: ['Util/Old.luau'] }, ['Newer']],
+    ['one with children, saved again since', { place: { [`${UTIL}.Club`]: 'return "club"', [`${UTIL}.Club.Dance`]: 'return "dance"' }, live: { 'Util/Club/init.luau': 'return "club 2"', 'Util/Club/Dance.luau': 'return "dance"' } }, ['Club', 'Club.Dance']],
     ['a deleted file: the run has it, and brings it', { place: {}, gone: ['Util/Old.luau'] }, []],
-    ['one with children', { place: { [`${UTIL}.Club`]: 'return "club"', [`${UTIL}.Club.Dance`]: 'return "dance"' }, live: { 'Util/Club/init.luau': 'return "club"', 'Util/Club/Dance.luau': 'return "dance"' } }, ['Club', 'Club.Dance']],
     ['one written as the run waits, which may be on main by now', { place: { [`${UTIL}.Late`]: 'return "late"' }, opened: { 'Util/Late.luau': 'return "late"' } }, ['Late']],
     ['one deleted since the place was saved', { place: { [`${UTIL}.Brief`]: 'return "brief"' }, live: { 'Util/Brief.luau': 'return "brief"' }, dropped: ['Util/Brief.luau'] }, ['Brief']],
   ]) {
-    const w = world({ place: { ...PLACE, ...place }, files: KEEPS, opened: () => { for (const [rel, source] of Object.entries(opened)) w.write(`src/Server/${rel}`, source); for (const rel of dropped) fs.rmSync(path.join(w.root, 'src/Server', rel)); } });
-    onMain(w);
+    const w = world({ root: kept(), place: { ...PLACE, ...place }, files: KEEPS, opened: () => { for (const [rel, source] of Object.entries(opened)) w.write(`src/Server/${rel}`, source); for (const rel of dropped) fs.rmSync(path.join(w.root, 'src/Server', rel)); } });
     for (const [rel, source] of Object.entries(live)) w.write(`src/Server/${rel}`, source);
     for (const rel of gone) fs.rmSync(path.join(w.root, 'src/Server', rel));
     w.write('src/Server/Round.luau', 'return "mine"');
@@ -352,8 +334,7 @@ test('a script neither the run\'s code nor the live folder has still stops the r
     ['inside one of the folder\'s', { [`${UTIL}.Club`]: 'return "club"', [`${UTIL}.Club.Stale`]: 'return "?"' }, /has 2 scripts that .*Util\.Club\.Stale \(ModuleScript\), .*Util\.Club \(ModuleScript\)/],
     ['the live sync is off, so nobody knows', { [`${UTIL}.Club`]: 'return "club"' }, /has 1 script that .*Util\.Club .*could not be told apart from these: .*is stopped/, { liveOff: true }],
   ]) {
-    const w = world({ place: { ...PLACE, ...place }, files: KEEPS, ...more });
-    onMain(w);
+    const w = world({ root: kept(), place: { ...PLACE, ...place }, files: KEEPS, ...more });
     for (const [rel, source] of Object.entries(club)) w.write(rel, source);
     w.write('src/Server/Round.luau', 'return "mine"');
     const { shown } = await w.run({ project: 'Game', change: ['src/Server/Round.luau'] });

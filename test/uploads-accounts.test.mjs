@@ -78,7 +78,7 @@ test('unreadable upload stores stay intact and report their own errors without s
   }
 });
 
-test('approve and decline: the hub always may; a device only with devices.canApprove; a nameless caller never', async () => {
+test('approve, decline and Screen again: the hub always may; a device only with devices.canApprove; a nameless caller never', async () => {
   const u = await makeUploads({ values: { ...WAITS, machines: { igloo: { 'devices.canApprove': true } } } });
   await pending(u);
   await pending(u);
@@ -90,6 +90,7 @@ test('approve and decline: the hub always may; a device only with devices.canApp
     return true;
   });
   assert.throws(() => u.feature.api.decline(1, { caller: { device: 'agent' } }), RuleRefusal);
+  assert.throws(() => u.feature.api.rescreen(1, { caller: { device: 'agent' } }), RuleRefusal);
   await assert.rejects(u.feature.api.approve(1, {}), (e) => e instanceof RuleRefusal && e.decision.constant === 'uploads.UPLOADS_APPROVE_NEEDS_CALLER');
   assert.equal(u.feature.api.get(1).state, 'pending', 'nothing was decided');
   // A device with the permission approves every upload.
@@ -103,5 +104,5 @@ test('approve and decline: the hub always may; a device only with devices.canApp
   assert.equal(r.data.items[0].error, 'declined: wrong colour');
   assert.equal(r.data.deny_reason, 'wrong colour');
   const refusals = u.decisions().filter((d) => d.action === 'refuse').map((d) => d.rule ?? d.constant);
-  assert.deepEqual(refusals, ['devices.canApprove', 'devices.canApprove', 'uploads.UPLOADS_APPROVE_NEEDS_CALLER']);
+  assert.deepEqual(refusals, ['devices.canApprove', 'devices.canApprove', 'devices.canApprove', 'uploads.UPLOADS_APPROVE_NEEDS_CALLER']);
 });

@@ -6,7 +6,7 @@
 // move back to a better route. Everything runs in-process on loopback ports
 // the OS picks; made-up tailnet names are mapped to 127.0.0.1 by the
 // client's fetch and connect, so nothing touches the network.
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import WebSocket from 'ws';
@@ -18,6 +18,7 @@ import { NETWORK_ADMIN_TOKEN_HEADER, NETWORK_DRAINING_HEADER, NETWORK_DRAINING_U
 import {
   DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_OWN_MACHINE_SETTINGS, DEVICES_PERMISSIONS,
 } from '../src/constants/devices.js';
+import { createGateway as openGateway } from '../src/core/gateway.js';
 import { closing, createGateway, startDevice } from './closing.mjs';
 import { MOCK, mockMachine, testDeps, patientFetch, tmpDir, waitFor } from './helpers.mjs';
 
@@ -59,19 +60,14 @@ async function proxy(target) {
   });
 }
 
-/**
- * A fake Tailscale CLI (the injected runner): status names this PC, serve succeeds. calls: every run.
- * @param {{host?: string|null, serveFails?: boolean}} [o]
- */
-function fakeTailscale({ host = TAILNET, serveFails = false } = {}) {
+/** A fake Tailscale CLI (the injected runner): status names this PC, serve succeeds. calls: every run. */
+function fakeTailscale() {
   /** @type {string[][]} */
   const calls = [];
   /** @type {import('../src/machines/hosts/common.js').Run} */
   const run = async (_command, args) => {
     calls.push(args);
-    if (args[0] === 'status') return host ? { code: 0, stdout: JSON.stringify({ Self: { DNSName: `${host}.` } }), stderr: '' } : { code: 1, stdout: '', stderr: 'not logged in' };
-    if (args[0] === 'serve') return serveFails ? { code: 1, stdout: '', stderr: 'serve config denied' } : { code: 0, stdout: '', stderr: '' };
-    return { code: 1, stdout: '', stderr: 'unknown' };
+    return { code: 0, stdout: args[0] === 'status' ? JSON.stringify({ Self: { DNSName: `${TAILNET}.` } }) : '', stderr: '' };
   };
   return { run, calls };
 }
@@ -81,11 +77,11 @@ const local = (url) => String(url).replace(TAILNET, '127.0.0.1');
 
 /**
  * A hub with this PC 'win', a code waiting and (optionally) a fake Tailscale.
- * @param {{mode?: 'observe'|'full', tailscale?: ReturnType<typeof fakeTailscale>}} [o]
+ * @param {{tailscale?: ReturnType<typeof fakeTailscale>, open?: typeof createGateway}} [o] open: what makes the gateway (the shared one is closed by the file, not after a test)
  */
-async function hub({ mode = 'full', tailscale } = {}) {
-  const gw = await createGateway({
-    machines: [mockMachine('win')], dataDir: tmpDir(), port: 0, devicePort: 0, mode,
+async function hub({ tailscale, open = createGateway } = {}) {
+  const gw = await open({
+    machines: [mockMachine('win')], dataDir: tmpDir(), port: 0, devicePort: 0, mode: 'full',
     deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: HEARTBEAT, now: LINK_CLOCK.now, ...(tailscale ? { run: tailscale.run } : {}) } }),
   });
   await waitFor(() => gw.backends.get('win')?.state === 'connected', 20000, 'the hub machine');
@@ -96,11 +92,17 @@ async function hub({ mode = 'full', tailscale } = {}) {
     const res = await fetch(`${base}/api${route}`, { method, headers: { 'content-type': 'application/json', [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
     return { status: res.status, body: await res.json().catch(() => null) };
   };
-  const issued = await api('POST', '/devices/pairing');
-  assert.equal(issued.status, 201);
+  /** A new code waits (the last one is used up). */
+  const code = async () => { const issued = await api('POST', '/devices/pairing'); assert.equal(issued.status, 201); return issued.body; };
+  const issued = await code();
   assert.ok(!RESERVED.has(gw.devices.listening.port));
-  return { gw, api, base, issued: issued.body };
+  return { gw, api, code, issued };
 }
+
+/** The hub the first three tests share, each with a machine of its own. @type {Awaited<ReturnType<typeof hub>>} */
+let shared;
+before(async () => { shared = await hub({ open: openGateway }); });
+after(() => shared?.gw.close());
 
 /**
  * The app on a paired device, started as the app shell starts it (startDevice):
@@ -111,7 +113,7 @@ async function device(name = 'imac', { timing = {} } = {}) {
   const secrets = new MemorySecretStore();
   const lines = [];
   const app = await startDevice({
-    secrets, version: '3.0.0-test', hostname: name, platform: 'darwin', agentMcpPort: 0, timing: { ...CLIENT_TIMING, ...timing }, now: LINK_CLOCK.now,
+    secrets, version: '3.0.0-test', hostname: name, platform: 'darwin', agentMcpPort: 0, timing: { ...CLIENT_TIMING, ...timing }, now: LINK_CLOCK.now, formFactor: async () => null,
     placeHost: new FakePlaceHost({ machine: name, os: 'mac', remote: false, clock: new FakeClock() }),
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: `${name}-studio`, MOCK_STUDIOS: JSON.stringify([{ id: 'harbor', name: 'Hollow Game' }]) } },
     log: (l) => lines.push(l),
@@ -145,7 +147,7 @@ const textOf = (r) => (r?.content ?? []).filter((c) => c.type === 'text').map((c
 // ------------------------------------------------------------------ 1. agents on a paired device
 
 test('an agent on the device lists tools and calls one through its own endpoint, as that device; its session is the device\'s only', async () => {
-  const { gw, api } = await hub();
+  const { gw, api } = shared;
   const d = await device('imac');
   let agent = null;
   try {
@@ -189,123 +191,14 @@ test('an agent on the device lists tools and calls one through its own endpoint,
   } finally {
     await agent?.close().catch(() => {});
     await d.app.stop();
-    await gw.close();
   }
-});
-
-test("stopping the hub: the features stop while the paired machines are still reached (run_playtest closes its copies there), the device link after them; a device's new call runs nothing and is held for the next gateway", async () => {
-  const { gw } = await hub();
-  const d = await device('imac');
-  /** @type {string[]} */
-  const order = [];
-  /** @type {*} */
-  let during = null;
-  try {
-    await d.app.client.pair({ hubUrl: gw.devices.base, code: CODE });
-    await waitFor(() => gw.backends.get('imac')?.state === 'connected', 15000, 'the paired machine');
-    const token = await d.token();
-    const { scripted } = /** @type {*} */ (gw.features);
-    const stop = scripted.stop.bind(scripted);
-    scripted.stop = async () => {
-      const calls = () => gw.activity.list().filter((e) => e.type === 'call' && e.tool === 'list_roblox_studios').length;
-      const before = calls();
-      const [listed, held, page] = await Promise.all([
-        gw.backends.get('imac')?.call('list_roblox_studios', {}, 3000),
-        d.app.client.agent({ method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'list_roblox_studios', arguments: { intent: 'Look while the hub stops' } } } }),
-        onDevicePort(gw, 'GET', '/api/clients', { token }),
-      ]);
-      during = { listed: textOf(listed), held, page: page.status, ran: calls() - before };
-      order.push('scripted');
-      await stop();
-    };
-    const close = gw.devices.close;
-    gw.devices.close = async (/** @type {*} */ o) => { order.push('device link'); await close(o); };
-    for (const name of ['testCopies', 'launch', 'studios']) {
-      const f = /** @type {*} */ (gw.features)[name];
-      const was = f.stop?.bind(f);
-      f.stop = async () => { order.push(name); await was?.(); };
-    }
-  } finally {
-    await gw.close();
-    await d.app.stop();
-  }
-  assert.deepEqual(order, ['scripted', 'testCopies', 'launch', 'studios', 'device link']);
-  assert.match(during.listed, /harbor/, 'the paired machine still answers');
-  assert.equal(during.held.status, 503);
-  assert.equal(during.held.headers[NETWORK_DRAINING_HEADER], NETWORK_DRAINING_UPDATE);
-  assert.equal(JSON.parse(during.held.body).id, 7);
-  assert.equal(during.ran, 0);
-  assert.equal(during.page, 503);
-});
-
-test('a dropped link: a new call waits for it and runs once; one that was being written is never sent again, and its agent is told to check', async () => {
-  const { gw } = await hub();
-  const net1 = await proxy(gw.devices.listening.port);
-  const d = await device('mini', { timing: { connectTimeoutMs: 400 } }); // a dial into the silenced network ends this soon, so the next one can work
-  let agent = null;
-  try {
-    await d.app.client.pair({ hubUrl: net1.base, code: CODE });
-    await waitFor(() => gw.backends.get('mini')?.state === 'connected', 15000, 'the paired machine');
-    agent = await agentOn(d.app.agentMcp.url);
-    assert.ok(!(await agent.callTool({ name: 'list_roblox_studios', arguments: {} })).isError);
-
-    /** @type {string[]} */
-    const ran = [];
-    const real = gw.router.call.bind(gw.router);
-    gw.router.call = /** @type {*} */ ((name, args, ctx) => { ran.push(args.intent); return real(name, args, ctx); });
-
-    // The network goes: the link drops, and the next call waits, also while it dials again.
-    net1.state.blackhole = true;
-    net1.cut();
-    await waitFor(() => d.app.client.state.state !== 'connected', 5000, 'the app to see the link drop');
-    let answered = false;
-    const waits = agent.callTool({ name: 'list_roblox_studios', arguments: { intent: 'waits' } }).finally(() => { answered = true; });
-    await waitFor(() => d.lines.some((l) => /holding list_roblox_studios until the link to the hub is back/.test(l)), 5000, 'the call to wait');
-    await new Promise((r) => { setTimeout(r, 300); });
-    assert.equal(answered, false);
-
-    // The network comes back: it runs, in the same agent session.
-    net1.state.blackhole = false;
-    const again = await waits;
-    assert.ok(!again.isError, textOf(again));
-    assert.deepEqual(ran, ['waits']);
-
-    // Cut while a call is on its way out: part of it may be there, so it is not sent again.
-    net1.cutAfter(200_000);
-    const big = await agent.callTool({ name: 'list_roblox_studios', arguments: { intent: 'cut', more: 'x'.repeat(800_000) } }).then(() => null, (e) => e);
-    assert.match(String(big?.message), /dropped after this call was sent.*It may have run, so it was not sent again/);
-    await waitFor(() => d.app.client.state.state === 'connected', 15000, 'the app to reconnect');
-    await agent.callTool({ name: 'list_roblox_studios', arguments: { intent: 'next' } });
-    assert.deepEqual(ran, ['waits', 'next']);
-  } finally {
-    await agent?.close().catch(() => {});
-    await d.app.stop();
-    await net1.close();
-    await gw.close();
-  }
-});
-
-test('the device endpoint answers only to a loopback Host and fails fast before pairing', async () => {
-  const d = await device('nohub');
-  try {
-    const url = new URL(d.app.agentMcp.url);
-    const rebound = await new Promise((resolve) => {
-      const req = net.connect(Number(url.port), '127.0.0.1', () => req.write('POST /mcp HTTP/1.1\r\nHost: evil.example\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}'));
-      let text = ''; req.on('data', (c) => { text += c; }); req.on('end', () => resolve(text)); req.on('error', () => resolve(text));
-    });
-    assert.match(String(rebound), /^HTTP\/1\.1 403/);
-    const res = await fetch(d.app.agentMcp.url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
-    assert.equal(res.status, 503);
-    const body = await res.json();
-    assert.equal(body.error.message, DEVICES_AGENT_MCP_LINK_DOWN_TEXT.replace('{reason}', 'this machine is not paired'));
-    assert.equal(body.id, 1);
-  } finally { await d.app.stop(); }
 });
 
 // ------------------------------------------------------------------ 2. the hub's dashboard on the device port
 
 test('the dashboard on the device port: a device reads the views, cannot change settings or pair, approves only with canApprove', async () => {
-  const { gw, api } = await hub();
+  const { gw, api, code } = shared;
+  await code();
   const d = await device('studio-imac');
   try {
     await d.app.client.pair({ hubUrl: gw.devices.base, code: CODE });
@@ -419,13 +312,122 @@ test('the dashboard on the device port: a device reads the views, cannot change 
     assert.ok(!JSON.stringify(gw.activity.list()).includes(token));
     assert.ok(!JSON.stringify(gw.store.history()).includes(token));
     assert.ok(!d.lines.join('\n').includes(token));
+  } finally { await d.app.stop(); }
+});
+
+// ------------------------------------------------------------------ 3. a dropped link, a hub that stops, a stranger at the endpoint
+
+test('a dropped link: a new call waits for it and runs once; one that was being written is never sent again, and its agent is told to check', async () => {
+  const { gw, code } = shared;
+  await code();
+  const real = gw.router.call;
+  const net1 = await proxy(gw.devices.listening.port);
+  const d = await device('mini', { timing: { connectTimeoutMs: 400 } }); // a dial into the silenced network ends this soon, so the next one can work
+  let agent = null;
+  try {
+    await d.app.client.pair({ hubUrl: net1.base, code: CODE });
+    await waitFor(() => gw.backends.get('mini')?.state === 'connected', 15000, 'the paired machine');
+    agent = await agentOn(d.app.agentMcp.url);
+    assert.ok(!(await agent.callTool({ name: 'list_roblox_studios', arguments: {} })).isError);
+
+    /** @type {string[]} */
+    const ran = [];
+    gw.router.call = /** @type {*} */ ((name, args, ctx) => { ran.push(args.intent); return real.call(gw.router, name, args, ctx); });
+
+    // The network goes: the link drops, and the next call waits, also while it dials again.
+    net1.state.blackhole = true;
+    net1.cut();
+    await waitFor(() => d.app.client.state.state !== 'connected', 5000, 'the app to see the link drop');
+    let answered = false;
+    const waits = agent.callTool({ name: 'list_roblox_studios', arguments: { intent: 'waits' } }).finally(() => { answered = true; });
+    await waitFor(() => d.lines.some((l) => /holding list_roblox_studios until the link to the hub is back/.test(l)), 5000, 'the call to wait');
+    await new Promise((r) => { setTimeout(r, 300); });
+    assert.equal(answered, false);
+
+    // The network comes back: it runs, in the same agent session.
+    net1.state.blackhole = false;
+    const again = await waits;
+    assert.ok(!again.isError, textOf(again));
+    assert.deepEqual(ran, ['waits']);
+
+    // Cut while a call is on its way out: part of it may be there, so it is not sent again.
+    net1.cutAfter(200_000);
+    const big = await agent.callTool({ name: 'list_roblox_studios', arguments: { intent: 'cut', more: 'x'.repeat(800_000) } }).then(() => null, (e) => e);
+    assert.match(String(big?.message), /dropped after this call was sent.*It may have run, so it was not sent again/);
+    await waitFor(() => d.app.client.state.state === 'connected', 15000, 'the app to reconnect');
+    await agent.callTool({ name: 'list_roblox_studios', arguments: { intent: 'next' } });
+    assert.deepEqual(ran, ['waits', 'next']);
   } finally {
+    await agent?.close().catch(() => {});
     await d.app.stop();
-    await gw.close();
+    await net1.close();
+    gw.router.call = real;
   }
 });
 
-// ------------------------------------------------------------------ 3. Tailscale
+test("stopping the hub: the features stop while the paired machines are still reached (run_playtest closes its copies there), the device link after them; a device's new call runs nothing and is held for the next gateway", async () => {
+  const { gw } = await hub();
+  const d = await device('imac');
+  /** @type {string[]} */
+  const order = [];
+  /** @type {*} */
+  let during = null;
+  try {
+    await d.app.client.pair({ hubUrl: gw.devices.base, code: CODE });
+    await waitFor(() => gw.backends.get('imac')?.state === 'connected', 15000, 'the paired machine');
+    const token = await d.token();
+    const { scripted } = /** @type {*} */ (gw.features);
+    const stop = scripted.stop.bind(scripted);
+    scripted.stop = async () => {
+      const calls = () => gw.activity.list().filter((e) => e.type === 'call' && e.tool === 'list_roblox_studios').length;
+      const before = calls();
+      const [listed, held, page] = await Promise.all([
+        gw.backends.get('imac')?.call('list_roblox_studios', {}, 3000),
+        d.app.client.agent({ method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'list_roblox_studios', arguments: { intent: 'Look while the hub stops' } } } }),
+        onDevicePort(gw, 'GET', '/api/clients', { token }),
+      ]);
+      during = { listed: textOf(listed), held, page: page.status, ran: calls() - before };
+      order.push('scripted');
+      await stop();
+    };
+    const close = gw.devices.close;
+    gw.devices.close = async (/** @type {*} */ o) => { order.push('device link'); await close(o); };
+    for (const name of ['testCopies', 'launch', 'studios']) {
+      const f = /** @type {*} */ (gw.features)[name];
+      const was = f.stop?.bind(f);
+      f.stop = async () => { order.push(name); await was?.(); };
+    }
+  } finally {
+    await gw.close();
+    await d.app.stop();
+  }
+  assert.deepEqual(order, ['scripted', 'testCopies', 'launch', 'studios', 'device link']);
+  assert.match(during.listed, /harbor/, 'the paired machine still answers');
+  assert.equal(during.held.status, 503);
+  assert.equal(during.held.headers[NETWORK_DRAINING_HEADER], NETWORK_DRAINING_UPDATE);
+  assert.equal(JSON.parse(during.held.body).id, 7);
+  assert.equal(during.ran, 0);
+  assert.equal(during.page, 503);
+});
+
+test('the device endpoint answers only to a loopback Host and fails fast before pairing', async () => {
+  const d = await device('nohub');
+  try {
+    const url = new URL(d.app.agentMcp.url);
+    const rebound = await new Promise((resolve) => {
+      const req = net.connect(Number(url.port), '127.0.0.1', () => req.write('POST /mcp HTTP/1.1\r\nHost: evil.example\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}'));
+      let text = ''; req.on('data', (c) => { text += c; }); req.on('end', () => resolve(text)); req.on('error', () => resolve(text));
+    });
+    assert.match(String(rebound), /^HTTP\/1\.1 403/);
+    const res = await fetch(d.app.agentMcp.url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+    assert.equal(res.status, 503);
+    const body = await res.json();
+    assert.equal(body.error.message, DEVICES_AGENT_MCP_LINK_DOWN_TEXT.replace('{reason}', 'this machine is not paired'));
+    assert.equal(body.id, 1);
+  } finally { await d.app.stop(); }
+});
+
+// ------------------------------------------------------------------ 4. Tailscale
 
 test('the device port is published on the tailnet through the runner; the welcome and the Code window name it; unpublished only on quit', async () => {
   const ts = fakeTailscale();
@@ -451,5 +453,3 @@ test('the device port is published on the tailnet through the runner; the welcom
   await second.gw.close({ quitting: true });
   assert.deepEqual(ts2.calls.at(-1), ['serve', `--http=${port2}`, 'off'], 'quitting unpublishes');
 });
-
-// ------------------------------------------------------------------ the dashboard's part

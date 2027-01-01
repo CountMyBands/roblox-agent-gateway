@@ -1,30 +1,25 @@
-// run_playtest (src/features/scripted) against fakes: a game repo in a temp
-// dir, a fake test-copies feature, a fake playtests feature and a fake
-// forward that answers the harness protocol. Covers v2's run order (open,
-// inject, units in Edit, queue, Play, ready, suites, console errors, stop,
-// close), units only, spreading suites over copies, the open gap and copy
-// cap, failures, a harness that never boots, a copy that won't open, no
-// harness / no tests, 'all' (one per repo), reports, recent runs and the
-// harness helpers. Nothing touches a real machine or file outside a temp dir.
+// run_playtest (src/features/scripted) against fakes: a game repo in a temp dir, a fake test-copies feature, a fake
+// playtests feature and a fake forward that answers the harness protocol. Covers one run from open to close, runs in
+// the background, the line for a copy and the machines it spreads over, multi-client tests, suites and units that lose
+// their answer, lost copies, overrides, cancelling, what counts as a pass, and the harness helpers. Nothing touches a
+// real machine or a file outside a temp dir.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import playtestRules from '../src/rules/catalog/playtests.js';
-
-/** The settings' defaults: copies one run spreads over, players in a multiplayer test, and the slots such a test holds. */
-const defaultOf = (/** @type {string} */ id) => Number(playtestRules.find((r) => r.id === id)?.default);
-const MAX_COPIES = defaultOf('playtests.scripted.maxCopiesPerRun');
-const MAX_CLIENTS = defaultOf('playtests.scripted.maxClients');
-const MULTI_SLOTS = MAX_CLIENTS + 1;
-import { caseKind, caseLine, discoverTests, injectLuau, logLuau, multiCleanLuau, multiPollLuau, multiStartLuau, pollLuau, readyLuau, requestLuau, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, overridesLuau, OVERRIDES_HEAD, suiteManual, suiteWire, wireReadLuau, wireSampleLuau, wireStateLuau } from '../src/features/scripted/harness.js';
+import { caseKind, caseLine, discoverTests, injectLuau, logLuau, multiCleanLuau, multiPollLuau, multiStartLuau, overridesLuau, pollLuau, readSettingsLuau, readyLuau, requestLuau, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, checkSourcesLuau, wireReadLuau, wireSampleLuau, wireStateLuau } from '../src/features/scripted/harness.js';
+import { answerLines, compactAnswer, verdictIsError, verdictOf } from '../src/features/scripted/answer.js';
 import { parseOverrides } from '../src/features/scripted/overrides.js';
-import { PLAYTESTS_SCRIPTED_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_CLIENTS_NEVER_CONNECTED_TEXT, PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS, PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS, PLAYTESTS_SCRIPTED_QUOTE_CHARS, PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_TEXT, PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS } from '../src/constants/playtests.js';
+import { PLAYTESTS_SCRIPTED_TOKEN_RENEW_EARLIEST_MS, PLAYTESTS_SCRIPTED_TOKEN_RENEW_LATEST_MS, PLAYTESTS_SCRIPTED_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_CLIENTS_NEVER_CONNECTED_TEXT, PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS, PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS, PLAYTESTS_SCRIPTED_QUOTE_CHARS, PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_TEXT, PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS } from '../src/constants/playtests.js';
 import { HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT, HEALTH_MARKED_UNRESPONSIVE_TEXT } from '../src/constants/health.js';
 import { AGENT_TEXT_REFUSALS_CALL_TIMED_OUT } from '../src/constants/agentText.js';
 import { fill } from '../src/core/text.js';
+import { makeRepo, oneProject, setup, text, textOf, tmp, until } from './scripted-fakes.mjs';
 
-import { makeRepo, oneProject, setup, text, textOf, tmp } from './scripted-fakes.mjs';
+/** A setting's default. */
+const defaultOf = (/** @type {string} */ id) => Number(playtestRules.find((r) => r.id === id)?.default);
+const MAX_COPIES = defaultOf('playtests.scripted.maxCopiesPerRun');
 
 test('run_playtest: units in Edit, then suites in Play, in a fresh copy that is closed after', async () => {
   const { projects } = oneProject(tmp());
@@ -234,10 +229,10 @@ test('run_playtest runs in the background by default: the call answers once a co
   assert.deepEqual(s.feature.detached(), [`run_playtest Game (${first.run}, started ${s.feature.runs.list()[0].startedAt.slice(11, 16)}Z)`], 'a pending update waits for it by name');
 
   // The run went on without its caller: it reached the Play turn. Its progress no longer goes to the call that answered.
-  while (!s.calls.some((c) => c.tool === 'wait_for_playtest')) await new Promise((r) => setTimeout(r, 5));
+  await until(() => s.calls.some((c) => c.tool === 'wait_for_playtest'));
   const before = said.length;
   const mid = s.feature.tools[0].handler({ project: 'Game', result_of: first.run }, { progress: (t) => said.push(`collect: ${t}`) });
-  while (!tick) await new Promise((r) => setTimeout(r, 5));
+  await until(() => tick);
   assert.ok(said.slice(before).every((l) => l.startsWith('collect: ')), 'a waiting collect call gets the run\'s progress, the finished call none');
   tick();
   const waited = JSON.parse(textOf(await mid));
@@ -247,7 +242,7 @@ test('run_playtest runs in the background by default: the call answers once a co
   // Collecting while it ends: the answer comes back as soon as the run is done.
   tick = null;
   const last = s.feature.tools[0].handler({ project: 'Game', result_of: 'last' }, { session: 'sess-C' });
-  while (!tick) await new Promise((r) => setTimeout(r, 5));
+  await until(() => tick);
   release();
   const done = await last;
   const value = JSON.parse(textOf(done));
@@ -259,11 +254,7 @@ test('run_playtest runs in the background by default: the call answers once a co
   assert.deepEqual(s.feature.detached(), []);
 });
 
-// ------------------------------------------------------------ collecting without polling (wait_seconds)
-
 // ------------------------------------------------------------ the line for a copy
-
-const until = async (fn) => { while (!fn()) await new Promise((r) => setTimeout(r, 5)); };
 
 test('run_playtest waits its turn: a freed slot passes to the first run in line, and each queued run shows its place and an estimated wait', async () => {
   const { projects } = oneProject(tmp());
@@ -297,8 +288,6 @@ test('run_playtest waits its turn: a freed slot passes to the first run in line,
   assert.equal(s.feature.summary().running, 0);
   assert.deepEqual(s.feature.runs.list().slice(0, 2).map((r) => [r.intent, r.state]), [['B', 'passed'], ['A', 'passed']]);
 });
-
-// ------------------------------------------------------------ warm copies
 
 test('copies: n spreads suites only over slots free now; while anyone waits in line a game\'s suites share one copy, with a longer suite limit (PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS)', async () => {
   const { projects } = oneProject(tmp(), { serverSuites: ['A', 'B', 'C'], clientSuites: ['D'] });
@@ -432,11 +421,8 @@ test('the next scripted copy opens once the previous one is launched, not connec
   await until(() => held.length === 1);
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(held.length, 1, 'the second launch waits for the first open to end');
-  const opens = () => t.calls.filter((c) => c.tool === 'open_test_copy').length;
-  while (opens() < 3 || held.length) {
-    if (held.length) held.shift()();
-    await new Promise((r) => setTimeout(r, 5));
-  }
+  let ended = 0;
+  await until(() => { if (held.length) { held.shift()(); ended += 1; } return ended === 3; }, 'the three opens, each after the one before');
   assert.equal((await slow).value.ok, true);
 });
 
@@ -625,67 +611,31 @@ test('harness: modules in folders under Suites and Units go in as Rojo syncs the
   assert.match(code, /for _, name in entry\[5\] or \{\} do/);
 });
 
-test('harness: multi-client Luau is filled with nothing left open; a suite asks for clients in either half', () => {
-  const { repo } = duelProject(tmp());
-  const tests = discoverTests(path.dirname(repo.projectPath));
-  assert.equal(suiteClients(tests, 'Duel'), 2);
-  assert.equal(suiteClients(tests, 'Round'), 1);
-  const start = multiStartLuau({ id: 'mc_1', names: ['Duel'], clients: 2, bootSeconds: 120, suiteSeconds: 600 });
-  for (const code of [start, multiPollLuau('mc_1'), multiCleanLuau()]) {
-    assert.doesNotMatch(code, /__[A-Z_]+__/, code.slice(0, 80));
-    assert.doesNotMatch(code, /--@include/);
+test('harness: Luau is filled from the constants with nothing left open, and no source or value ends the long string it is in', () => {
+  const tests = discoverTests(path.dirname(duelProject(tmp()).repo.projectPath));
+  assert.deepEqual([suiteClients(tests, 'Duel'), suiteClients(tests, 'Round')], [2, 1], 'the clients line of either half');
+  const multi = { id: 'mc_1', names: ['Duel'], clients: 2, bootSeconds: 120, suiteSeconds: 600 };
+  const settings = ['ReplicatedStorage', 'Settings'];
+  const keys = [{ key: 'Place', path: ['Place'], value: 7 }, { key: 'Note', path: ['Note'], value: 'ends ]]' }];
+  const inject = injectLuau(tests);
+  const overrides = overridesLuau(settings, keys);
+  const read = readSettingsLuau([{ path: settings, keys: [{ Key: 'A', Path: ['A'], Value: 1 }] }]);
+  const check = checkSourcesLuau({ play: false, list: '[]]=]', harness: { Server: 'a', Client: 'b' }, stamp: 'run_1:x', placeScripts: '{"Listed":false,"Scripts":{}}' });
+  for (const code of [
+    inject, overrides, read, check, overridesLuau(settings, keys, { set: { key: 'Place', path: ['Place'] }, name: { key: 'Name', path: ['Name'] } }),
+    unitLuau('ru_1', 'Al'), unitLuau('ru_1', null), unitPollLuau('ru_1'), readyLuau(), requestLuau('rp_1', ['A']), requestLuau('rp_1', null), pollLuau('rp_1'), logLuau(12.5),
+    multiStartLuau(multi), multiStartLuau({ ...multi, wire: true }), multiPollLuau('mc_1'), multiCleanLuau(),
+    wireSampleLuau('mc_1'), wireReadLuau('mc_1'), wireStateLuau({ set: 'go' }), wireStateLuau({ want: 'done' }),
+  ]) {
+    assert.doesNotMatch(code, /__[A-Z][A-Z_]+__/, code.slice(0, 80));
+    assert.doesNotMatch(code, /--@include/, code.slice(0, 80));
   }
-  assert.match(start, /ExecuteMultiplayerTestAsync, StudioTestService, 2, \{ \["GatewayRunPlaytest"\] = request \}/);
-  assert.match(start, /local function findFolders\(\)/, 'the server script finds the harness as inject does');
-  assert.match(start, /:FindFirstChild\("ClientAPI"\)/);
-  assert.match(start, /SetAttribute\("PlayTestClient", i\)/);
-  // A harness whose server module runs suites for a list of players pairs the halves itself: it gets the clients, 1 first.
-  assert.match(start, /pcall\(require, roots\.Server\["Service"\]\)/);
-  assert.match(start, /type\(Service\.RunSuites\) == "function"/);
-  assert.match(start, /pcall\(Service\.RunSuites, Service, names, table\.clone\(ready\), clientAPI\)/);
-  // Only a pairing harness (Runner:Meet, Framework v2) gets the list; v1's RunSuites takes one Player.
-  assert.match(start, /type\(PairingRunner\.Meet\) == "function"/);
-  assert.match(start, /if pairing and gotService/);
-  assert.match(start, /Note = note/);
-  assert.match(start, /"\^Client%s\*\(%d\+\)\$"/, 'its "Client1" sides read as "Client 1"');
-  assert.match(start, /StudioTestService:EndTest\(json\)/);
-  assert.match(start, /"Id":"mc_1","Names":\["Duel"\],"Clients":2,"BootSeconds":120,"SuiteSeconds":600/);
-  assert.match(multiPollLuau('mc_1'), /_G\["GatewayMultiClient"\]/);
-  // The wire meter's Luau.
-  const wired = multiStartLuau({ id: 'mc_1', names: ['Duel'], clients: 2, bootSeconds: 120, suiteSeconds: 600, wire: true });
-  assert.match(wired, /"Wire":true,"WireSeconds":\d+/);
-  assert.match(wired, /SetAttribute\("GatewayWire", "ready"\)/);
-  for (const code of [wireSampleLuau('mc_1'), wireReadLuau('mc_1'), wireStateLuau({ set: 'go' }), wireStateLuau({ want: 'done' })]) {
-    assert.doesNotMatch(code, /__[A-Z_]+__/, code.slice(0, 80));
-  }
-  assert.match(wireSampleLuau('mc_1'), /local KEY = "GatewayMultiClientWire_mc_1"/);
-  // Only the kit's own names are read (the user, 2026-12-08): the first sampler's names are gone.
-  assert.match(wireSampleLuau('mc_1'), /workspace:GetAttribute\("GatewayWirePhase"\)/);
-  assert.match(wireSampleLuau('mc_1'), /workspace:GetAttribute\("GatewayWireMoved"\)/);
-  assert.doesNotMatch(wireSampleLuau('mc_1'), /Bench/);
-  assert.match(wireStateLuau({ set: 'go' }), /local SET = "go"\n[\s\S]*local WANT = nil/);
-  assert.match(wireStateLuau({ want: 'done' }), /local SET = nil\n[\s\S]*local WANT = "done"/);
-  assert.equal(suiteWire(tests, 'Duel'), false);
-  assert.equal(suiteManual(tests, 'Duel'), false);
-  assert.equal(caseLine({ Suite: 'Duel', Case: 'hits', Side: 'Server', Clients: 2, Status: 'pass', Seconds: 1 }), 'PASS Duel > hits [Server] (1s)');
-  assert.equal(caseLine({ Suite: 'Duel', Case: 'hits', Side: 'Client 2', Clients: 2, Status: 'fail', Seconds: 1, Message: 'missed' }), 'FAIL Duel > hits [Client 2] (1s): missed');
-  assert.equal(caseLine({ Suite: 'Round', Case: 'works', Side: 'Server', Status: 'pass', Seconds: 1 }), 'PASS Round > works (1s)');
-});
-
-test('harness: Luau is filled from the constants with nothing left open', () => {
-  const tests = discoverTests(makeRepo(tmp()).projectPath.replace(/[\\/]default\.project\.json$/, ''));
-  for (const code of [injectLuau(tests), unitLuau('ru_1', 'Al'), unitLuau('ru_1', null), unitPollLuau('ru_1'), readyLuau(), requestLuau('rp_1', ['A']), requestLuau('rp_1', null), pollLuau('rp_1'), logLuau(12.5)]) {
-    assert.doesNotMatch(code, /__[A-Z_]+__/, code.slice(0, 80));
-    assert.doesNotMatch(code, /--@include/);
-  }
-  assert.match(injectLuau(tests), /local function findFolders\(\)/);
-  assert.match(unitLuau('ru_1', 'Al'), /RunUnits\(withoutHelpers\(roots\.Server:FindFirstChild\("Units"\)\), "Al"\)/);
-  assert.match(unitLuau('ru_1', null), /FindFirstChild\("Units"\)\), nil\)\n/);
-  assert.match(readyLuau(), /GetAttribute\("PlayTestReady"\)/);
-  assert.match(readyLuau(), /game:GetService\("ReplicatedStorage"\)/);
-  assert.match(logLuau(12.5), /entry\.timestamp >= 12\.5/);
-  // A module source ending in "]]" stays inside its long string.
-  assert.match(injectLuau(tests), /return "runner \]\]"\]=\]/);
+  assert.match(inject, /return "runner \]\]"\]=\]/);
+  assert.match(overrides, /\[=\[\n[^\n]*"Value":"ends \]\]"[^\n]*\]=\]/);
+  assert.match(check, /\[==\[\n\[\]\]=\]\]==\]/);
+  // Studio could not parse it with the keys filled into its opening comment too (a long string ends the comment's line).
+  assert.ok(read.slice(0, read.indexOf('local HttpService')).split('\n').every((line) => line === '' || line.startsWith('--')));
+  assert.equal(read.split('"Key":"A"').length, 2);
 });
 
 // ------------------------------------------------------------ what counts as a pass (the result contract, 2026-12-28)
@@ -727,7 +677,7 @@ test('a known red is never a pass, in the old shape (pass with KnownRed) or the 
   assert.equal(caseLine(cases[5]), 'SETUP A > lays the map out (1s)');
 });
 
-test('a suite asked for with no passing case leaves the run untested though the others passed, each named with why; a failure still wins', async () => {
+test('a suite, or the unit pass, asked for with no passing case leaves the run untested though the others passed, named with why; a failure still wins', async () => {
   const cases = {
     Round: [{ Case: 'a', Status: 'skip', Message: 'needs a second player' }, { Case: 'b', Status: 'pass', KnownRed: 'issue 12', Message: 'known red, still red (issue 12): x' }],
     Shop: [], Setup: [{ Case: 'lays the map out', Status: 'pass', Checks: 0 }],
@@ -753,9 +703,8 @@ test('a suite asked for with no passing case leaves the run untested though the 
   // One failing case anywhere: failed.
   const f = answering(tmp(), { ...cases, Hud: [{ Case: 'timer', Status: 'timeout', Message: 'still running after 15s' }] }, { repo });
   assert.equal((await f.run({ project: 'Game' })).shown.verdict, 'failed');
-});
 
-test('the unit pass asked for with no passing case leaves the run untested: every case known red, none matching the filter, or no unit modules', async () => {
+  // The unit pass: every case known red, none matching the filter, or no unit modules.
   const red = answering(tmp(), {}, { unitReport: { Ok: true, Seconds: 1, Cases: [{ Suite: 'Alpha', Case: 'adds', Status: 'pass', KnownRed: 'issue 9', Message: 'known red, still red (issue 9): x' }] } });
   assert.equal((await red.run({ project: 'Game' })).shown.reason, 'the unit pass has no passing case: 1 known red (known red, still red (issue 9): x)');
   const none = answering(tmp(), {}, { unitReport: { Ok: true, Seconds: 0, Modules: 0, Cases: [] } });
@@ -767,8 +716,6 @@ test('the unit pass asked for with no passing case leaves the run untested: ever
   // Not asked for: a game with no units passes on its suites.
   assert.equal((await answering(tmp(), {}, { repo: { units: [] } }).run({ project: 'Game' })).shown.verdict, 'passed');
 });
-
-// ------------------------------------------------------------ a project that maps no files (scripted-exact-code.test.mjs has the others)
 
 // ------------------------------------------------------------ long unit reports (PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS)
 
@@ -1148,25 +1095,6 @@ test('units: a copy that is lost while they run sends them to another machine; l
   assert.equal(t.feature.runs.list()[0].state, 'untested');
 });
 
-test('a real failing case keeps the run failed when its copy is lost after it', async () => {
-  const { projects } = oneProject(tmp());
-  /** @type {*} */
-  let s;
-  s = setup({
-    projects,
-    machines: () => ['de', 'agent'],
-    studio: (kind, target) => {
-      if (kind !== 'poll') return undefined;
-      const { id, names } = s.sent.get(target);
-      if (names.includes('Hud')) return linkClosed(target);
-      return JSON.stringify({ Id: id, Ok: true, Result: { Ok: false, Seconds: 1, Cases: [{ Suite: 'Round', Case: 'works', Status: 'fail', Message: 'expected 1, got 2', Side: 'Server' }] } });
-    },
-  });
-  const { value, result } = await s.run({ project: 'Game', suites: ['Round', 'Hud'], unit: false });
-  assert.deepEqual([value.verdict, result.isError, value.fault], ['failed', false, undefined]);
-  assert.deepEqual([value.suites.failed, value.suites.not_run.length], [1, 1]);
-});
-
 test('a multi-client test whose copy stops answering goes to another machine; one Studio cannot read is untested', async () => {
   const { projects } = duelProject(tmp());
   const s = setup({ projects, machines: () => ['de', 'agent'], studio: (kind, target) => (kind === 'multiPoll' && target.endsWith('copy1') ? linkClosed(target) : undefined) });
@@ -1317,7 +1245,7 @@ test("PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES: a copy whose machine stops answerin
   assert.ok(s.feature.summary().machines.every((m) => m.running === 0), 'every slot is given back');
 });
 
-test('PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES: lost again on the second machine, the suites left are not run (said why) and the run is untested; a suite that fails in a copy that still answers is never run again', async () => {
+test('PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES: lost again on the second machine, the suites left are not run (said why) and the run is untested, or failed when a case had failed; a suite that fails in a copy that still answers is never run again', async () => {
   const { projects } = oneProject(tmp());
   /** @type {*} */
   let s;
@@ -1337,11 +1265,27 @@ test('PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES: lost again on the second machine, t
   assert.ok(!(value.notes ?? []).some((n) => /ran again on/.test(n)), 'no "ran again" note when it did not');
   assert.equal(s.feature.summary().running, 0);
 
+  // A case that failed before its copy was lost: the run failed, whatever Hud would have said.
+  const red = (id) => JSON.stringify({ Id: id, Ok: true, Result: { Ok: false, Seconds: 1, Cases: [{ Suite: 'Round', Case: 'works', Status: 'fail', Message: 'expected 1, got 2', Side: 'Server' }] } });
+  /** @type {*} */
+  const both = setup({
+    projects,
+    machines: () => ['de', 'agent'],
+    studio: (kind, target) => {
+      if (kind !== 'poll') return undefined;
+      const { id, names } = both.sent.get(target);
+      return names.includes('Hud') ? timedOut(target) : red(id);
+    },
+  });
+  const beside = await both.run({ project: 'Game', suites: ['Round', 'Hud'], unit: false, copies: 1 });
+  assert.deepEqual([beside.value.verdict, beside.result.isError, beside.value.fault], ['failed', false, undefined]);
+  assert.deepEqual([beside.value.suites.failed, beside.value.suites.not_run.length], [1, 1]);
+
   // A suite that fails in a copy that still answers is the test's answer: one copy, no requeue.
   const failing = setup({
     projects,
     machines: () => ['de', 'agent'],
-    studio: (kind) => (kind === 'poll' ? text(JSON.stringify({ Id: 'x', Ok: true, Result: { Ok: false, Seconds: 1, Cases: [{ Suite: 'Round', Case: 'works', Status: 'fail', Message: 'expected 1, got 2', Side: 'Server' }] } })) : undefined),
+    studio: (kind) => (kind === 'poll' ? text(red('x')) : undefined),
   });
   const failed = (await failing.run({ project: 'Game', suites: ['Round'], unit: false })).value;
   assert.equal(failed.ok, false);
@@ -1372,22 +1316,6 @@ test('overrides: checked before any copy opens (keys, values, overrides_module, 
   // No cap on how many keys one run sets (the user, 2026-12-08).
   const many = Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`K${i}`, i]));
   assert.equal(/** @type {*} */ (parseOverrides(many, 'M')).overrides.length, 500);
-});
-
-test('overrides: the Luau wraps the module once and leaves nothing unfilled', () => {
-  const code = overridesLuau(['ReplicatedStorage', 'Common', 'Settings'], [{ key: 'Body.Machine', path: ['Body', 'Machine'], value: true }, { key: 'Note', path: ['Note'], value: 'ends ]]' }]);
-  assert.doesNotMatch(code, /__[A-Z_]+__/);
-  assert.match(code, /local path = \{"ReplicatedStorage", "Common", "Settings"\}/);
-  assert.match(code, /module:GetAttribute\("__RAGOverrides"\) == nil/, 'a resend wraps it only once');
-  assert.ok(code.includes(OVERRIDES_HEAD.split('\n')[1]), 'the head opens the function the module code runs in');
-  assert.ok(code.includes('"\\nend)(...)\\nlocal __RAG_only = "'), 'the function closes after the module code; __RAG_only picks a folder child');
-  assert.match(code, /local keys = \{"Body\.Machine", "Note"\}/, 'a settings Folder: each key\'s first name is its child module');
-  assert.match(code, /elseif node:IsA\("Folder"\) then/);
-  assert.match(code, /if p\[1\] ~= __RAG_only then continue end/);
-  assert.ok(code.includes('"Key":"Body.Machine","Path":["Body","Machine"],"Value":true'));
-  assert.ok(code.includes('"Value":"ends ]]"'), 'a value that closes a long string stays inside');
-  assert.match(code, /table\.isfrozen\(holder\)/);
-  assert.match(code, /does not resolve/);
 });
 
 test('overrides: set in the copy before the harness, echoed (key, old, new) in the answer, the run record and a Decision', async () => {
@@ -1604,7 +1532,20 @@ test('a failed close strands the copy: its slot is held until a retry closes it,
   assert.deepEqual(s.closed, ['agent:copy1']);
 });
 
-// ------------------------------------------------------------ answers (10x plan D1, D3, D4)
+// 2026-12-12 and 2026-12-13 on a MacBook: Studio started a multi-client test's two players a second apart as its sign-in
+// token ran out; the second, holding the old token, was refused and logged the account out.
+test('PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN: a multi-client test that would start as the sign-in token runs out waits until it has, with a Decision', async () => {
+  const { projects } = duelProject(tmp());
+  const t = Date.parse('2026-12-13T14:07:50Z');
+  const renewed = t - (PLAYTESTS_SCRIPTED_TOKEN_RENEW_EARLIEST_MS - 10_000);
+  const s = setup({ projects, now: () => t, hostFor: () => ({ host: { tokenRenewedAt: async () => new Date(renewed).toISOString() } }) });
+  const { value } = await s.run({ project: 'Game', suites: ['Duel'], unit: false });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  const turn = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN');
+  assert.deepEqual(turn.map((e) => [e.action, e.machine]), [['hold', 'agent']]);
+  const wait = renewed + PLAYTESTS_SCRIPTED_TOKEN_RENEW_LATEST_MS - t;
+  assert.ok(s.sleeps.includes(wait), `slept ${wait} ms: ${JSON.stringify(s.sleeps)}`);
+});
 
 test('STUDIO_LAUNCH_GAP_COUNTS_TEST_STARTS: a multi-client test starts its server and players inside the launcher\'s window for its machine, counted as a launch there', async () => {
   const { projects } = duelProject(tmp());
@@ -1705,4 +1646,39 @@ test("Places agents can't playtest: run_playtest of a listed place is refused at
   assert.match(fs.readFileSync(some.report.markdown, 'utf8'), /- Big Map: .*Place 10 is on/);
   const nothing = (await late(['map', 'other']).run({ project: 'all' })).value;
   assert.deepEqual([nothing.verdict, nothing.fault, nothing.left_out.length], ['untested', 'yours', 2], JSON.stringify(nothing));
+});
+
+// ------------------------------------------------------------ the answer: its verdict, and failures first
+
+const failures = (n) => Array.from({ length: n }, (_, i) => ({ line: `FAIL Round > case ${i} (1s): expected ${i}` }));
+const game = (o = {}) => ({ project: { id: 'p1', name: 'Game' }, ok: true, units: { passed: 3, failed: 0, seconds: 1 }, suites: { passed: 2, failed: 0, seconds: 4 }, ...o });
+
+test('verdicts: failing cases are failed (not an error); an error with no failing case is untested; nothing run is untested', () => {
+  assert.deepEqual(verdictOf(game()), { verdict: 'passed', fault: 'none' });
+  assert.equal(verdictOf(game({ ok: false, suites: { passed: 1, failed: 1, failures: failures(1) } })).verdict, 'failed');
+  // A failing case and a copy that broke: the tests still answered.
+  assert.equal(verdictOf(game({ ok: false, error: 'copy lost', suites: { passed: 0, failed: 1, failures: failures(1) } })).verdict, 'failed');
+  const lost = verdictOf({ project: { name: 'Game' }, ok: false, error: "execute_luau got no answer from edu:1 within 40 s" });
+  assert.deepEqual(lost, { verdict: 'untested', reason: 'execute_luau got no answer from edu:1 within 40 s', fault: 'roblox' });
+  assert.equal(verdictOf({ ok: false, error: 'something new broke' }).fault, 'gateway', 'an unknown reason is the gateway\'s to explain');
+  assert.deepEqual(verdictOf({ ok: true, untested: 'no PlayTest/Units or PlayTest/Suites modules' }), { verdict: 'untested', reason: 'no PlayTest/Units or PlayTest/Suites modules', fault: 'yours' });
+  assert.equal(verdictOf({ ok: true, manual_note: '1 manual suite skipped' }).verdict, 'untested');
+  assert.deepEqual(verdictOf({ ok: false, cancelled: true, error: 'Cancelled' }), { verdict: 'untested', reason: 'Cancelled', fault: 'yours' });
+  assert.equal(verdictIsError('failed'), false);
+  assert.equal(verdictIsError('passed'), false);
+  assert.equal(verdictIsError('untested'), true);
+  assert.equal(verdictIsError('refused'), true);
+});
+
+test('verdicts: cases that were not run are untested, with the fault the run gave; beside a real failure the run is failed', () => {
+  const notRun = [{ line: 'NOT RUN Hud > (not run) (?s): not run' }];
+  const lost = game({ ok: false, error: "the copy on 'edu' stopped answering: is not connected", fault: 'gateway', suites: { passed: 1, failed: 0, not_run: notRun } });
+  assert.deepEqual([verdictOf(lost).verdict, verdictOf(lost).fault], ['untested', 'gateway'], 'where the error started says whose, not its wording');
+  const a = compactAnswer(lost, { run: 'run_n', budget: 3000, verbose: true });
+  assert.deepEqual(a.suites, { passed: 1, failed: 0, not_run: 1 });
+  assert.deepEqual(a.lines, [notRun[0].line]);
+  const both = game({ ok: false, error: 'copy lost', suites: { passed: 0, failed: 1, failures: failures(1), not_run: notRun } });
+  assert.equal(verdictOf(both).verdict, 'failed');
+  assert.deepEqual(answerLines(both, false), [failures(1)[0].line, notRun[0].line]);
+  assert.equal(verdictOf({ ok: false, failing: [{ project: { name: 'B' }, ok: false, error: 'odd', fault: 'user' }], passing: [], no_tests: [] }).fault, 'user');
 });

@@ -1,7 +1,9 @@
 // A run's frozen code (src/features/scripted/sources.js): what the project uses is copied once into the run's own
 // folder, links as real files, and nothing changes there afterwards. A folder that changes while it is copied is copied
 // again until one look finds nothing new; one that never stands still, names a file that is not there or would take more
-// disk than is set ends the run untested. Only temp folders are used.
+// disk than is set ends the run untested. Also the list of every script a run's copies must hold (scriptList.js), what is
+// made of a copy's answer about it (codeCheck.js wrongWith), and the project's list of place-only scripts. Only temp
+// folders are used.
 import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,6 +15,9 @@ import { Activity } from '../src/core/activity.js';
 import { createSources } from '../src/features/scripted/sources.js';
 import { diskLayer, sourceHash } from '../src/features/scripted/layers.js';
 import { discoverTests } from '../src/features/scripted/harness.js';
+import { createScriptList, emptyRoot, namesText } from '../src/features/scripted/scriptList.js';
+import { wrongWith } from '../src/features/scripted/codeCheck.js';
+import { placeScriptsFileOf, readPlaceScripts } from '../src/features/scripted/placeScripts.js';
 import { PLAYTESTS_SCRIPTED_EXPORT_LATE_PAUSE_MS, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN } from '../src/constants/playtests.js';
 
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-sources-')));
@@ -171,4 +176,61 @@ test('freeze: every file is read back from the export; one that is not what was 
   const bad = await w.sources.freeze({ id: 'run_2', project });
   await assert.rejects(bad.whole, (e) => e.fault === 'gateway' && /src\/Client\/Hud\.lua in the run's frozen code is not what was read/.test(e.message));
   await bad.drop();
+});
+
+const module = (name, source, className = 'ModuleScript') => ({ name, className, keeps: false, hash: sourceHash(source), children: [] });
+const folder = (name, children, keeps = false) => ({ name, className: 'Folder', keeps, hash: null, children });
+const service = (name, children, className = name) => ({ name, className, keeps: true, hash: null, children });
+const gameTree = (...children) => ({ ...service('game', children, 'DataModel') });
+const tests = {
+  harness: { Service: 'service', Controller: 'controller', Runner: 'runner' },
+  units: [{ name: 'Math', source: 'math' }], serverSuites: [{ name: 'Round', source: 'round' }], clientSuites: [{ name: 'Hud', source: 'hud' }], inner: [],
+};
+const mapped = () => gameTree(
+  service('ServerStorage', [folder('PlayTest', [module('Service', 'service'), folder('Units', [module('Math', 'math')]), folder('Suites', [module('Round', 'round')])])]),
+  service('ReplicatedStorage', [folder('PlayTest', [module('Controller', 'controller'), module('Runner', 'runner'), folder('Suites', [module('Hud', 'hud')])])]),
+);
+const none = { Count: 0, Names: [] };
+const checked = (more) => ({ Ok: true, Total: 1, Matched: 1, Stamp: 's', Different: none, Unreadable: none, Extra: none, Missing: none, Away: {}, PlaceOnly: none, Unlisted: none, NotThere: none, Seconds: 0.1, ...more });
+
+test('hasTests: only when the project maps the harness and every test, exactly as they are in the run\'s code', () => {
+  const list = createScriptList({ root: mapped() });
+  assert.equal(list.hasTests(tests), true);
+  assert.deepEqual(list.harness(), { Server: ['ServerStorage', 'PlayTest'], Client: ['ReplicatedStorage', 'PlayTest'] });
+  const differs = (change) => { const root = mapped(); change(root); return createScriptList({ root }).hasTests(tests); };
+  assert.equal(differs((r) => { r.children[0].children[0].children[1].children[0].hash = sourceHash('other'); }), false, 'a unit with other code');
+  assert.equal(differs((r) => { r.children[1].children[0].children.pop(); }), false, 'a suite not mapped');
+  assert.equal(differs((r) => { r.children[0].children[0].children[2].keeps = true; }), false, 'a test folder the place may add to');
+  assert.equal(createScriptList({ root: emptyRoot() }).hasTests(tests), false);
+});
+
+test('wrongWith: in Edit every difference counts; in Play what is there must match and carry the mark', () => {
+  const list = createScriptList({ root: gameTree(service('ServerStorage', [module('A', 'a')])) });
+  const [gone, more] = [{ Count: 1, Names: ['ServerStorage\u0001A'] }, { Count: 12, Names: Array.from({ length: 10 }, (_, i) => `ServerStorage\u0001X${i}`) }];
+  assert.equal(wrongWith(list, checked({}), null), null);
+  assert.equal(wrongWith(list, checked({ Ok: false, Missing: gone }), null), '1 missing: ServerStorage.A');
+  assert.match(wrongWith(list, checked({ Ok: false, Extra: more }), null) ?? '', /^12 extra: ServerStorage\.X0, .*X9 and 2 more$/);
+  assert.equal(wrongWith(list, checked({ Missing: gone, Extra: more }), 's'), null, 'server-only code on a client, or a script the game made');
+  assert.equal(wrongWith(list, checked({ Ok: false, Different: gone }), 's'), '1 different: ServerStorage.A');
+  assert.equal(wrongWith(list, checked({ Ok: false, Unreadable: gone }), 's'), '1 unreadable: ServerStorage.A');
+  assert.equal(wrongWith(list, checked({ Stamp: 't' }), 's'), 'it does not come from the copy that was checked');
+  assert.equal(namesText(['a', 'b']), 'a, b');
+});
+
+test("a project's list of place-only scripts: beside its project file, by path and class, and a mistake in it is named", () => {
+  assert.equal(placeScriptsFileOf('/game/default.project.json'), '/game/default.place-scripts.json');
+  assert.equal(placeScriptsFileOf('/game/lobby.project.jsonc'), '/game/lobby.place-scripts.json');
+  const list = (value) => readPlaceScripts(typeof value === 'string' ? value : JSON.stringify(value), 'default.place-scripts.json');
+  assert.deepEqual(list({ scripts: [] }), { count: 0, scripts: {} }, 'an empty list allows none');
+  assert.deepEqual(list(`{ // the map's own
+    "scripts": [
+      { "path": "Workspace.Map.Door.Open", "class": "Script", "why": "came with the door" },
+      { "path": "Workspace.Map.Door.Open", "class": "Script", "count": 2 },
+      { "path": "Workspace.Map.Door.Open", "class": "ModuleScript" },
+    ] }`), { count: 4, scripts: { 'Workspace.Map.Door.Open\tScript': 3, 'Workspace.Map.Door.Open\tModuleScript': 1 } });
+  for (const [value, said] of [
+    ['{ "scripts": [', /default\.place-scripts\.json is not valid JSON/], [[], /"scripts"/], [{}, /"scripts"/],
+    [{ scripts: [{ path: 'Workspace.A', class: 'Script' }, { path: 'Workspace.B' }] }, /entry 2 .*"class"/], [{ scripts: [{ class: 'Script' }] }, /entry 1 .*"path"/], [{ scripts: ['Workspace.A'] }, /entry 1/],
+    [{ scripts: [{ path: 'Workspace.A', class: 'Script', count: 0 }] }, /entry 1 .*"count"/], [{ scripts: [{ path: 'Workspace.A', class: 'Script', count: 1.5 }] }, /entry 1 .*"count"/],
+  ]) assert.throws(() => list(value), (e) => { assert.match(e.message, said); assert.equal(e.fault, 'yours'); return true; }, JSON.stringify(value));
 });
