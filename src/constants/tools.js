@@ -626,7 +626,7 @@ export const TOOLS_ACCESS_POWERS = Object.freeze({
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: settings_update, settings_revert, settings_list
  */
-export const TOOLS_ACCESS_SETTINGS_NEVER = Object.freeze(['devices.can', 'devices.port', 'devices.allowLan', 'network.port', 'tools.disabled', 'machines.agentsMayFix', 'machines.hub', 'uploads.', 'screening.', 'studio.launch.placesAgentsCantOpen', 'playtests.placesAgentsCantPlaytest']);
+export const TOOLS_ACCESS_SETTINGS_NEVER = Object.freeze(['devices.can', 'devices.files.', 'devices.port', 'devices.allowLan', 'network.port', 'tools.disabled', 'machines.agentsMayFix', 'machines.hub', 'uploads.', 'screening.', 'studio.launch.placesAgentsCantOpen', 'playtests.placesAgentsCantPlaytest']);
 
 /**
  * How long a name people know an agent by may be (characters).

@@ -27,6 +27,16 @@ async function realOf(at) {
 }
 
 /**
+ * The code for an agent on another PC: a file that has sign-ins by its place or name stops the run, which names it.
+ * @param {Layer} layer @param {ReturnType<typeof import('../../devices/closedPlaces.js').createClosedPlaces>} places @param {string|null} own a folder that is the agent's own
+ * @returns {Layer}
+ */
+export const withoutSignIns = (layer, places, own) => ({
+  ...layer,
+  async read(files, take) { for (const { real } of files) if (!own || !isIn(own, real)) places.check(real); return layer.read(files, take); },
+});
+
+/**
  * @param {{closed: string, projectFile: string, sourceDir?: string|null, stagedDir?: string|null, asOnDisk: boolean, planOf: (layer: Layer, projectFile: string) => Promise<unknown>}} o
  *   closed: a folder never read, whatever links to it (the app's own data); asOnDisk: the run takes the project folder as it is, so
  *   what it leads to is what this disk leads to; planOf: sources.js's

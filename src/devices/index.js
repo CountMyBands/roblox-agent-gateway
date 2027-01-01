@@ -24,6 +24,7 @@ import { createReleaseHost } from './releaseHost.js';
 import { createBlenderHost } from './blenderHost.js';
 import { createCodeHost } from './codeHost.js';
 import { createFilesHost } from './filesHost.js';
+import { createShareHost } from './shareHost.js';
 import { errorText } from '../machines/backend.js';
 import { createEndLeftovers } from '../machines/leftoverStudioMcp.js';
 import { createLinkSnapshot } from '../machines/linkSnapshot.js';
@@ -37,7 +38,7 @@ import { DEVICES_LISTEN_RETRY_MS } from '../constants/devices.js';
  *   data folder: with it this machine hosts Rojo projects for the hub (rojoHost.js; its server logs in
  *   <dataDir>/logs/rojo), cloning with run (the app's process runner), and builds releases for the hub's npm run release
  *   (releaseHost.js; their output in <dataDir>/logs/release), runs its agents' Blender jobs (blenderHost.js) and opens
- *   the files its own agents name (filesHost.js), and freezes the code of projects here for test runs (codeHost.js).
+ *   the files its own agents name (filesHost.js), hands files to agents on other PCs (shareHost.js), and freezes the code of projects here for test runs (codeHost.js).
  *   restartApp: restarts this app, for an agent that may fix this machine (machines/repairHost.js).
  *   With run, the Studio MCP servers left over here are ended before its Studio link opens (machines/leftoverStudioMcp.js)
  */
@@ -47,7 +48,8 @@ export async function startDevice(o) {
   const releaseHost = o.releaseHost ?? (o.dataDir ? createReleaseHost({ dataDir: o.dataDir, log: (line) => log(`Release: ${line}`) }) : null);
   const blenderHost = o.blenderHost ?? (o.dataDir ? createBlenderHost({ dataDir: o.dataDir, log: (line, o) => { log(`Blender: ${line}`); if (o?.serious) client.reportError(line, o.serious); } }) : null);
   const filesHost = o.filesHost ?? (o.dataDir ? createFilesHost({ dataDir: o.dataDir }) : null);
-  const codeHost = o.codeHost ?? (o.dataDir && filesHost ? createCodeHost({ dataDir: o.dataDir, files: filesHost, log: (line) => log(`Code: ${line}`) }) : null);
+  const shareHost = o.shareHost ?? (o.dataDir ? createShareHost({ dataDir: o.dataDir }) : null);
+  const codeHost = o.codeHost ?? (o.dataDir && filesHost ? createCodeHost({ dataDir: o.dataDir, files: filesHost, share: shareHost, log: (line) => log(`Code: ${line}`) }) : null);
   const repairHost = o.repairHost ?? (o.dataDir && o.run ? createRepairHost({ dataDir: o.dataDir, run: o.run, restartApp: o.restartApp ?? null, log: (line) => log(`Fix: ${line}`) }) : null);
   /** The hub's gateway port as it last said (null: not yet). @type {number|null} */
   let hubPort = null;
@@ -59,6 +61,7 @@ export async function startDevice(o) {
     releaseHost,
     blenderHost,
     filesHost,
+    shareHost,
     codeHost,
     repairHost,
     endLeftovers: o.endLeftovers ?? (o.run ? createEndLeftovers({ run: o.run }) : null),
@@ -122,6 +125,7 @@ export async function startDevice(o) {
       await client.stop(why);
       codeHost?.close();
       filesHost?.close();
+      shareHost?.close();
     },
   };
 }

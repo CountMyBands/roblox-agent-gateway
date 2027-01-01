@@ -320,6 +320,7 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   lanAt?: () => string|null,
  *   routesWorkedFile?: string|null,
  *   hubPin?: () => string|null,
+ *   opened?: (machine: string) => void,
  *   hubTls?: () => Promise<import('../tls/hubCert.js').HubCert|null>,
  *   nextPort?: () => number|null,
  *   agentPort?: () => number|null,
@@ -335,6 +336,7 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *     agents' endpoint on it, so an agent's config reads the same on every machine; null: not said
  *   lanAt: this PC's LAN address for the LAN listener (default lanAddress(); tests pass a second loopback address)
  *   routesWorkedFile: where the routes each machine has reached the hub on are kept (DATA_DEVICE_ROUTES_FILE); null: in memory only
+ *   opened: an app connected, and can be asked from now on
  *   hubPin: the hub certificate's pin (tls/hubCert.js), sent in each welcome to a machine paired by code; null: none
  *   hubTls: the hub's certificate (tls/hubCert.js), served on the device port (DEVICES_LINK_TLS): on the LAN only TLS; null: the port stays off the LAN
  *   machines: the router's backends (read at call time); authorize: auth.callerOf (a device's Bearer token);
@@ -344,7 +346,7 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   tailscale: run: the process runner for the Tailscale CLI (only real entry points pass one; tests a fake);
  *   skip: why not to publish this run (a dev run beside v2), named in a Decision
  */
-export function createDeviceLink({ machines, activity, rules, authorize, pairing = () => null, agents = null, dashboard = () => null, tailscale = {}, tailnetHost = null, hub = { name: 'agent-gateway', version: '' }, timing = {}, now = Date.now, lanAt = () => lanAddress(), hubPin = () => null, hubTls = async () => null, nextPort = () => null, agentPort = () => null, routesWorkedFile = null, testsOn = () => [], updateChanged = () => {} }) {
+export function createDeviceLink({ machines, activity, rules, authorize, pairing = () => null, agents = null, dashboard = () => null, tailscale = {}, tailnetHost = null, hub = { name: 'agent-gateway', version: '' }, timing = {}, now = Date.now, lanAt = () => lanAddress(), hubPin = () => null, opened = () => {}, hubTls = async () => null, nextPort = () => null, agentPort = () => null, routesWorkedFile = null, testsOn = () => [], updateChanged = () => {} }) {
   const heartbeatMs = timing.heartbeatMs ?? DEVICES_HEARTBEAT_MS;
   const missed = timing.missedHeartbeats ?? DEVICES_MISSED_HEARTBEATS;
   const helloTimeoutMs = timing.helloTimeoutMs ?? DEVICES_HELLO_TIMEOUT_MS;
@@ -974,6 +976,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       backend.backoff = null;
       void backend.connect();
     }
+    opened(machine);
     // Its tunnels are set up again on this connection (the app's listeners went with the last one).
     for (const t of [...linkTunnels]) if (t.machine === machine) t.linkUp();
     return session;

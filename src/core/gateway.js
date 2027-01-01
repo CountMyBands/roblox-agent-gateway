@@ -212,6 +212,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   let apiRef = null;
   /** @type {import('../tls/hubCert.js').HubCertSource|null} the hub's certificate (encrypted LAN sync), made once the secret store exists */
   let hubCertRef = null;
+  /** @type {import('./callerFiles.js').CallerFiles|null} */
+  let callerFilesRef = null;
   /** The dashboard's API on the device port while the hub stops. @param {*} _req @param {import('express').Response} res */
   const stoppingApi = (_req, res) => { res.status(503).json({ error: 'Roblox Agent Gateway is restarting; try again in a moment.' }); }; // not-a-rule: HTTP status
   // Publishing on the tailnet changes this PC's Tailscale settings, so a dev
@@ -243,6 +245,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     hub: { name: 'agent-gateway', version: VERSION },
     // Each welcome carries the hub certificate's pin, so the app can check it against its pairing's (ROJO_LINKS_LAN_ENCRYPTED).
     hubPin: () => hubCertRef?.pin() ?? null,
+    // An app that connects hears first what of its files other PCs may have.
+    opened: (machine) => { callerFilesRef?.connected(machine); },
     // The device port serves TLS with the same certificate (DEVICES_LINK_TLS).
     hubTls: async () => (hubCertRef ? hubCertRef.ensure() : null),
     // A new devices.port applies at the next start; apps are told it now, only when the hub runs on the rule's port
@@ -561,6 +565,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       exports: rojo.exports,
       // Code on a paired PC, frozen by its app.
       devices,
+      // What of the hub's disk a run for an agent on another PC leaves out.
+      closedPlaces: () => callerFiles.closedPlaces(),
       // staged_dir's models: read as insert_instance reads a file, and brought into a run's copies as it does.
       models: transfer,
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
@@ -726,9 +732,10 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const settingsTools = createSettingsTools({ settings: () => settings, machines: () => [...router.backends.keys()], exampleMachine: () => String(router.hubName?.() ?? router.hub?.() ?? 'machine'), renamer: () => /** @type {*} */ (machineRegistryRef) });
   // Whose disk a path in an agent's call is on, and the files of agents on paired PCs (docs/EVERY-PC.md).
   const callerFiles = createCallerFiles({
-    rules, activity, router, devices, dataDir, uploads: { extensionsOf: U.service.extensionsOf, maxFiles: UPLOADS_BATCH_MAX_ITEMS },
+    rules, activity, router, devices, dataDir, projects: () => projects.list(), uploads: { extensionsOf: U.service.extensionsOf, maxFiles: UPLOADS_BATCH_MAX_ITEMS },
     inUse: (folder) => testCopies.copies.readsFrom(folder) || blender.readsFrom(folder) || scripted.readsFrom(folder),
   });
+  callerFilesRef = callerFiles;
   // callerFiles after the features: its first look for copies nothing needs comes once they know what they still do.
   const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, deviceTools, scripted, blender, deviceLoad, status, deviceHealth, settingsTools, agentTools, callerFiles];
   router.use({

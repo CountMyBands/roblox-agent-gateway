@@ -16,7 +16,7 @@ import { ROJO_LINKS_RENAMED } from '../constants/rojo.js';
 import { writeFileAtomic } from '../core/files.js';
 import { createLineLog } from '../core/lineLog.js';
 
-export const SCHEMA_VERSION = 15;
+export const SCHEMA_VERSION = 16;
 
 /**
  * @typedef {import('./registry.js').Values} Values
@@ -129,6 +129,8 @@ const MIGRATIONS = [
   notifyPerApp,
   // 14 -> 15: testCopies.keepStudioOpen is gone (prewarming removed: the user 2026-12-30). Its old value is dropped, not carried over.
   (f) => ({ ...dropRule(f, 'testCopies.keepStudioOpen'), schemaVersion: 15 }),
+  // 15 -> 16: devices.canReadOtherFiles is gone: reading needs no permission, and devices.files.noReading names what is off (the user 2027-01-01).
+  (f) => ({ ...dropRule(f, 'devices.canReadOtherFiles'), schemaVersion: 16 }),
 ];
 
 export class RuleStore {

@@ -219,15 +219,15 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
       source = made(match.file);
       bytes = fs.readFileSync(match.file);
     } else {
-      const from = files.where(given);
+      const from = files.where(given, { inPlace: true });
       if (from.machine === null) {
         source = path.resolve(from.path);
         if (!isInside(dir, source)) refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_SOURCE_MUST_BE_SAVED', action: 'refuse', summary: `Refused save_image: ${source} is not a saved image`, detail: { dir, source } });
         try { bytes = fs.readFileSync(source); } catch { return json({ ok: false, fault: 'yours', error: `no saved image at ${given}; images older than ${keepDays()} days are removed.` }, true); }
       } else {
-        const s = await files.stat(from.path);
+        const s = await files.stat(from);
         if (!path.posix.dirname(s.path.replaceAll('\\', '/')).endsWith(`/${DEVICES_FILES_RESULTS_FOLDER}/${IMAGES_FOLDER}`)) refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_SOURCE_MUST_BE_SAVED', action: 'refuse', summary: `Refused save_image: ${from.path} on '${files.device}' is not a saved image`, detail: { dir: `the results folder of the app on '${files.device}'`, source: from.path } });
-        bytes = await files.bytes(s.path, s);
+        bytes = await files.bytes(from, s);
       }
     }
     const to = files.where(args.destination, { write: true });
@@ -241,7 +241,7 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
       return json({ ok: true, path: destination, source, bytes: bytes.length });
     }
     const listed = /** @type {string[]} */ (rules.get('capture.saveImage.allowedFolders'));
-    const s = await files.stat(to.path, { missing: true, ...(listed.length ? { within: listed } : {}) });
+    const s = await files.stat(to, { missing: true, ...(listed.length ? { within: listed } : {}) });
     if (s.inside === false) refuse({ rule: 'capture.saveImage.allowedFolders', action: 'refuse', summary: `Refused save_image: ${to.path} on '${files.device}' is outside the folders it may write into`, detail: { path: to.path, folders: `${listed.join(', ')} (on '${files.device}')` } });
     if (s.kind !== 'none' && IMAGES_SAVE_IMAGE_OVERWRITE_NEEDS_FLAG && !overwrite) refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_OVERWRITE_NEEDS_FLAG', action: 'refuse', summary: `Refused save_image: ${to.path} already exists on '${files.device}'`, detail: { destination: to.path } });
     return json({ ok: true, path: await files.write(bytes, { path: to.path, overwrite, folders: true }), source, bytes: bytes.length });

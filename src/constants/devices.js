@@ -350,9 +350,23 @@ export const DEVICES_PERMISSIONS = Object.freeze([
   'devices.canChangeOtherModes',
   'devices.canChangeSettings',
   'devices.canManageMachines',
-  'devices.canReadOtherFiles',
   'devices.canWriteOtherFiles',
 ]);
+
+/**
+ * What one machine's agents may read on another (devices.files.*): which pairs are off, and what stays closed or is let through.
+ *
+ * Why: Each of these decides what leaves a PC, so only the hub changes them, as with the permissions (DEVICES_PERMISSIONS_FROM_HUB). Unpairing
+ * leaves them as they are: an empty list allows more, not less.
+ * v2: none: new in v3
+ * Learned from: the user, 2027-01-01: reading needs no permission, and only the hub decides
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Settings, POST /api/settings, POST /api/settings/revert, share.*
+ */
+export const DEVICES_FILE_SETTINGS = Object.freeze(['devices.files.noReading', 'devices.files.readAnyway', 'devices.files.closedFolders', 'devices.files.closedNames']);
+
+/** The settings only the hub changes, whatever a device was given. Applies to: Settings, POST /api/settings, POST /api/settings/revert */
+export const DEVICES_HUB_ONLY_SETTINGS = Object.freeze([...DEVICES_PERMISSIONS, ...DEVICES_FILE_SETTINGS]);
 
 /**
  * The permissions themselves (DEVICES_PERMISSIONS) are given and taken away by the hub alone, whatever a device was given.
@@ -1347,6 +1361,124 @@ export const DEVICES_FILES_OWN_DATA_TEXT = "'{path}' is in the gateway app's own
  */
 export const DEVICES_FILES_NETWORK_TEXT = "'{path}' is on another computer. Copy it to a disk of this PC first.";
 
+// ------------------------------------------------- files for agents on other PCs (devices/closedPlaces.js, shareHost.js)
+
+/**
+ * What a home folder holds that is programs' own data, by system. Whatever starts with a dot there counts too.
+ *
+ * Why: Browsers, Claude, Codex, gh and git keep their sign-ins there. Naming the places instead of the programs needs no list that gets old.
+ * Learned from: the user, 2027-01-01: reading between PCs needs no permission, so sign-ins have to stay home by themselves
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: share.*, files on the hub's disk for agents on other PCs, save_image on another PC
+ */
+export const DEVICES_SHARE_HOME_DATA = Object.freeze({ win32: Object.freeze(['AppData']), darwin: Object.freeze(['Library']) });
+
+/**
+ * The system's own folders, by system; %Name is what that variable of the system says.
+ *
+ * Why: Services keep their keys there.
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: as DEVICES_SHARE_HOME_DATA
+ */
+export const DEVICES_SHARE_SYSTEM_FOLDERS = Object.freeze({
+  win32: Object.freeze(['%ProgramData', '%SystemRoot']),
+  darwin: Object.freeze(['/Library', '/System', '/private', '/usr', '/bin', '/sbin', '/opt', '/cores', '/dev']),
+  other: Object.freeze(['/etc', '/var', '/usr', '/bin', '/sbin', '/opt', '/root', '/proc', '/sys', '/dev', '/run', '/boot']),
+});
+
+/**
+ * Folders that are closed to other PCs wherever they are.
+ *
+ * Why: A backup of a home folder has the same sign-ins in it, and a checkout's .git may hold the address and token it is fetched with.
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: as DEVICES_SHARE_HOME_DATA, and the code an app takes for an agent on another PC
+ */
+export const DEVICES_SHARE_CLOSED_FOLDER_NAMES = Object.freeze(['.git', '.ssh', '.aws', '.azure', '.gnupg', '.kube', '.docker']);
+
+/**
+ * Names of files that are closed to other PCs wherever they are; * is anything.
+ *
+ * Why: These are the names tools give to files with keys, tokens and cookies. devices.files.closedNames adds to them.
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: as DEVICES_SHARE_CLOSED_FOLDER_NAMES
+ */
+export const DEVICES_SHARE_CLOSED_NAMES = Object.freeze([
+  '.env', '.env.*', '*.env', 'id_rsa*', 'id_dsa*', 'id_ecdsa*', 'id_ed25519*', '*.pem', '*.key', '*.ppk', '*.pfx', '*.p12', '*.jks', '*.keystore', '*.kdbx',
+  '.netrc', '_netrc', '.npmrc', '.pypirc', '.pgpass', '.htpasswd', '.git-credentials', 'credentials*', '.credentials*', 'client_secret*', 'auth.json', 'cookies*', 'login data*', 'secrets.*',
+]);
+
+/**
+ * Files that DEVICES_SHARE_CLOSED_NAMES does not count for.
+ *
+ * Why: A game's Credentials.lua is a script, and cookies.png is a picture of cookies.
+ * Applies to: DEVICES_SHARE_CLOSED_NAMES
+ */
+export const DEVICES_SHARE_ORDINARY_EXTENSIONS = Object.freeze([
+  '.lua', '.luau', '.rbxl', '.rbxlx', '.rbxm', '.rbxmx', '.blend', '.fbx', '.gltf', '.glb', '.obj', '.png', '.jpg', '.jpeg', '.bmp', '.tga', '.mp3', '.ogg', '.wav', '.flac',
+]);
+
+/**
+ * The forms of keys and tokens a file is looked through for, as regular expressions.
+ *
+ * Why: A sign-in in a file with an ordinary name. Each has a beginning nothing else has, or stands behind the word token.
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: share.open, files on the hub's disk for agents on other PCs
+ */
+export const DEVICES_SHARE_SIGN_IN_FORMS = Object.freeze([
+  '-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY', 'PuTTY-User-Key-File-',
+  '_\\|WARNING:-DO-NOT-SHARE', // the Roblox cookie
+  '(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9]{36}', 'github_pat_[A-Za-z0-9_]{40}', 'glpat-[A-Za-z0-9_-]{20}',
+  '(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{20}', '(?<![A-Za-z0-9-])sk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{32}|[A-Za-z0-9]{32})',
+  '(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])', '[Aa][Ww][Ss]_[Ss][Ee][Cc][Rr][Ee][Tt]_[Aa][Cc][Cc][Ee][Ss][Ss]_[Kk][Ee][Yy]["\']?\\s{0,8}[:=]\\s{0,8}["\']?[A-Za-z0-9/+]{40}',
+  '(?<![A-Za-z0-9])xox[abeprs]-[A-Za-z0-9-]{20}', '(?<![A-Za-z0-9])AIza[A-Za-z0-9_-]{35}', '(?<![A-Za-z0-9])hf_[A-Za-z0-9]{30}', '(?<![A-Za-z0-9])npm_[A-Za-z0-9]{36}', 'tskey-[a-z]{2,12}-[A-Za-z0-9-]{16}',
+  'discord(?:app)?\\.com/api/webhooks/[0-9]{10,24}/[A-Za-z0-9_-]{40}',
+  '(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{16,2000}\\.eyJ[A-Za-z0-9_-]{16}', // a signed session
+  '(?:[Rr]efresh|[Aa]ccess|[Ii]d|[Aa]uth|[Ss]ession|[Bb]earer)[_-]?[Tt]oken["\']?\\s{0,8}[:=]\\s{0,8}["\'][^"\'\\s]{20}',
+]);
+
+/**
+ * Files that are not looked through (DEVICES_SHARE_SIGN_IN_FORMS).
+ *
+ * Why: A place or model file is a game's code: a made-up token in one of its tests would close the whole game.
+ * Applies to: share.open
+ */
+export const DEVICES_SHARE_NOT_LOOKED_THROUGH = Object.freeze(['.rbxl', '.rbxlx', '.rbxm', '.rbxmx']);
+
+/** What an agent is told about a file that no other PC may have. Applies to: share.*, gateway tools with a path on another PC */
+export const DEVICES_SHARE_REFUSED_TEXT = "'{path}' can't be used from another PC: {why}";
+
+/** The reason in DEVICES_SHARE_REFUSED_TEXT. It never says what was found. Applies to: DEVICES_SHARE_REFUSED_TEXT */
+export const DEVICES_SHARE_WHY_TEXT = Object.freeze({
+  data: "it is in the gateway's own data folder there, which is never opened for another PC.",
+  folder: 'the user closed that folder to other PCs.',
+  name: 'files of that name hold sign-ins. Leave it there, and tell the user if the task needs it.',
+  place: 'programs keep their own data and sign-ins in that folder. If the task needs it, ask the user to add its folder to "Folders other PCs may read anyway" for that PC in Settings on the hub.',
+  content: 'it has a sign-in in it. Leave it there, and tell the user if the task needs it.',
+});
+
+/** What an agent is told when the file is of another kind than its tool takes. Applies to: share.open */
+export const DEVICES_SHARE_KIND_TEXT = "'{path}' is not a file that can be used for this. It takes: {kinds}.";
+
+/** What the hub is told by an app that has not heard yet whose agents may read there. Applies to: share.* */
+export const DEVICES_SHARE_NO_LIST_TEXT = 'This PC has not heard from the hub yet which PCs may read its files. Try again.';
+
+/** What an agent is told when the user turned reading off for its PC and the one that has the file. Applies to: share.* */
+export const DEVICES_SHARE_OFF_TEXT = "Agents on '{from}' may not read files on this PC.";
+
+/** What an agent is told about a folder it named that has a closed file in it. Applies to: gateway tools with a folder on another PC */
+export const DEVICES_SHARE_IN_FOLDER_TEXT = "'{name}' in '{path}' on '{machine}' can't be used from another PC: files of that name or in that place hold sign-ins. Name the files you need instead of the whole folder.";
+
+/**
+ * The kinds of file an argument of a gateway tool takes, where the tool takes only some: nothing else is opened for it on another PC.
+ *
+ * Why: A path to a place file can't be used to read something else. The upload tools' own kinds are their limits (uploads.js).
+ * Applies to: gateway tools with a path on another PC
+ */
+export const DEVICES_SHARE_KINDS = Object.freeze({
+  place_file: Object.freeze(['.rbxl', '.rbxlx']),
+  blend_file: Object.freeze(['.blend', '.blend1']),
+});
+
 // ------------------------------------------------- a run's code on a paired PC (devices/codeHost.js, scripted/codeThere.js)
 
 /**
@@ -1385,7 +1517,7 @@ export const DEVICES_CODE_OUTSIDE_TEXT = "'{path}' is outside the project's fold
  * know. Both ends also refuse a name they do not know, so a forgotten count stops a run instead.
  * Applies to: code.start
  */
-export const DEVICES_CODE_FORMAT = 1;
+export const DEVICES_CODE_FORMAT = 2;
 
 /** What a run says when the app its code is on is newer than the hub. Applies to: run_playtest, open_test_copy, sync_test_copy */
 export const DEVICES_CODE_HUB_TOO_OLD_TEXT = "nothing was tested: the code is on '{machine}', and the Roblox Agent Gateway app there is newer than the one on the hub. Update the hub.";
@@ -1477,14 +1609,6 @@ export const DEVICES_FILES_OTHER_PC_TEXT = "'{path}' is on '{machine}', and file
  * Applies to: every path an agent on a paired PC gives
  */
 export const DEVICES_FILES_APP_TOO_OLD_TEXT = "'{path}' is on '{machine}', the PC this agent runs on, and the Roblox Agent Gateway app there is too old to read it. Update the app on that PC.";
-
-/**
- * What an agent on a paired PC is told about the hub's own data folder.
- *
- * Why: The hub's settings, history and pairings are kept there.
- * Applies to: every path with the hub's name before it
- */
-export const DEVICES_FILES_HUB_DATA_TEXT = "'{path}' is in the gateway's own data folder on '{machine}', which it never opens for another PC.";
 
 /**
  * What a result says when its files could not be brought to the caller's PC.

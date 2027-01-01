@@ -20,7 +20,7 @@ import { Activity } from '../src/core/activity.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { NETWORK_ADMIN_TOKEN_HEADER, NETWORK_DRAINING_HEADER, NETWORK_DRAINING_UPDATE } from '../src/constants/network.js';
 import {
-  DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_OWN_MACHINE_SETTINGS, DEVICES_PERMISSIONS,
+  DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_HUB_ONLY_SETTINGS, DEVICES_OWN_MACHINE_SETTINGS,
 } from '../src/constants/devices.js';
 import { closing, createGateway, startDevice } from './closing.mjs';
 import { MOCK, mockMachine, testDeps, patientFetch, tmpDir, waitFor } from './helpers.mjs';
@@ -432,7 +432,7 @@ test('the dashboard on the device port: a device reads the views, cannot change 
     // Its own playtests (DEVICES_OWN_MACHINE_SETTINGS): Playtests here and Test copies at once on its own machine only,
     // without canApprove; never another machine's, never another setting, never unlocking.
     const mine = await onDevicePort(gw, 'GET', '/api/settings', { token });
-    assert.deepEqual(mine.body.you, { hub: false, device: 'studio_imac', mayChange: [...DEVICES_OWN_MACHINE_SETTINGS], mayChangeOthers: {}, permissions: [], fromHub: [...DEVICES_PERMISSIONS] });
+    assert.deepEqual(mine.body.you, { hub: false, device: 'studio_imac', mayChange: [...DEVICES_OWN_MACHINE_SETTINGS], mayChangeOthers: {}, permissions: [], fromHub: [...DEVICES_HUB_ONLY_SETTINGS] });
     assert.deepEqual((await onDevicePort(gw, 'GET', '/api/devices-map', { token })).body.you, mine.body.you);
     const off = await onDevicePort(gw, 'POST', '/api/settings', { token, body: { rule: 'machines.mode', scope: 'machine', target: 'studio_imac', value: 'both' } });
     assert.equal(off.status, 200, off.text);

@@ -33,7 +33,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fill, textOf, errorText } from '../../core/text.js';
-import { givenPath, made } from '../../core/callAtWork.js';
+import { callerDevice, givenPath, made } from '../../core/callAtWork.js';
 import { faultFromText, faultOf, isFault } from '../../core/fault.js';
 import { readStore } from '../../core/files.js';
 import {
@@ -143,6 +143,7 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {(ms: number) => Promise<void>} [sleep]
  * @property {(fn: () => void, ms: number) => *} [every]  a repeating timer (tests' clock); default setInterval, unref'd
  * @property {() => string} [randomId]
+ * @property {() => ReturnType<typeof import('../../devices/closedPlaces.js').createClosedPlaces>} [closedPlaces]  what of the hub's disk is closed to agents on other PCs
  * @property {() => boolean} [updatePending]  an update waits to stop the app (the router's updateHold): runs still waiting for their first copy take none, and go on in the next gateway (PLAYTESTS_SCRIPTED_KEPT_FORMAT)
  * @property {(machine: string) => {host?: *, problem?: *}} [hostFor]  a machine's OS side (its Studio settings file: network)
  * @property {<T>(machine: string, task: () => Promise<T>, label?: string, o?: {starts?: boolean}) => Promise<T>} [quietWindow]  runs task while no
@@ -399,7 +400,9 @@ export function createFeature(ctx) {
   /** @type {ReturnType<typeof createSources>|null} */
   let madeSources = null;
   const there = deps.devices ? createCodeThere({ rules: ctx.rules, devices: deps.devices, now }) : null;
-  const sources = () => (madeSources ??= createSources({ rules: ctx.rules, activity, there, dataDir: ctx.dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-')), now, sleep, ...(deps.git ? { git: deps.git } : {}), ...(deps.models ? { readModelFile: (/** @type {string} */ file, /** @type {boolean|undefined} */ inside) => /** @type {NonNullable<Deps['models']>} */ (deps.models).readModelFile(file, inside) } : {}) }));
+  /** The PC of the agent that asks for code, when the code is on another one (null: the hub's own). @param {string|null} on @param {string|null} [device] */
+  const elsewhere = (on, device = callerDevice()) => { const at = device ?? router?.hub?.() ?? null; return at === (on ?? router?.hub?.() ?? null) ? null : at; };
+  const sources = () => (madeSources ??= createSources({ rules: ctx.rules, activity, there, ...(deps.closedPlaces ? { closedPlaces: deps.closedPlaces } : {}), dataDir: ctx.dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-')), now, sleep, ...(deps.git ? { git: deps.git } : {}), ...(deps.models ? { readModelFile: (/** @type {string} */ file, /** @type {boolean|undefined} */ inside) => /** @type {NonNullable<Deps['models']>} */ (deps.models).readModelFile(file, inside) } : {}) }));
   const codeCheck = createCodeCheck({
     luau, callFault, activity, now, sleep, listStudios: () => deps.studios?.list,
     lostError: (r) => (COPY_LOST.test(r.text) ? copyLostError(`the copy stopped answering the code check: ${r.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, [], [], callFault(r)) : null),
@@ -2851,7 +2854,7 @@ export function createFeature(ctx) {
       const placeThere = hostOf(project) !== null && args.place_file == null;
       const local = (kept && 'code' in kept) || placeThere ? null : placeFileFor({ project, asked: args.place_file, files });
       if (local && 'error' in local) throw Object.assign(new Error(local.error), { fault: 'yours' });
-      if (kept && 'code' in kept) { frozen = kept; callCtx.kept?.(id); } else frozen = await sources().freeze({ localPlace: local?.file ?? null, localPlaceAs: args.place_as ?? null, placeThere, earlier: kept?.atCall ?? null, onKept: () => callCtx.kept?.(id), id, project, on, inRepo: args.in_repo ?? null, began: () => callCtx.placed?.(), change: args.change ?? null, sourceDir: args.source_dir ?? null, stagedDir: args.staged_dir ?? null, stagedAs: args.staged_as ?? null, stagedInside: args.staged_inside, ref: args.ref ?? null, linkedRefs: args.linked_refs ?? null, halt: halted, say: callCtx.progress, line: held });
+      if (kept && 'code' in kept) { frozen = kept; callCtx.kept?.(id); } else frozen = await sources().freeze({ localPlace: local?.file ?? null, localPlaceAs: args.place_as ?? null, placeThere, earlier: kept?.atCall ?? null, onKept: () => callCtx.kept?.(id), id, project, on, inRepo: args.in_repo ?? null, began: () => callCtx.placed?.(), change: args.change ?? null, sourceDir: args.source_dir ?? null, stagedDir: args.staged_dir ?? null, stagedAs: args.staged_as ?? null, stagedInside: args.staged_inside, askedFrom: elsewhere(on, args.asked_from ?? null), ref: args.ref ?? null, linkedRefs: args.linked_refs ?? null, halt: halted, say: callCtx.progress, line: held });
       // Neither its code nor what the folder held at the call was on the disk yet when the gateway stopped.
       if (callCtx.resumed && !kept) frozen.code.changed_since_call = fill(PLAYTESTS_SCRIPTED_CALL_CODE_UNKNOWN_TEXT, { time: clockOf(frozen.code.taken_at) });
       placeTaken.add(id);
@@ -3431,7 +3434,7 @@ export function createFeature(ctx) {
     const on = hostOf(project);
     if (on && !from) {
       // Its tests are on another PC: the whole of its code is taken from there as it is now, for these files of it.
-      const frozen = await sources().freeze({ id: `copy_${crypto.randomUUID()}`, project, on });
+      const frozen = await sources().freeze({ id: `copy_${crypto.randomUUID()}`, project, on, askedFrom: elsewhere(on) });
       try { return await injectHarness(projectRef, target, frozen.repoDir, `The harness and tests were written in from '${on}'; the game code is the copy's.`); } finally { await frozen.drop(); }
     }
     const repoDir = from ?? path.dirname(project.projectPath);
@@ -3459,7 +3462,7 @@ export function createFeature(ctx) {
     const { project } = found;
     const id = `copy_${crypto.randomUUID()}`;
     const on = hostOf(project);
-    const frozen = await sources().freeze({ id, project, on, ref, linkedRefs });
+    const frozen = await sources().freeze({ id, project, on, askedFrom: elsewhere(on), ref, linkedRefs });
     try {
       if (!frozen.mapsFiles) throw Object.assign(new Error(`${project.name}'s project file maps no files at ${ref}, so there is no code to put in a copy`), { fault: 'yours' });
       const served = /** @type {import('../rojo/exports.js').Served} */ (need('exports').open({
@@ -3715,7 +3718,7 @@ export function createFeature(ctx) {
   };
 
   /** What toolRun and foldersOf add to a run's arguments. */
-  const OWN_NOTES = new Set(['place_as', 'code_on', 'in_repo', 'staged_as', 'staged_inside']);
+  const OWN_NOTES = new Set(['place_as', 'code_on', 'in_repo', 'staged_as', 'staged_inside', 'asked_from']);
 
   /**
    * Where source_dir and staged_dir are, and how the run takes them (docs/EVERY-PC.md): on the PC of the project, as on the hub;
@@ -3731,15 +3734,15 @@ export function createFeature(ctx) {
     const out = { source_dir: source, staged_dir: staged, ...(host ? { code_on: host } : {}) };
     for (const [argument, given] of /** @type {[('source_dir'|'staged_dir'), string|null][]} */ ([['source_dir', source], ['staged_dir', staged]])) {
       if (given === null) continue;
-      const at = caller?.where(given) ?? { machine: null, path: given };
+      const at = caller?.where(given, { inPlace: true }) ?? { machine: null, path: given };
       out[argument] = at.path;
       if (at.machine === host) continue;
       if (!caller || host || !at.machine) return { refused: fill(DEVICES_CODE_TWO_PCS_TEXT, { argument, path: at.path, machine: at.machine ?? router?.hub?.(), project: project.name, host: host ?? router?.hub?.() }) };
-      const folder = await caller.stat(at.path, { within: /** @type {string[]} */ (ctx.rules.get('transfer.insert.allowedFolders')) });
+      const folder = await caller.stat(at, { within: /** @type {string[]} */ (ctx.rules.get('transfer.insert.allowedFolders')) });
       if (folder.kind !== 'folder') return { refused: `${argument} ${at.path} is not a folder` };
       if (argument === 'source_dir') {
         try { Object.assign(out, { code_on: at.machine, in_repo: await sources().whereIs(project.projectPath) }); } catch (e) { return { refused: errorText(e) }; }
-      } else Object.assign(out, { staged_dir: await caller.copy(at.path), staged_as: at.path, staged_inside: folder.inside === true });
+      } else Object.assign(out, { staged_dir: await caller.copy(at), staged_as: at.path, staged_inside: folder.inside === true });
     }
     return out;
   }
@@ -3754,6 +3757,7 @@ export function createFeature(ctx) {
     // place_file of an agent on another PC is a copy here: the run says the file as that agent wrote it.
     const placeAs = given.place_file == null ? null : givenPath(String(given.place_file).trim());
     args = placeAs === null || placeAs === String(given.place_file).trim() ? given : { ...given, place_as: placeAs };
+    if (callCtx.files?.device) args = { ...args, asked_from: callCtx.files.device };
     const query = String(args.project ?? '').trim();
     if (!query) return refusedAnswer("Name the project (see rojo_projects), or 'all'.");
     if (typeof args.cancel === 'string' && args.cancel.trim()) return cancelRun(args.cancel.trim(), callCtx);

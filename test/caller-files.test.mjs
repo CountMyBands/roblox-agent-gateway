@@ -132,22 +132,65 @@ test('lists, lists of entries and folders: the upload tools get the files they t
   assert.deepEqual(copies(), []);
 });
 
-test('the hub\'s disk takes a switch of its own for reading and one for writing, and each use is in the Activity', async () => {
-  instead('open_test_copy', (a) => ({ ok: true, from: a.place_file }));
-  const no = await ask('paired', 'open_test_copy', { place_file: `win:${place}` });
-  assert.ok(no.isError);
-  assert.match(no.text, /'imac' may not read files on 'win'.*turns on "Can read files on other machines" for it on the hub/);
-  assert.equal(given, null);
-  set('devices.canReadOtherFiles', true);
+test('files on the hub\'s disk need no permission to read, until the user turns the pair off; each use is in the Activity', async () => {
+  instead('open_test_copy', (a) => ({ ok: true, from: a.place_file, same: fs.readFileSync(a.place_file).equals(fs.readFileSync(place)) }));
+  const yes = await ask('paired', 'open_test_copy', { place_file: `win:${place}` });
+  assert.deepEqual([yes.from, yes.same, yes.files_on], [`win:${place}`, true, undefined], 'the answer says where it is');
+  assert.notEqual(given.place_file, place, 'a copy of what was looked through, not the path');
+  assert.deepEqual(copies(), []);
+  assert.ok(events('files').some((/** @type {string} */ m) => m.includes("an agent on 'imac'") && m.includes('reads') && m.includes('game.rbxl') && m.includes("'win'")), 'in the Activity');
+  for (const q of ['search_place_file']) assert.ok((await ask('paired', q, { file_path: `win:${place}`, class_name: 'Part' })).total > 0);
+  given = null;
+  set('devices.files.noReading', ['win']);
   try {
-    const yes = await ask('paired', 'open_test_copy', { place_file: `win:${place}` });
-    assert.deepEqual([given.place_file, yes.from], [place, `win:${place}`], 'the file itself, and the answer says where it is');
-    assert.ok(events('files').some((/** @type {string} */ m) => m.includes("an agent on 'imac'") && m.includes('reads') && m.includes('game.rbxl') && m.includes("'win'")), 'in the Activity');
-    for (const inside of [path.join(hubData, 'history.json'), path.join(hubData, 'screenshots', '..', 'x.json')]) assert.match((await ask('paired', 'open_test_copy', { place_file: `win:${inside}` })).text, /own data folder on 'win'/);
-    assert.match((await ask('paired', 'open_test_copy', { place_file: 'win:\\\\server\\share\\a.rbxl' })).text, /on another computer/);
-    const made = await ask('paired', 'save_image', { from_tool: 'nothing', destination: `win:${path.join(art, 'x.png')}` });
-    assert.match(made.text, /no saved image/, 'reading gives no writing');
-  } finally { set('devices.canReadOtherFiles', false); }
+    const no = await ask('paired', 'open_test_copy', { place_file: `win:${place}` });
+    assert.match(no.text, /Agents on 'imac' may not read files on 'win'.*the user turned that off on the hub/);
+    assert.equal(given, null);
+    assert.ok((await ask('paired', 'open_test_copy', { place_file: place })).from, 'its own files are its own');
+  } finally { set('devices.files.noReading', []); }
+});
+
+test('files with sign-ins on the hub\'s disk stay there, and the answer names the file and the reason only', async () => {
+  const token = `ghp${'_'}${'aB3'.repeat(12)}`;
+  const put = (/** @type {string} */ name, /** @type {string} */ text) => { const at = path.join(art, 'mixed', name); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, text); return at; };
+  const [env, notes, fine] = [put('.env', 'A=1'), put('notes.txt', token), put('fine.txt', 'fine')];
+  instead('run_blender');
+  for (const [file, want] of /** @type {[string, RegExp][]} */ ([
+    [env, /files of that name hold sign-ins/], [notes, /it has a sign-in in it/], [path.dirname(env), /'\.env' in .* can't be used from another PC.*Name the files you need/], [path.join(hubData, 'history.json'), /own data folder there/],
+  ])) {
+    const r = await ask('paired', 'run_blender', { script: 'x', files: [`win:${file}`] });
+    assert.ok(r.isError && want.test(r.text) && !r.text.includes('ghp'), r.text);
+    assert.equal(given, null);
+  }
+  assert.ok(!events('files').some((/** @type {string} */ m) => m.includes('ghp')));
+  assert.equal((await ask('paired', 'run_blender', { script: 'x', files: [`win:${fine}`] })).ok, true);
+  assert.equal((await ask('paired', 'run_blender', { script: 'x', files: [env] })).ok, true, 'an agent\'s own PC is its own');
+  assert.match((await ask('paired', 'open_test_copy', { place_file: `win:${fine}` })).text, /It takes: \.rbxl, \.rbxlx/);
+  assert.match((await ask('paired', 'open_test_copy', { place_file: 'win:\\\\server\\share\\a.rbxl' })).text, /on another computer/);
+  set('devices.files.closedFolders', [path.dirname(fine)], 'win');
+  try { assert.match((await ask('paired', 'run_blender', { script: 'x', files: [`win:${fine}`] })).text, /the user closed that folder/); } finally { set('devices.files.closedFolders', [], 'win'); }
+  assert.deepEqual(copies(), []);
+});
+
+test('the app hears what of its files other PCs may have when it connects and on every change, and agents can\'t change it', async () => {
+  assert.ok(gw.devices.offers('imac', 'share.rules').ok);
+  const real = gw.devices.call;
+  /** @type {*[]} */ const said = [];
+  gw.devices.call = (/** @type {string} */ m, /** @type {string} */ method, /** @type {*} */ p, /** @type {*} */ o) => { if (method === 'share.rules') said.push([m, p]); return real(m, method, p, o); };
+  try {
+    set('devices.files.readAnyway', [art], 'imac');
+    await waitFor(() => said.length === 1, 5000, 'the app to hear it');
+    assert.deepEqual([said[0][0], said[0][1].readAnyway, said[0][1].off], ['imac', [art], []]);
+    set('devices.files.noReading', ['imac'], 'win');
+    await waitFor(() => said.length === 2, 5000, 'the app to hear it');
+    assert.deepEqual(said[1][1].off, ['win'], 'the hub\'s own agents are a pair too');
+    set('data.recordings.keepDays', 9, '');
+    await new Promise((r) => { setTimeout(r, 50); });
+    assert.equal(said.length, 2, 'only what changed for it');
+  } finally { gw.devices.call = real; set('devices.files.readAnyway', [], 'imac'); set('devices.files.noReading', [], 'win'); set('data.recordings.keepDays', 7, ''); }
+  for (const rule of ['devices.files.noReading', 'devices.files.readAnyway', 'devices.files.closedFolders', 'devices.files.closedNames']) {
+    assert.ok((await ask('hub', 'settings_update', { rule, scope: 'machine', target: 'imac', value: [], reason: 'x' })).isError, rule);
+  }
 });
 
 test('a path that is none there, or another PC\'s: the refusal says whose disk was looked at', async () => {
@@ -173,7 +216,7 @@ test('a project is added on the PC of the agent that names it, its name means th
   const hosts = Object.fromEntries(gw.features.rojo.projects.list().map((/** @type {*} */ p) => [p.id, p.host ?? null]));
   assert.deepEqual([hosts[added.hub.project.id], hosts[added.paired.project.id]], [null, 'imac']);
   assert.match((await ask('paired', 'rojo_project', { action: 'add', project_path: path.join(art, 'gone.project.json') })).text, /on 'imac'/);
-  assert.match((await ask('paired', 'rojo_project', { action: 'add', project_path: `win:${at}` })).text, /may not read files on 'win'/);
+  assert.match((await ask('paired', 'rojo_project', { action: 'add', project_path: `win:${at}` })).text, /may not write files on 'win'/);
 
   // The same name on two PCs is the caller's own; gone there, it is the other PC's.
   instead('open_test_copy');
@@ -186,7 +229,7 @@ test('a project is added on the PC of the agent that names it, its name means th
   for (const key of ['source_dir', 'staged_dir']) {
     assert.match((await ask('paired', 'run_playtest', { project: added.hub.project.id, [key]: sign })).text, new RegExp(`${key} .*sign.png is not a folder`));
     assert.match((await ask('paired', 'run_playtest', { project: added.hub.project.id, [key]: path.join(art, 'gone') })).text, /There is no '.*gone' on 'imac'/);
-    assert.match((await ask('paired', 'run_playtest', { project: added.hub.project.id, [key]: `win:${art}` })).text, /may not read files on 'win'/);
+    assert.match((await ask('paired', 'run_playtest', { project: added.hub.project.id, [key]: `win:${path.join(hubData, 'x')}` })).text, /own data folder there.*on 'win'/);
     assert.match((await ask('hub', 'run_playtest', { project: added.paired.project.id, [key]: art })).text, new RegExp(`${key} '.*' is on 'win', and Hollow Game is a project on 'imac'`));
   }
   const removed = await ask('paired', 'rojo_project', { action: 'remove', project: 'Hollow Game' });
@@ -236,6 +279,7 @@ test('save_image: a picture of this PC\'s call, from its results folder to a fil
   assert.match((await ask('paired', 'save_image', { source: saved, destination: `win:${path.join(art, 'y.png')}` })).text, /may not write files on 'win'/);
   set('devices.canWriteOtherFiles', true);
   const y = await ask('paired', 'save_image', { source: saved, destination: `win:${path.join(art, 'y.png')}` });
+  for (const closed of [path.join(art, '.git', 'y.png'), path.join(hubData, 'screenshots', 'y.png')]) assert.match((await ask('paired', 'save_image', { source: saved, destination: `win:${closed}` })).text, /can't be used from another PC/, 'nothing is written there either');
   set('devices.canWriteOtherFiles', false);
   assert.equal(y.path, `win:${path.join(art, 'y.png')}`, y.text);
   assert.ok(fs.existsSync(path.join(art, 'y.png')));
