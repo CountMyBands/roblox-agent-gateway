@@ -39,7 +39,7 @@ test('settings_list: every setting, its value, and whether agents may change it;
     assert.equal(byId['machines.mode'].agentsMayChange, false);
     assert.equal(byId['machines.mode'].why_not, 'safetyRail');
     assert.equal(byId['machines.hub'].why_not, 'locked');
-    for (const id of ['tools.disabled', 'devices.allowLan', 'network.port']) assert.equal(byId[id].why_not, 'safetyRail', id);
+    for (const id of ['tools.disabled', 'devices.allowLan', 'network.port', 'machines.enabled']) assert.equal(byId[id].why_not, 'safetyRail', id);
     const only = await w.call('settings_list', { group: 'playtests' });
     assert.ok(only.data.settings.length > 0 && only.data.settings.every((s) => s.group === 'playtests'));
     const tools = createFeature({ settings: () => null, machines: () => [], exampleMachine: () => 'x' }).tools;
@@ -75,6 +75,8 @@ test('settings_update refuses safety rails, locked settings, bad values, unknown
     assert.match(rail.text, /safety rail: only the user changes it/);
     assert.match((await w.call('settings_update', { rule: 'machines.hub', value: 'laptop' })).text, /is locked/);
     assert.match((await w.call('settings_update', { rule: 'tools.disabled', value: [] })).text, /safety rail: only the user changes it/);
+    // Only a person turns a machine off or on, as with its Mode.
+    for (const change of [{ value: false }, { reset: true }]) assert.match((await w.call('settings_update', { rule: 'machines.enabled', machine: 'laptop', ...change })).text, /safety rail: only the user changes it/);
     // Places agents can't open: an agent can neither empty nor fill a machine's list.
     assert.match((await w.call('settings_update', { rule: 'studio.launch.placesAgentsCantOpen', machine: 'laptop', value: [] })).text, /safety rail: only the user changes it/);
     assert.deepEqual(w.rules.get('studio.launch.placesAgentsCantOpen', { machine: 'laptop' }), []);
