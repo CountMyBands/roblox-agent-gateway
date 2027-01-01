@@ -61,6 +61,9 @@ before(async () => {
   assert.equal(issued.status, 201);
   await app.client.pair({ hubUrl: gw.devices.base, code: CODE });
   await waitFor(() => gw.backends.get('imac')?.state === 'connected', 20000, 'the paired PC');
+  // With its switches on: what an agent on a PC without them is refused is test/device-switches.test.mjs's.
+  const on = await fetch(`${gw.url.replace(/\/mcp$/, '')}/api/settings`, { method: 'POST', headers: { [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken(), 'content-type': 'application/json' }, body: JSON.stringify({ rule: 'devices.canChangeSettings', scope: 'machine', target: 'imac', value: true }) });
+  assert.equal(on.status, 200);
   agents = { hub: await agentAt(gw.url), paired: await agentAt(app.agentMcp.url) };
 });
 

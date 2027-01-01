@@ -36,11 +36,12 @@ function typeOf(t) {
  */
 
 /**
- * @param {{settings: () => Settings|null, machines: () => string[], exampleMachine: () => string, renamer?: () => Renamer|null}} ctx
+ * @param {{settings: () => Settings|null, machines: () => string[], exampleMachine: () => string, renamer?: () => Renamer|null, lacksSwitch?: import('../../core/deviceSwitches.js').DeviceSwitches['lacksFor']}} ctx
  *   settings: the gateway's settings service (null until the gateway has built it)
  *   renamer: the machines registry, once it can rename (null before)
+ *   lacksSwitch: the switch a caller's paired device lacks for a setting (core/deviceSwitches.js)
  */
-export function createFeature({ settings, machines, exampleMachine, renamer = () => null }) {
+export function createFeature({ settings, machines, exampleMachine, renamer = () => null, lacksSwitch = () => null }) {
   const svc = () => {
     const s = settings();
     if (!s) throw new Error('Settings are not ready yet; try again in a moment.');
@@ -51,12 +52,13 @@ export function createFeature({ settings, machines, exampleMachine, renamer = ()
   function row(r, full, callCtx) {
     const s = svc();
     const no = s.agentRefusal(s.def(r.id), callCtx?.agent, r.scopes.includes('machine') && Array.isArray(callCtx?.agent?.machines) ? callCtx.agent.machines[0] : null);
+    const why = no?.reason ?? lacksSwitch(r, callCtx);
     const machineValues = r.machines ? Object.fromEntries(Object.entries(r.machines).filter(([, v]) => full || /** @type {*} */ (v).from === 'machine').map(([m, v]) => [m, /** @type {*} */ (v).value])) : undefined;
     return {
       id: r.id, title: r.title, group: r.group, type: typeOf(r.type), scopes: r.scopes, default: r.default,
       ...(r.global ? { value: r.global.value } : {}),
       ...(machineValues && (full || Object.keys(machineValues).length) ? { machines: machineValues } : {}),
-      agentsMayChange: !no, ...(no ? { why_not: no.reason } : {}),
+      agentsMayChange: !why, ...(why ? { why_not: why } : {}),
       why: r.why,
     };
   }

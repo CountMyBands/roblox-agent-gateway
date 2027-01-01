@@ -43,6 +43,7 @@ import { apiRouter } from './api.js';
 import { signInShown } from './tray.js';
 import { createAuth, loadAdminToken } from './auth.js';
 import { createAgentAccess } from './agentAccess.js';
+import { createDeviceSwitches } from './deviceSwitches.js';
 import { createMachineRegistry, deviceTransport, migrateToAppLink, toAppLink } from '../machines/registry.js';
 import { formerIdsOf } from '../machines/machineId.js';
 import { createPairing } from '../machines/pairing.js';
@@ -694,6 +695,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     changed: () => scripted.machinesChanged(),
   });
 
+  /** Whether the gateway opened this window: a test copy, or open_place's. @param {string} id */
+  const gatewayOpened = (id) => Boolean(testCopies.copies.testCopyOf(id)) || L.launcher.openedAs(id)?.launched === true;
+
   // Agents a person gave more powers (agentAccess.js), and the tools those open: looking into a machine and fixing it.
   const access = createAgentAccess({ secrets, activity, machines: () => [...router.backends.keys()], dataDir, ...(deps.now ? { now: deps.now } : {}) });
   const agentTools = createAgentTools({
@@ -703,7 +707,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       windows: async (machine) => (await Promise.all(S.snapshot().filter((s) => s.machine === machine).map(async (s) => {
         const id = s.target_studio_id;
         const p = await S.processOf(id).catch(() => null);
-        return p && 'pid' in p ? [{ id, pid: p.pid, byGateway: Boolean(testCopies.copies.testCopyOf(id)) || L.launcher.openedAs(id)?.launched === true }] : [];
+        return p && 'pid' in p ? [{ id, pid: p.pid, byGateway: gatewayOpened(id) }] : [];
       }))).flat(),
       runningOn: (machine) => testsOnRef?.(machine) ?? [],
       inUse: (machine) => { const load = deviceLoad.loadOf(machine); return load ? load.inUse : 'the gateway can\'t tell whether someone uses it'; },
@@ -712,16 +716,19 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     },
   });
 
+  // An agent on a paired device needs the switches its dashboard needs.
+  const switches = createDeviceSwitches({ rules, activity, router, access, change: (id) => store.change(id), gatewayOpened });
   // Settings, one service for the dashboard's /api/settings and the settings_* tools (applyRules is set below, before any call).
   const settings = createSettings({ rules, store, activity, machines: () => [...router.backends.keys()], onRulesChanged: () => { void applyRules(); }, registry: () => machineRegistryRef, access, machineOf: (m) => router.backends.get(m)?.machine ?? null,
     osOf: (m) => { const b = router.backends.get(m); return b ? osOf(b.machine, rules, b.remote) : null; } });
   /** The machines registry, built below (machine_rename reads it once it exists). @type {*} */
   let machineRegistryRef = null;
-  const settingsTools = createSettingsTools({ settings: () => settings, machines: () => [...router.backends.keys()], exampleMachine: () => String(router.hubName?.() ?? router.hub?.() ?? 'machine'), renamer: () => /** @type {*} */ (machineRegistryRef) });
+  const settingsTools = createSettingsTools({ settings: () => settings, machines: () => [...router.backends.keys()], exampleMachine: () => String(router.hubName?.() ?? router.hub?.() ?? 'machine'), renamer: () => /** @type {*} */ (machineRegistryRef), lacksSwitch: switches.lacksFor });
   const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, deviceTools, scripted, blender, deviceLoad, status, deviceHealth, settingsTools, agentTools];
   router.use({
     tools: features.flatMap((f) => /** @type {*} */ (f.tools)),
     hooks: {
+      deviceMay: switches.check,
       guardCall: S.guardCall, timeoutAnswer: S.timeoutAnswer, markedText: S.markedText, targetGone: S.targetGone, transitionBarrier: S.transitionBarrier,
       // STUDIO_USER_RESTART_CLEARS_ON_LIST: a user restart is done once the list shows its window again.
       noteListed: (machine, list) => { S.noteListed(machine, list); L.userActions.listed(machine, list); },
