@@ -35,7 +35,8 @@ the hub on purpose. Everything needs step 3 to work while the hub is away.
 | `open_place` | Same: `file` is on the machine named | Files: a file on the caller's PC may open on another one |
 | `capture_plugin_gui`, `screen_capture`, `machine_screenshot`, `video_capture` | Same: the saved file is on the caller's PC | |
 | `save_image` | Same | |
-| `store_image`, `generate_animation_from_video`, `open_cloud_invoke` | The path is read on the target Studio's machine | Files: the caller's file is sent there first |
+| `store_image`, `generate_animation_from_video` | The path is read on the target Studio's machine | Files: the caller's file is sent there first |
+| `open_cloud_invoke` | Same: files are refused from every PC | |
 | `insert_instance`, `search_place_file` | Same | |
 | `upload_images`, `upload_audios`, `upload_meshes`, `upload_game_passes`, `upload_products`, `update_game_passes`, `update_products`, `upload_badges`, `update_badges` | Same. Every upload still waits for approval | |
 | `upload_animations` | Same: taken from a Studio | |
