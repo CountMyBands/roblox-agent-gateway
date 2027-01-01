@@ -1,4 +1,5 @@
 local instances, names, shortNames = {}, {}, {}
+local each = nil -- only collect-each.luau fills it
 for _, rawPath in ipairs(PATHS) do
 	local instance, problem = resolvePath(rawPath)
 	if not instance then return "TRANSFER_ERROR: " .. problem end

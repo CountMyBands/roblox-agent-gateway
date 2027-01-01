@@ -13,6 +13,7 @@ import { errorText } from '../../machines/backend.js';
 import { NETWORK_LOOPBACK_ONLY } from '../../constants/network.js';
 import {
   TRANSFER_RELAY_CONSUME_ON_GET, TRANSFER_RELAY_MAX_MB, TRANSFER_RELAY_REQUIRE_TOKEN, TRANSFER_RELAY_TOKEN_HEADER, TRANSFER_RELAY_TTL_HOURS,
+  TRANSFER_SAVED_KEY_HEADER,
 } from '../../constants/transfer.js';
 
 // HTTP status codes (protocol, not policy).
@@ -76,14 +77,31 @@ export function relayRouter({ store, activity, getToken }) {
 }
 
 /**
+ * GET /saved: one save_instances call's files as a tar, for the agent on another PC that made it. Its own key opens it.
+ * @param {{saved: import('./saved.js').SavedSets, activity: Activity}} o
+ */
+export function savedRouter({ saved, activity }) {
+  const router = express.Router();
+  router.get('/', (req, res) => {
+    const set = saved.open(req.get(TRANSFER_SAVED_KEY_HEADER));
+    if (!set) return void res.status(NOT_FOUND).json({ error: `no saved files for this ${TRANSFER_SAVED_KEY_HEADER}: it is wrong, or they expired; save them again` });
+    res.set('content-type', 'application/x-tar');
+    res.set('content-length', String(saved.tarBytes(set)));
+    saved.sendTar(set, res).catch((e) => { activity.event({ type: 'transfer', message: `sending saved files broke off: ${errorText(e)}` }); });
+  });
+  return router;
+}
+
+/**
  * Starts the relay's own listener. port 0 picks a free port (tests).
- * @param {{store: TransferStore, activity: Activity, getToken: () => string, port: number}} o
+ * @param {{store: TransferStore, saved?: import('./saved.js').SavedSets, activity: Activity, getToken: () => string, port: number}} o
  * @returns {Promise<RunningRelay>}
  */
-export async function startRelay({ store, activity, getToken, port }) {
+export async function startRelay({ store, saved, activity, getToken, port }) {
   const app = express();
   app.disable('x-powered-by');
   app.use('/transfer', relayRouter({ store, activity, getToken }));
+  if (saved) app.use('/saved', savedRouter({ saved, activity }));
   app.use((_req, res) => { res.status(NOT_FOUND).json({ error: 'agent gateway transfer relay' }); });
   // The relay never binds beyond this PC, whatever the constant says about the rest.
   const host = '127.0.0.1';

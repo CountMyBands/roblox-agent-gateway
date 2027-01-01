@@ -307,6 +307,13 @@ hub -> app  rojo.picker.clone {"url","folder"}       {"dir","files"} | {"error",
   (`credential.interactive=never`; for a git `ssh://` or `git@` link, git's own
   `core.sshCommand=ssh -o BatchMode=yes`).
 
+### Studio objects as files
+
+`save_instances` writes instances of an open Studio as model files, one `.rbxm` each. An agent on the hub gets the folder
+(`<data>/transfers/saved/<id>`). An agent on another PC gets two commands: `curl` fetches that one call's files as a tar
+from the relay at its own `127.0.0.1`, and `tar` unpacks it. The key in the command opens those files only; they expire
+with the parked copies (`TRANSFER_RELAY_TTL_HOURS`). No path on the hub is taken from the caller or shown to another PC.
+
 ### Blender jobs
 
 An agent runs Blender with `run_blender`: a Python script, a `.blend` to open and any files it needs go in, and what the

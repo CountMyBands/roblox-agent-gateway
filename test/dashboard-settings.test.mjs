@@ -225,7 +225,7 @@ test('each tool reads as plain English with its id under it: one documented map 
   // Every tool the grid sorts by name has a plain name.
   const listed = ['open_place', 'open_test_copy', 'close_studio', 'save_place', 'list_roblox_studios', 'get_studio_state', 'list_devices', 'gateway_status', 'gateway_restart', 'report_gateway_problem',
     'start_stop_play', 'wait_for_playtest', 'run_playtest', 'user_mouse_input', 'user_keyboard_input', 'character_navigation', 'get_console_output', 'set_emulated_device', 'video_capture', 'screen_capture', 'machine_screenshot',
-    'search_game_tree', 'inspect_instance', 'script_read', 'script_search', 'script_grep', 'list_plugin_actions', 'execute_luau', 'multi_edit', 'insert_asset', 'insert_instance', 'copy_instance', 'paste_instance', 'open_plugin', 'search_asset',
+    'search_game_tree', 'inspect_instance', 'script_read', 'script_search', 'script_grep', 'list_plugin_actions', 'save_instances', 'execute_luau', 'multi_edit', 'insert_asset', 'insert_instance', 'copy_instance', 'paste_instance', 'open_plugin', 'search_asset',
     'save_image', 'store_image', 'http_get', 'subagent', 'submit_feedback', 'open_cloud_invoke', 'asset_request_status', 'cancel_asset_request', 'asset_context'];
   assert.deepEqual(listed.filter((n) => !TOOLS_PLAIN_NAMES[n]), [], 'every named tool has a plain name');
   const names = ['start_stop_play', 'execute_luau', 'video_capture'];
