@@ -97,6 +97,9 @@ test('with every permission a device still gives none, to itself or another, nor
       { rule: 'devices.canManageKeys', scope: 'machine', target: 'agent', value: true, unlock: true },
       { rule: ['devices.canManageKeys'], scope: 'machine', target: 'agent', value: true },
       { rule: 'devices.canApprove', scope: 'machine', target: 'igloo', value: true },
+      // What other PCs' agents may read is as much the hub's to say.
+      ...['devices.files.noReading', 'devices.files.readAnyway', 'devices.files.closedFolders', 'devices.files.closedNames'].map((rule) => ({ rule, scope: 'machine', target: 'agent', value: [] })),
+      { rule: 'devices.files.closedNames', scope: 'global', value: [] },
     ]) {
       const r = await g.api('POST', '/settings', body, as);
       assert.deepEqual([r.status, r.body.reason], [403, 'devices.DEVICES_PERMISSIONS_FROM_HUB'], JSON.stringify(body));
@@ -109,6 +112,19 @@ test('with every permission a device still gives none, to itself or another, nor
     assert.deepEqual([smuggled.status, smuggled.body.reason], [403, 'devices.DEVICES_PERMISSIONS_FROM_HUB'], 'an id does not stand in for the value');
     assert.equal(g.gw.rules.get('devices.canManageKeys', { machine: 'agent' }), false);
     assert.equal(g.gw.rules.get('devices.canApprove', { machine: 'igloo' }), false);
+  } finally { await g.close(); }
+});
+
+test('a device whose agents may not read somewhere never pairs as a machine whose agents may, and unpairing keeps what is closed', async () => {
+  const { g, as, give } = await gateway();
+  try {
+    await give('devices.canManageMachines');
+    await give('devices.files.noReading', ['win']);
+    for (const call of /** @type {[string, *][]} */ ([['/devices/igloo/tokens', {}], ['/devices/pairing', {}], ['/devices/pairing', { attach: 'igloo' }]])) assert.equal((await g.api('POST', call[0], call[1], as)).body.reason, 'devices.DEVICES_PERMISSIONS_FROM_HUB', JSON.stringify(call));
+    await give('devices.files.noReading', ['win'], 'igloo');
+    assert.equal((await g.api('POST', '/devices/igloo/tokens', {}, as)).status, 200);
+    await g.api('DELETE', '/devices/agent/tokens');
+    assert.deepEqual(g.gw.rules.get('devices.files.noReading', { machine: 'agent' }), ['win']);
   } finally { await g.close(); }
 });
 

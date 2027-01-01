@@ -947,14 +947,17 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   /**
    * A device may pair only as a machine with nothing more than itself: a token signs in as that machine, so one for the
    * hub, or for a machine with a permission this device lacks, would hand it what the hub did not give
-   * (DEVICES_PERMISSIONS_FROM_HUB). @param {Caller} caller @param {*} machine
+   * (DEVICES_PERMISSIONS_FROM_HUB); and one for a machine, a new one too, whose agents may read where its own may not.
+   * @param {Caller} caller @param {*} machine
    */
   const checkPairing = (caller, machine) => {
     if (caller.hub || !DEVICES_PERMISSIONS_FROM_HUB) return;
     const id = String(machine ?? '').trim();
-    if (!id) return;
-    const more = id === router.hub() ? 'is the hub' : DEVICES_PERMISSIONS.some((p) => router.backends.has(id) && rules.get(p, { machine: id }) === true && !may(caller, p)) ? 'has permissions it lacks' : null;
-    if (more) throw new RuleRefusal(activity.decide({ constant: 'devices.DEVICES_PERMISSIONS_FROM_HUB', action: 'refuse', machine: caller.device, summary: `Refused to pair '${id}' from '${caller.device}': '${id}' ${more}`, detail: { device: caller.device, target: id } }));
+    const offFor = (/** @type {string|null|undefined} */ m) => /** @type {string[]} */ (m && router.backends.has(m) ? rules.get('devices.files.noReading', { machine: m }) : []);
+    const reads = offFor(caller.device).some((m) => m !== id && !offFor(id).includes(m));
+    if (!id && !reads) return;
+    const more = id === router.hub() ? 'is the hub' : reads ? 'may read files where it may not' : DEVICES_PERMISSIONS.some((p) => router.backends.has(id) && rules.get(p, { machine: id }) === true && !may(caller, p)) ? 'has permissions it lacks' : null;
+    if (more) throw new RuleRefusal(activity.decide({ constant: 'devices.DEVICES_PERMISSIONS_FROM_HUB', action: 'refuse', machine: caller.device, summary: `Refused to pair '${id || 'a new machine'}' from '${caller.device}': '${id || 'a new machine'}' ${more}`, detail: { device: caller.device, target: id } }));
   };
 
   api.post('/devices/:machine/tokens', need('devices.canManageMachines', 'pair a device'), route(async (req, res) => {

@@ -90,8 +90,8 @@ the hub on purpose. Everything needs step 3 to work while the hub is away.
   older version of it.
 - There is one playtest line, on the hub, because a run from any PC may go to any machine. The hub asks a PC for a place, and a
   given place lasts until that copy is closed.
-- Calls between PCs go through the hub, which checks the permission each time. Their bytes go straight from PC to PC when the
-  two can reach each other, with a key the hub gives for that one transfer, and through the hub when they can't.
+- Calls between PCs go through the hub, which checks the permission each time. Their bytes go through it too, in pieces that don't stay
+  there. A direct way between two PCs comes only if measuring shows that it is needed.
 - Places are downloaded with a key only the hub has: it downloads and sends the file. A key never leaves the hub.
 
 ### Permissions
@@ -104,8 +104,35 @@ the hub on purpose. Everything needs step 3 to work while the hub is away.
   reaches the hub.
 - Agents' calls are checked by the same switches as that PC's dashboard. A refusal names the switch and says it is changed on the
   hub. This is its own change, and goes live only after the user has seen which tools each PC's agents would lose.
-- Two switches, off at first: **Can read files on other machines** and **Can write files on other machines**. Files on the caller's
-  own PC work without them. The hub's disk counts as another machine's.
+- **Reading another PC's files needs no permission** (the user, 2027-01-01). The hub can turn it off for a pair of PCs, which also stops a
+  file that is on its way, and the PC that has the file is not asked. **Writing** there is behind **Can write files on other machines**, off
+  at first. Files on the caller's own PC work without either. The hub's disk counts as another machine's.
+
+### Files with sign-ins
+
+The PC that has the file decides, before the first byte leaves it (`src/devices/closedPlaces.js`). The hub does the same for its own disk.
+One of these is enough to refuse, and the refusal names the file and the reason, never what was found:
+
+1. **Kind.** A tool that takes places, models, pictures, sounds or meshes opens only those (`DEVICES_SHARE_KINDS` and the upload limits).
+2. **Place.** Where programs keep their own data: `AppData`, `ProgramData` and `Windows`, or `Library` and the system folders on a Mac, and
+   everything in a home folder whose name starts with a dot. Let through there: the temp folder, checkouts and worktrees of projects
+   registered in the gateway, and **Folders other PCs may read anyway**. A home folder, or `.config` itself, that somebody keeps in git
+   opens nothing. The gateway's own data folder is always closed, but for its saved pictures, clips and reports on the hub.
+3. **Name,** anywhere: `.env`, key files, `credentials`, `.git`, `.ssh` and the like (`DEVICES_SHARE_CLOSED_NAMES`). Scripts, pictures, sounds and
+   models are not judged by their name.
+4. **Content.** The whole file is looked through for known forms of keys and tokens (`DEVICES_SHARE_SIGN_IN_FORMS`), but not place and model
+   files. What can't be looked through is refused.
+
+Checks 3 and 4 count inside what check 2 lets through. What is compared is the path the system really opens, without upper and lower case
+on Windows and a Mac; network paths, device paths and a stream name after a file name are refused. Checks 2 and 3 also count for a
+project's code that is frozen for an agent on another PC, and for writing, where nothing is let through by a setting.
+
+It stops mistakes and the usual places. It can't catch:
+
+- a Blender script: it runs as the person signed in there. **Can open Blender** and **Can run Blender on other machines** limit that;
+- a file with a second name elsewhere (a hard link), unless check 3 or 4 knows it;
+- a sign-in in a form that is not on the list, inside a zip or a compressed file, in a place or model file, or in a project's code;
+- a file that an agent on that PC copies and renames itself, unless check 4 knows its form.
 
 ### While the hub is away
 
@@ -114,11 +141,6 @@ Blender: whoever runs an agent there could do all that by hand. These wait for t
 uploads and publishing, place downloads, and changes to settings. It keeps a line for its own agents on its own machine only. When the hub is
 back, its open copies count at once, what still waits joins the one line with the time it was asked, and what happened meanwhile
 goes into the hub's history.
-
-## Open question for the user
-
-**Can a machine say no?** The switch above says which PC may reach out. Should each machine also get "Other machines may use its
-files"? Recommended: yes, off at first. Step 1 works with either answer.
 
 ## The steps
 
@@ -134,7 +156,8 @@ as it does today, except for the refused paths above.
 3. **Own gateway.** The app answers its agents itself, for its own PC first. Behind a switch per machine until it has proved itself
    on one. It gets its own design first: how an app drains its agents' work and keeps their connections through an update, which
    versions have to work together, how to go back, and what it costs on the smallest machine. Steps 1 and 2 don't depend on it.
-4. **PC to PC.** Calls and bytes as above, and permissions per pair of PCs.
+4. **PC to PC.** Calls and bytes as above, all through the hub at first, and reading per pair of PCs. In two parts: first the checks for
+   files with sign-ins, for the hub's disk and in every app; then a path with any PC's name before it.
 
 Reading a saved place without opening it (search it, take a piece out) is built for step 1: the file is on the caller's PC and is
 read there.

@@ -177,7 +177,7 @@ test('schema 13 -> 14: notifications are each app\'s own: a value for every mach
   assert.throws(() => s.set({ rule: 'app.notify.overload', value: false, by: 'test' }), /can't be set per global/);
   const file = JSON.parse(fs.readFileSync(path.join(dir, 'rules.json'), 'utf8'));
   assert.deepEqual(file.values.global, { 'studio.launch.gapMs': 1000 });
-  assert.deepEqual(file.migrations.map((m) => [m.from, m.to]), [[13, 14], [14, 15]]);
+  assert.deepEqual(file.migrations.map((m) => [m.from, m.to]), [[13, 14], [14, 15], [15, 16]]);
 });
 
 test('14 -> 15: testCopies.keepStudioOpen values are dropped at every scope (prewarming removed: the user 2026-12-30), backed up as rules.json.v14.bak', () => {
@@ -195,7 +195,16 @@ test('14 -> 15: testCopies.keepStudioOpen values are dropped at every scope (pre
   assert.ok(!JSON.stringify(file.values).includes('keepStudioOpen'));
   const backup = path.join(dir, 'rules.json.v14.bak');
   assert.deepEqual(JSON.parse(fs.readFileSync(backup, 'utf8')), old);
-  assert.deepEqual(file.migrations.map((m) => [m.from, m.to, m.backup]), [[14, 15, backup]]);
+  assert.deepEqual(file.migrations.map((m) => [m.from, m.to, m.backup])[0], [14, 15, backup]);
+});
+
+test('15 -> 16: devices.canReadOtherFiles is dropped: reading needs no permission, and turning one off is another setting (the user 2027-01-01)', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'rules.json'), JSON.stringify({ schemaVersion: 15, migrations: [], values: { machines: { mac: { 'devices.canReadOtherFiles': true, 'devices.canWriteOtherFiles': true } } } }));
+  const s = new RuleStore(dir, createRegistry());
+  assert.throws(() => s.registry.get('devices.canReadOtherFiles', { machine: 'mac' }), /unknown rule/);
+  assert.deepEqual([s.registry.get('devices.canWriteOtherFiles', { machine: 'mac' }), s.registry.get('devices.files.noReading', { machine: 'mac' })], [true, []]);
+  assert.ok(fs.existsSync(path.join(dir, 'rules.json.v15.bak')));
 });
 
 test('a rules.json at the current schema loads as it is: no backup, no record', () => {
