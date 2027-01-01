@@ -28,6 +28,8 @@ local function applyPatch(instanceMap, patch)
 	-- to ensure that referents can be mapped to instances correctly.
 	local deferredRefs = {}
 
+	instanceMap:followUndo()
+
 	-- The server names what it drops by ID. An instance is one that connecting
 	-- found and the project doesn't know: that one goes whole.
 	for _, removedIdOrInstance in ipairs(patch.removed) do

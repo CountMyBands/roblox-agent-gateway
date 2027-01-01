@@ -28,6 +28,7 @@ local function hydrateInner(stats, instanceMap, virtualInstances, rootId, rootIn
 	end
 
 	instanceMap:insert(rootId, rootInstance)
+	instanceMap.parentIds[rootId] = virtualInstance.Parent
 	stats.hydrated += 1
 
 	hydrateChildren(stats, instanceMap, virtualInstances, virtualInstance.Children, rootInstance)

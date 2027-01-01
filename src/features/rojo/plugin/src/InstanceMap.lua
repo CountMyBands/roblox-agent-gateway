@@ -24,9 +24,16 @@ function InstanceMap.new(onInstanceChanged)
 		-- Rojo's server doesn't know them.
 		madeUpIds = {},
 
+		-- The parent each ID has in the project, wherever its instance is now.
+		parentIds = {},
+
 		-- What the project dropped but is still there, for what was made by
-		-- hand in it (removeTracked): {instance, parentId}.
+		-- hand in it (removeTracked).
 		left = {},
+
+		-- Scripts made by hand that a copy took the place of (takeOver):
+		-- {id, script, copy}.
+		swapped = {},
 
 		-- A set of all instances that updates should be paused for. This set
 		-- should generally be empty, and will be filled by pauseInstance
@@ -90,9 +97,11 @@ function InstanceMap:__fmtDebug(output)
 end
 
 function InstanceMap:insert(id, instance)
+	local parentId = self.parentIds[id]
 	self:removeId(id)
 	self:removeInstance(instance)
 
+	self.parentIds[id] = parentId
 	self.fromIds[id] = instance
 	self.fromInstances[instance] = id
 	self:__connectSignals(instance)
@@ -106,6 +115,26 @@ function InstanceMap:insertMadeUp(id, instance)
 	self.madeUpIds[id] = true
 end
 
+--[[
+	Undo brings a swapped script back and takes its copy away, and Redo the
+	other way round: the ID goes with the one that is in the place.
+]]
+function InstanceMap:followUndo()
+	local still = {}
+	for _, swap in self.swapped do
+		local current = self.fromIds[swap.id]
+		if current ~= swap.script and current ~= swap.copy then
+			continue
+		end
+		local other = if current == swap.copy then swap.script else swap.copy
+		if current.Parent == nil and other.Parent ~= nil then
+			self:insert(swap.id, other)
+		end
+		table.insert(still, swap)
+	end
+	self.swapped = still
+end
+
 -- Whether an instance is one of Rojo's: it has an ID the server knows.
 function InstanceMap:tracks(instance)
 	local id = self.fromInstances[instance]
@@ -114,6 +143,7 @@ end
 
 function InstanceMap:removeId(id)
 	self.madeUpIds[id] = nil
+	self.parentIds[id] = nil
 	local instance = self.fromIds[id]
 
 	if instance ~= nil then
@@ -129,6 +159,7 @@ function InstanceMap:removeInstance(instance)
 
 	if id ~= nil then
 		self.madeUpIds[id] = nil
+		self.parentIds[id] = nil
 		self.fromInstances[instance] = nil
 		self.fromIds[id] = nil
 	end

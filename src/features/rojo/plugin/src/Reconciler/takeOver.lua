@@ -15,6 +15,8 @@ local diff = require(script.Parent.diff)
 local hydrate = require(script.Parent.hydrate)
 local nameList = require(script.Parent.nameList)
 
+local FEW = 8
+
 --[[
 	Studio doesn't undo a change of a script's Source. So a script made by hand
 	makes way for a copy, which gets the project's Source: Undo brings back the
@@ -26,6 +28,8 @@ local function swapForCopy(instanceMap, id)
 	if copy == nil then
 		return -- not Archivable
 	end
+	instanceMap:insert(id, copy)
+	table.insert(instanceMap.swapped, { id = id, script = script, copy = copy })
 	copy:ClearAllChildren()
 	-- In the place before anything moves into it, or Undo doesn't bring that back.
 	copy.Parent = script.Parent
@@ -36,7 +40,6 @@ local function swapForCopy(instanceMap, id)
 		end)
 	end
 	script.Parent = nil
-	instanceMap:insert(id, copy)
 end
 
 --[[
@@ -54,8 +57,7 @@ local function takeOver(instanceMap, patch)
 			continue
 		end
 		local parentInstance = instanceMap.fromIds[virtualInstance.Parent]
-		-- Most added items are new; asking by name first keeps a parent with thousands of children cheap.
-		if parentInstance ~= nil and parentInstance:FindFirstChild(virtualInstance.Name) then
+		if parentInstance ~= nil then
 			local ids = idsByParent[parentInstance]
 			if ids == nil then
 				ids = {}
@@ -65,6 +67,19 @@ local function takeOver(instanceMap, patch)
 		end
 	end
 
+	-- Most updates add a few new items. Asking for those by name keeps a parent with thousands of children cheap.
+	for parentInstance, ids in idsByParent do
+		if #ids <= FEW then
+			for i = #ids, 1, -1 do
+				if not parentInstance:FindFirstChild(patch.added[ids[i]].Name) then
+					table.remove(ids, i)
+				end
+			end
+			if #ids == 0 then
+				idsByParent[parentInstance] = nil
+			end
+		end
+	end
 	if next(idsByParent) == nil then
 		return patch.added, patch.updated
 	end
@@ -81,6 +96,20 @@ local function takeOver(instanceMap, patch)
 			end
 
 			local success, catchUp = diff(instanceMap, patch.added, id)
+			if success then
+				local hasSwapped = false
+				for _, update in catchUp.updated do
+					local instance = instanceMap.fromIds[update.id]
+					if update.changedProperties.Source ~= nil and instance:IsA("LuaSourceContainer") then
+						swapForCopy(instanceMap, update.id)
+						hasSwapped = true
+					end
+				end
+				-- What points at a swapped script has to point at the copy now.
+				if hasSwapped then
+					success, catchUp = diff(instanceMap, patch.added, id)
+				end
+			end
 			if not success then
 				Log.warn("Could not compare {} with the project: {:#?}", instanceMap.fromIds[id]:GetFullName(), catchUp)
 				continue
@@ -97,9 +126,6 @@ local function takeOver(instanceMap, patch)
 					string.format("%s (%s)", instanceMap.fromIds[update.id]:GetFullName(), table.concat(names, ", "))
 				)
 				table.insert(updated, update)
-				if update.changedProperties.Source ~= nil and instanceMap.fromIds[update.id]:IsA("LuaSourceContainer") then
-					swapForCopy(instanceMap, update.id)
-				end
 			end
 			for _, instance in catchUp.removed do
 				table.insert(kept, instance:GetFullName())

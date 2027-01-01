@@ -118315,9 +118315,16 @@ function InstanceMap.new(onInstanceChanged)
 		-- Rojo's server doesn't know them.
 		madeUpIds = {},
 
+		-- The parent each ID has in the project, wherever its instance is now.
+		parentIds = {},
+
 		-- What the project dropped but is still there, for what was made by
-		-- hand in it (removeTracked): {instance, parentId}.
+		-- hand in it (removeTracked).
 		left = {},
+
+		-- Scripts made by hand that a copy took the place of (takeOver):
+		-- {id, script, copy}.
+		swapped = {},
 
 		-- A set of all instances that updates should be paused for. This set
 		-- should generally be empty, and will be filled by pauseInstance
@@ -118381,9 +118388,11 @@ function InstanceMap:__fmtDebug(output)
 end
 
 function InstanceMap:insert(id, instance)
+	local parentId = self.parentIds[id]
 	self:removeId(id)
 	self:removeInstance(instance)
 
+	self.parentIds[id] = parentId
 	self.fromIds[id] = instance
 	self.fromInstances[instance] = id
 	self:__connectSignals(instance)
@@ -118397,6 +118406,26 @@ function InstanceMap:insertMadeUp(id, instance)
 	self.madeUpIds[id] = true
 end
 
+--[[
+	Undo brings a swapped script back and takes its copy away, and Redo the
+	other way round: the ID goes with the one that is in the place.
+]]
+function InstanceMap:followUndo()
+	local still = {}
+	for _, swap in self.swapped do
+		local current = self.fromIds[swap.id]
+		if current ~= swap.script and current ~= swap.copy then
+			continue
+		end
+		local other = if current == swap.copy then swap.script else swap.copy
+		if current.Parent == nil and other.Parent ~= nil then
+			self:insert(swap.id, other)
+		end
+		table.insert(still, swap)
+	end
+	self.swapped = still
+end
+
 -- Whether an instance is one of Rojo's: it has an ID the server knows.
 function InstanceMap:tracks(instance)
 	local id = self.fromInstances[instance]
@@ -118405,6 +118434,7 @@ end
 
 function InstanceMap:removeId(id)
 	self.madeUpIds[id] = nil
+	self.parentIds[id] = nil
 	local instance = self.fromIds[id]
 
 	if instance ~= nil then
@@ -118420,6 +118450,7 @@ function InstanceMap:removeInstance(instance)
 
 	if id ~= nil then
 		self.madeUpIds[id] = nil
+		self.parentIds[id] = nil
 		self.fromInstances[instance] = nil
 		self.fromIds[id] = nil
 	end
@@ -119945,6 +119976,8 @@ local function applyPatch(instanceMap, patch)
 	-- to ensure that referents can be mapped to instances correctly.
 	local deferredRefs = {}
 
+	instanceMap:followUndo()
+
 	-- The server names what it drops by ID. An instance is one that connecting
 	-- found and the project doesn't know: that one goes whole.
 	for _, removedIdOrInstance in ipairs(patch.removed) do
@@ -120568,6 +120601,7 @@ local function hydrateInner(stats, instanceMap, virtualInstances, rootId, rootIn
 	end
 
 	instanceMap:insert(rootId, rootInstance)
+	instanceMap.parentIds[rootId] = virtualInstance.Parent
 	stats.hydrated += 1
 
 	hydrateChildren(stats, instanceMap, virtualInstances, virtualInstance.Children, rootInstance)
@@ -120868,6 +120902,8 @@ function reifyInstanceInner(unappliedPatch, deferredRefs, instanceMap, virtualIn
 
 	instance.Parent = parentInstance
 	instanceMap:insert(id, instance)
+	-- An item that only changes its class comes without one and keeps it (applyPatch).
+	instanceMap.parentIds[id] = virtualInstance.Parent or instanceMap.parentIds[id]
 end
 
 function applyDeferredRefs(instanceMap, deferredRefs, unappliedPatch)
@@ -120938,63 +120974,101 @@ local Log = require(Packages.Log)
 
 local nameList = require(script.Parent.nameList)
 
-local function isMadeByHand(instanceMap, instance)
-	if instanceMap:tracks(instance) then
+-- Whether an instance is part of what the project dropped: wherever it is now, its place in the project was under droppedId.
+local function isDropped(instanceMap, instance, droppedId)
+	if not instanceMap:tracks(instance) then
 		return false
 	end
-	-- What is never saved is nobody's work, like the Rojo session lock value.
+	local id = instanceMap.fromInstances[instance]
+	while id ~= nil do
+		if id == droppedId then
+			return true
+		end
+		id = instanceMap.parentIds[id]
+	end
+	return false
+end
+
+-- What is never saved is nobody's work, like the Rojo session lock value.
+local function isSaved(instance)
 	local success, archivable = pcall(function()
 		return instance.Archivable
 	end)
 	return success and archivable
 end
 
--- Notes every tracked item at or under `instance` that holds something made by hand.
-local function findHolders(instanceMap, instance, holders, kept)
+--[[
+	Notes in `dropped` what goes under `instance`, and in `staying` what doesn't: items made by hand, items the project
+	still has that somebody moved here, and whatever holds one of these. Answers whether `instance` holds any.
+]]
+local function look(instanceMap, droppedId, instance, dropped, staying, kept, inKept)
+	local holds = false
 	for _, child in instance:GetChildren() do
-		if instanceMap:tracks(child) then
-			findHolders(instanceMap, child, holders, kept)
-			if holders[child] then
-				holders[instance] = true
+		local goes = isDropped(instanceMap, child, droppedId)
+		if goes then
+			dropped[child] = true
+		end
+		local childHolds = look(instanceMap, droppedId, child, dropped, staying, kept, inKept or not goes)
+		if childHolds or (not goes and isSaved(child)) then
+			holds = true
+			staying[child] = true
+			if not goes and not inKept then
+				table.insert(kept, child:GetFullName())
 			end
-		elseif isMadeByHand(instanceMap, child) then
-			holders[instance] = true
-			table.insert(kept, child:GetFullName())
 		end
 	end
+	return holds
 end
 
 -- What has to stay goes on instanceMap.left. Throws when nothing was removed.
 local function removeTracked(instanceMap, id)
 	local instance = instanceMap.fromIds[id]
-	local holders, kept = {}, {}
-	-- A service can't be removed, so nothing in it is either.
-	if instance ~= nil and instance.Parent ~= game then
-		findHolders(instanceMap, instance, holders, kept)
+	if instance == nil then
+		instanceMap:removeId(id)
+		return
 	end
-	if instance == nil or not holders[instance] then
+
+	-- A service can't be removed. As on connecting, what is in it stays, and a mapping that comes back finds it.
+	if instance.Parent == game then
+		local name = instance:GetFullName()
+		for _, descendant in instance:GetDescendants() do
+			if isDropped(instanceMap, descendant, id) then
+				instanceMap:removeInstance(descendant)
+			end
+		end
+		instanceMap:removeInstance(instance)
+		Log.warn("The project dropped {}. It is a service, so it stays with all that is in it, and no longer follows the project.", name)
+		return
+	end
+
+	local dropped, staying, kept = {}, {}, {}
+	if not look(instanceMap, id, instance, dropped, staying, kept, false) then
 		instanceMap:destroyId(id)
 		return
 	end
 
-	local function prune(holder, parentId)
+	local name = instance:GetFullName()
+	local function prune(holder)
 		for _, child in holder:GetChildren() do
-			if holders[child] then
-				prune(child, nil)
-			elseif instanceMap:tracks(child) then
+			if staying[child] then
+				if dropped[child] then
+					instanceMap:removeInstance(child)
+					table.insert(instanceMap.left, child)
+				end
+				prune(child)
+			elseif dropped[child] then
 				local success = pcall(instanceMap.destroyInstance, instanceMap, child)
 				if not success then
 					instanceMap:removeInstance(child)
 				end
 			end
 		end
-		instanceMap:removeInstance(holder)
-		-- Only what the update named can come back under another class, in this update or the next.
-		table.insert(instanceMap.left, { instance = holder, parentId = parentId })
 	end
-	prune(instance, instanceMap.fromInstances[instance.Parent])
+	instanceMap:removeInstance(instance)
+	table.insert(instanceMap.left, instance)
+	prune(instance)
 
-	Log.warn("The project dropped {}, but not everything in it came from the project. Kept: {}", instance:GetFullName(), nameList(kept))
+	Log.warn("The project dropped {}, but not everything in it was the project's. Kept: {}", name, nameList(kept))
 end
 
 local function moveChildren(from, to)
@@ -121007,40 +121081,55 @@ local function moveChildren(from, to)
 end
 
 --[[
-	After the update's additions: what was made by hand moves into the item that
-	came in place of the dropped one (same name and parent, another class). A
-	script that is still left becomes a Folder, so dropped code never runs on.
+	After the update's additions: what stayed moves into the item that came in
+	place of the dropped one (same name and parent, another class), in this
+	update or a later one. A script that is still left becomes a Folder, so
+	dropped code never runs on.
 ]]
 local function settle(instanceMap, added)
+	if #instanceMap.left == 0 then
+		return
+	end
+
+	local idsByName = {}
+	for id, virtualInstance in added do
+		local ids = idsByName[virtualInstance.Name]
+		if ids == nil then
+			ids = {}
+			idsByName[virtualInstance.Name] = ids
+		end
+		table.insert(ids, id)
+	end
+
 	local stillLeft = {}
-	for _, entry in instanceMap.left do
-		local instance, parent = entry.instance, entry.instance.Parent
+	-- Outer ones come first: what is in them is looked for where it is after they moved.
+	for _, instance in instanceMap.left do
+		local parent = instance.Parent
 		if parent == nil or instanceMap:tracks(instance) then
 			continue -- somebody removed it, or an update added it again
 		end
 
 		local successor
-		if entry.parentId ~= nil and instanceMap.fromIds[entry.parentId] == parent then
-			for id, virtualInstance in added do
-				if virtualInstance.Parent == entry.parentId and virtualInstance.Name == instance.Name then
-					successor = instanceMap.fromIds[id]
-					break
-				end
+		for _, id in idsByName[instance.Name] or {} do
+			local candidate = instanceMap.fromIds[id]
+			if candidate ~= nil and candidate.Parent == parent then
+				successor = candidate
+				break
 			end
 		end
 
-		local folder
-		if successor == nil and instance:IsA("LuaSourceContainer") then
-			folder = Instance.new("Folder")
+		if successor ~= nil then
+			moveChildren(instance, successor)
+			instance.Parent = nil
+		elseif instance:IsA("LuaSourceContainer") then
+			local folder = Instance.new("Folder")
 			folder.Name = instance.Name
 			folder.Parent = parent
-		end
-		if successor or folder then
-			moveChildren(instance, successor or folder)
+			moveChildren(instance, folder)
 			instance.Parent = nil
-		end
-		if successor == nil and entry.parentId ~= nil then
-			table.insert(stillLeft, { instance = folder or instance, parentId = entry.parentId })
+			table.insert(stillLeft, folder)
+		else
+			table.insert(stillLeft, instance)
 		end
 	end
 	instanceMap.left = stillLeft
@@ -121131,6 +121220,8 @@ local diff = require(script.Parent.diff)
 local hydrate = require(script.Parent.hydrate)
 local nameList = require(script.Parent.nameList)
 
+local FEW = 8
+
 --[[
 	Studio doesn't undo a change of a script's Source. So a script made by hand
 	makes way for a copy, which gets the project's Source: Undo brings back the
@@ -121142,6 +121233,8 @@ local function swapForCopy(instanceMap, id)
 	if copy == nil then
 		return -- not Archivable
 	end
+	instanceMap:insert(id, copy)
+	table.insert(instanceMap.swapped, { id = id, script = script, copy = copy })
 	copy:ClearAllChildren()
 	-- In the place before anything moves into it, or Undo doesn't bring that back.
 	copy.Parent = script.Parent
@@ -121152,7 +121245,6 @@ local function swapForCopy(instanceMap, id)
 		end)
 	end
 	script.Parent = nil
-	instanceMap:insert(id, copy)
 end
 
 --[[
@@ -121170,8 +121262,7 @@ local function takeOver(instanceMap, patch)
 			continue
 		end
 		local parentInstance = instanceMap.fromIds[virtualInstance.Parent]
-		-- Most added items are new; asking by name first keeps a parent with thousands of children cheap.
-		if parentInstance ~= nil and parentInstance:FindFirstChild(virtualInstance.Name) then
+		if parentInstance ~= nil then
 			local ids = idsByParent[parentInstance]
 			if ids == nil then
 				ids = {}
@@ -121181,6 +121272,19 @@ local function takeOver(instanceMap, patch)
 		end
 	end
 
+	-- Most updates add a few new items. Asking for those by name keeps a parent with thousands of children cheap.
+	for parentInstance, ids in idsByParent do
+		if #ids <= FEW then
+			for i = #ids, 1, -1 do
+				if not parentInstance:FindFirstChild(patch.added[ids[i]].Name) then
+					table.remove(ids, i)
+				end
+			end
+			if #ids == 0 then
+				idsByParent[parentInstance] = nil
+			end
+		end
+	end
 	if next(idsByParent) == nil then
 		return patch.added, patch.updated
 	end
@@ -121197,6 +121301,20 @@ local function takeOver(instanceMap, patch)
 			end
 
 			local success, catchUp = diff(instanceMap, patch.added, id)
+			if success then
+				local hasSwapped = false
+				for _, update in catchUp.updated do
+					local instance = instanceMap.fromIds[update.id]
+					if update.changedProperties.Source ~= nil and instance:IsA("LuaSourceContainer") then
+						swapForCopy(instanceMap, update.id)
+						hasSwapped = true
+					end
+				end
+				-- What points at a swapped script has to point at the copy now.
+				if hasSwapped then
+					success, catchUp = diff(instanceMap, patch.added, id)
+				end
+			end
 			if not success then
 				Log.warn("Could not compare {} with the project: {:#?}", instanceMap.fromIds[id]:GetFullName(), catchUp)
 				continue
@@ -121213,9 +121331,6 @@ local function takeOver(instanceMap, patch)
 					string.format("%s (%s)", instanceMap.fromIds[update.id]:GetFullName(), table.concat(names, ", "))
 				)
 				table.insert(updated, update)
-				if update.changedProperties.Source ~= nil and instanceMap.fromIds[update.id]:IsA("LuaSourceContainer") then
-					swapForCopy(instanceMap, update.id)
-				end
 			end
 			for _, instance in catchUp.removed do
 				table.insert(kept, instance:GetFullName())
@@ -121740,6 +121855,11 @@ function ServeSession:__replaceInstances(idList)
 		if not oldInstance then
 			-- TODO: Why would this happen?
 			Log.warn("Instance {} not found in InstanceMap during sync replacement", id)
+			continue
+		end
+		if oldInstance.Parent == game then
+			-- Trying it would take the service's ID away from it.
+			Log.warn("{} is a service and can't be replaced, so it keeps what Rojo can't set there", oldInstance.Name)
 			continue
 		end
 
