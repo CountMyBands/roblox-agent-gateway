@@ -453,7 +453,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       // TEST_COPIES_ROJO_SYNC: the project's files synced once into each copy as it opens (a guest beside the holder).
       copySync: (/** @type {string} */ projectId, /** @type {string} */ target, /** @type {number} */ placeId, /** @type {number} */ timeoutSeconds) => rojo.copySync(projectId, target, placeId, timeoutSeconds),
       // open_test_copy harness: true: run_playtest's harness injection (scripted is made below; read at call time).
-      injectHarness: (/** @type {string} */ projectId, /** @type {string} */ target) => scripted.injectHarness(projectId, target),
+      injectHarness: (/** @type {string} */ projectId, /** @type {string} */ target, /** @type {string|null} */ from = null) => scripted.injectHarness(projectId, target, from),
+      // open_test_copy and sync_test_copy ref: the project's code at a commit, frozen and served as a run's is.
+      codeAt: (/** @type {string} */ projectId, /** @type {{ref: string, linkedRefs: Record<string, string>}} */ at) => scripted.codeAt(projectId, at),
       unresponsive: () => S.healthSummary().filter((h) => h.quarantined).map((h) => ({ targetStudioId: h.targetStudioId, since: h.since, quarantined: true })),
       ...fd.testCopies,
     },

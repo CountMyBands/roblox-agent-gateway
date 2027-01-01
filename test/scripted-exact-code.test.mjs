@@ -364,6 +364,43 @@ test('a run that is cancelled, or whose tests fail, leaves no server and no froz
   assert.deepEqual([failing.frozen(), failing.servers.every((s) => s.closed && s.uses === 0)], [[], true]);
 });
 
+test('ref: a pushed branch merged with the newest main is what the copy holds; one that is not pushed opens nothing; it goes with no other source', async () => {
+  const w = world();
+  const main = onMain(w);
+  const work = path.join(tmp(), 'work');
+  git(w.root, 'worktree', 'add', '-b', 'feature', work, main);
+  fs.writeFileSync(path.join(work, 'src/Client/Hud.luau'), 'return "branch"');
+  git(work, 'commit', '-am', 'hud');
+  git(work, 'push', 'origin', 'feature');
+  w.write('src/Server/Round.luau', 'return "half done');
+  const { shown } = await w.run({ project: 'Game', ref: 'feature' });
+  assert.equal(shown.verdict, 'passed', shown.reason);
+  const { scripts } = w.copies.get('agent:copy1');
+  assert.deepEqual([scripts.get('ReplicatedStorage.Client.Hud').source, scripts.get('ServerStorage.Server.Round').source], ['return "branch"', 'return "round"']);
+  assert.deepEqual([shown.code.source, shown.code.ref, shown.code.ref_commit], ['ref', 'feature', git(work, 'rev-parse', 'HEAD').toString().trim()]);
+  const none = await w.run({ project: 'Game', ref: 'not-pushed' });
+  assert.deepEqual([none.shown.verdict, none.shown.fault], ['untested', 'yours']);
+  assert.match(none.shown.reason, /remote has no not-pushed: push it first/);
+  for (const [args, said] of [[{ ref: 'feature', change: ['a.luau'] }, /without change/], [{ ref: 'feature', source_dir: work }, /without change/], [{ ref: 'feature', project: 'all' }, /one project, not 'all'/], [{ ref: ' ' }, /ref is empty/], [{ linked_refs: { a: 'b' } }, /goes with ref/]]) {
+    const refused = await w.run({ project: 'Game', ...args });
+    assert.equal(refused.shown.verdict, 'refused', JSON.stringify(args));
+    assert.match(refused.shown.error ?? refused.shown.reason, said);
+  }
+  assert.equal(w.opens().length, 1);
+});
+
+test('codeAt (a test copy at a ref): served until it is closed, and then nothing of it is left', async () => {
+  const w = world();
+  const main = onMain(w);
+  const at = await w.feature.codeAt('Game', { ref: 'main', linkedRefs: {} });
+  assert.equal(at.code.ref_commit, main);
+  assert.ok(fs.existsSync(path.join(at.repoDir, 'src/Server/Round.luau')));
+  await at.ready();
+  await at.close();
+  assert.equal(fs.existsSync(at.repoDir), false);
+  await assert.rejects(w.feature.codeAt('Game', { ref: 'nope', linkedRefs: {} }), (e) => e.fault === 'yours' && /remote has no nope/.test(e.message));
+});
+
 test('change and source_dir name one game, one at a time, and change lists files', async () => {
   const w = world();
   for (const [args, said] of [
