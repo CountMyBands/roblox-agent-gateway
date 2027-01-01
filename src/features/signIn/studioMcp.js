@@ -14,7 +14,9 @@
 // A new account is logged (SIGN_IN_ACCOUNT_CHANGED). On a playtest machine a
 // setting that is off is turned on (SIGN_IN_STUDIO_MCP_TURN_ON: backed up,
 // replaced in one move); anywhere it stays off, Devices shows a red alert
-// (SIGN_IN_STUDIO_MCP_OFF).
+// (SIGN_IN_STUDIO_MCP_OFF). While a Studio there is connected to Studio MCP
+// (its own Studio list, asked before every write) the file is left alone
+// (SIGN_IN_STUDIO_MCP_WORKING_WINS).
 // It is read every SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS in the rounds of the
 // feature's one Studio-log reader (logReader.js), which shares each machine's
 // reads (its Studio processes) with the sign-in watch (watch.js).
@@ -25,7 +27,7 @@ import {
   SIGN_IN_REUSE_MS, SIGN_IN_STUDIO_MCP_ALERT_RECHECK_MS, SIGN_IN_STUDIO_MCP_OFF_NEEDS_OPEN_STUDIO,
   SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS, SIGN_IN_STUDIO_MCP_OFF, SIGN_IN_STUDIO_MCP_OFF_TEXT, SIGN_IN_STUDIO_MCP_TURN_ON,
   SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND, SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND_TEXT, SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR, SIGN_IN_STUDIO_MCP_TURN_ON_TEXT,
-  SIGN_IN_STUDIO_MCP_WORKING_WINS,
+  SIGN_IN_STUDIO_MCP_OFF_CAUSE_TEXT, SIGN_IN_STUDIO_MCP_UNREAD_CAUSE_TEXT, SIGN_IN_STUDIO_MCP_UNREAD_TEXT, SIGN_IN_STUDIO_MCP_WORKING_WINS,
 } from '../../constants/signIn.js';
 import { isJsonObject, readStore, writeFileAtomic } from '../../core/files.js';
 import { StudioLogs } from './logReader.js';
@@ -35,17 +37,21 @@ import { StudioLogs } from './logReader.js';
  * @typedef {import('../../machines/placeHost.js').Reach} Reach
  * @typedef {import('../../machines/placeHost.js').NoReach} NoReach
  *
+ * @typedef {{connected: boolean|null, why?: string}} Connected  whether a Studio is connected to a machine's Studio MCP (null: it can't be told, and why)
+ *
  * @typedef {object} McpState
  * @property {string|null} userId      the account Studio there runs as (null: not found in its logs)
  * @property {string|null} account     its name, else 'user <id>'
  * @property {boolean|null} enabled    Studio's MCP server switch for that account (null: unknown)
- * @property {string|null} problem     the alert's sentence while it is off and was not turned on
+ * @property {string|null} problem     the alert's sentence while it is off and was not turned on, or can't be read
  * @property {string|null} why         why it was not turned on
  * @property {number} checkedAt
  * @property {number|null} since       when the problem started
  * @property {string|null} error       the last check's failure
  * @property {boolean} [live]          the account came from a Studio open there now (SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO);
  *   false: no Studio is open, or only an older log named an account, so nothing about it is shown
+ * @property {boolean} [unread]        the last read failed with a Studio open there and none connected: problem says so, whoever is signed in
+ * @property {boolean} [leftAlone]     its file says off, and a Studio there is connected to Studio MCP
  * @property {boolean} [openKnown]     the machine's Studios were listed at this read (SIGN_IN_STUDIO_MCP_OFF_NEEDS_OPEN_STUDIO)
  */
 
@@ -124,10 +130,11 @@ export class StudioMcpWatch {
    * @param {string|null} [o.file]                  <data>/studio-mcp.json: each machine's last account, so a change while the app was off is still logged
    * @param {() => number} [o.now]
    * @param {typeof fetch|null} [o.fetch]           the name lookup (null: accounts are named by id)
-   * @param {(machine: string) => boolean} [o.mcpWorks]  the machine's live link lists Studio's tools now, which Studio
-   *   MCP does only while a Studio is connected to it (SIGN_IN_STUDIO_MCP_WORKING_WINS)
+   * @param {(machine: string) => boolean} [o.studioListed]  Studio MCP there had a Studio on its last list
+   *   (SIGN_IN_STUDIO_MCP_WORKING_WINS); its tools say nothing, they are listed with no Studio connected too
+   * @param {(machine: string) => Promise<Connected>} [o.studioConnected]  the same, asked now (default: its last list)
    */
-  constructor({ hostFor, machines, playtestMachine, activity, file = null, now = Date.now, fetch: fetchImpl = null, mcpWorks = () => false }) {
+  constructor({ hostFor, machines, playtestMachine, activity, file = null, now = Date.now, fetch: fetchImpl = null, studioListed = () => false, studioConnected = async (machine) => ({ connected: studioListed(machine) }) }) {
     this.hostFor = hostFor;
     this.machines = machines;
     this.playtestMachine = playtestMachine;
@@ -135,7 +142,8 @@ export class StudioMcpWatch {
     this.file = file;
     this.now = now;
     this.fetch = fetchImpl;
-    this.mcpWorks = mcpWorks;
+    this.studioListed = studioListed;
+    this.studioConnected = studioConnected;
     /** @type {Map<string, McpState>} */
     this.states = new Map();
     /** @type {Map<string, Promise<McpState|null>>} */
@@ -203,8 +211,10 @@ export class StudioMcpWatch {
     if ('problem' in reach || !logs.has('readStudioAccount')) return null;
     const { host } = reach;
     const label = reach.label || machine;
-    const found = await logs.account();
     const previous = this.states.get(machine) ?? null;
+    /** @type {import('../../machines/hosts/common.js').StudioAccount|null} */
+    let found;
+    try { found = await logs.account(); } catch (e) { return this.#unread(machine, label, logs, previous, errorText(e)); }
     // SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO: an account from no open Studio, or from a log older than every open one,
     // is a guess (edu, 2026-12-07): nothing is shown, logged or turned on for it, and what was known is kept for later.
     const processes = SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO && logs.has('listStudioProcesses')
@@ -213,7 +223,7 @@ export class StudioMcpWatch {
     if (!found?.userId || !accountIsLive({ name: found.log, processes, now: this.now() })) {
       if (!previous && !found?.userId) return null;
       /** @type {McpState} */
-      const quiet = { ...(previous ?? { userId: null, account: null, enabled: null, problem: null, why: null, since: null }), checkedAt: this.now(), error: null, live: false };
+      const quiet = { ...(previous ?? { userId: null, account: null, enabled: null, problem: null, why: null, since: null }), checkedAt: this.now(), error: null, live: false, unread: false };
       this.states.set(machine, quiet);
       return quiet;
     }
@@ -234,23 +244,62 @@ export class StudioMcpWatch {
     /** @type {string|null} */
     let why = null;
     try { enabled = mcpServerOn(found.settings); } catch { why = `its settings file (${userId}.json) is not readable JSON`; }
-    // A Studio there is connected to Studio MCP right now, so its switch is on, whatever this account's file says: the
-    // account read may be an old log's (edu, 2026-12-07), and its file is never written then.
-    if (enabled !== true && this.#working(machine)) { enabled = true; why = null; }
-    if (enabled === false) {
-      const turned = await this.#turnOn(machine, label, host, userId, account, found.settings);
-      if (turned === true) enabled = true;
-      else why = turned;
+    let leftAlone = false;
+    if (enabled !== true) {
+      const now = await this.#connected(machine);
+      if (now.connected) {
+        // A Studio there is connected to Studio MCP right now, so its switch is on, whatever this account's file says: the
+        // account read may be an old log's (edu, 2026-12-07), and its file is never written then.
+        enabled = true;
+        why = null;
+        leftAlone = true;
+        if (!previous?.leftAlone) this.activity.event({ type: 'sign-in', machine, message: `Studio's MCP server is not on in the settings file of ${account} on ${label}; the file is left alone, because a Studio there is connected to Studio MCP` });
+      } else if (enabled === false) {
+        const turned = now.connected === null
+          ? `the gateway can't tell whether a Studio there is connected to Studio MCP (${now.why ?? 'no answer'}), so its settings file is left alone`
+          : await this.#turnOn(machine, label, host, userId, account, found.settings);
+        if (turned === true) enabled = true;
+        else why = turned;
+      }
     }
-    const off = enabled !== true;
-    const problem = off && SIGN_IN_STUDIO_MCP_OFF ? fill(SIGN_IN_STUDIO_MCP_OFF_TEXT, { machine: label, account }) : null;
-    if (problem && !previous?.problem) {
-      this.activity.decide({ constant: 'signIn.SIGN_IN_STUDIO_MCP_OFF', action: 'other', machine, summary: `${problem}${why ? ` (not turned on: ${why})` : ''}`, agentText: problem, detail: { userId, account, why } });
+    const problem = enabled === true || !SIGN_IN_STUDIO_MCP_OFF ? null
+      : enabled === false ? fill(SIGN_IN_STUDIO_MCP_OFF_TEXT, { machine: label, account })
+        : fill(SIGN_IN_STUDIO_MCP_UNREAD_TEXT, { machine: label, account });
+    // Said once, and again when what it says or why changes (its mode changed, the write failed).
+    if (problem && (previous?.problem !== problem || previous?.why !== why)) {
+      this.activity.decide({ constant: 'signIn.SIGN_IN_STUDIO_MCP_OFF', action: 'other', machine, summary: `${problem}${why ? ` (${enabled === false ? 'not turned on: ' : ''}${why})` : ''}`, agentText: problem, detail: { userId, account, why } });
     } else if (!problem && previous?.problem) {
       this.activity.event({ type: 'sign-in', machine, message: `Studio's MCP server is on for ${account} on ${label} again` });
     }
     /** @type {McpState} */
-    const state = { userId, account, enabled, problem, why, checkedAt: this.now(), since: problem ? previous?.problem ? previous.since : this.now() : null, error: null, live: true, openKnown: Array.isArray(processes) };
+    const state = { userId, account, enabled, problem, why, checkedAt: this.now(), since: problem ? previous?.problem ? previous.since : this.now() : null, error: null, live: true, unread: false, leftAlone, openKnown: Array.isArray(processes) };
+    this.states.set(machine, state);
+    return state;
+  }
+
+  /**
+   * Its account or settings file could not be read: the log says so once, and with a Studio open there that is not
+   * connected to Studio MCP, so does the alert. What was known of it is kept.
+   * @param {string} machine @param {string} label @param {StudioLogs} logs @param {McpState|null} previous @param {string} error
+   * @returns {Promise<McpState>}
+   */
+  async #unread(machine, label, logs, previous, error) {
+    const processes = logs.has('listStudioProcesses') ? await logs.processes().catch(() => null) : null;
+    const stuck = Boolean(processes?.length) && (await this.#connected(machine)).connected === false;
+    const known = previous?.problem && !previous.unread && previous.live !== false;
+    const unread = stuck && !known && SIGN_IN_STUDIO_MCP_OFF;
+    const text = fill(SIGN_IN_STUDIO_MCP_UNREAD_TEXT, { machine: label, account: 'the account signed in there' });
+    if (unread && !previous?.unread) {
+      this.activity.decide({ constant: 'signIn.SIGN_IN_STUDIO_MCP_OFF', action: 'other', machine, summary: `${text} (${error})`, agentText: text, detail: { why: error } });
+    } else if (!previous?.error) {
+      this.activity.event({ type: 'sign-in', machine, message: `Studio's account and MCP server switch on ${label} could not be read: ${error}` });
+    }
+    /** @type {McpState} */
+    const state = {
+      ...(previous ?? { userId: null, account: null, enabled: null, problem: null, why: null, since: null }), checkedAt: this.now(), error,
+      ...(unread ? { problem: text, why: error, since: previous?.unread ? previous.since : this.now(), openKnown: true } : previous?.unread ? { problem: null, why: null, since: null } : {}),
+      unread,
+    };
     this.states.set(machine, state);
     return state;
   }
@@ -328,21 +377,40 @@ export class StudioMcpWatch {
     };
   }
 
-  /** SIGN_IN_STUDIO_MCP_WORKING_WINS and the machine's live link lists Studio's tools. @param {string} machine */
+  /** SIGN_IN_STUDIO_MCP_WORKING_WINS and a Studio is on the last list of the machine's Studio MCP. @param {string} machine */
   #working(machine) {
     if (!SIGN_IN_STUDIO_MCP_WORKING_WINS) return false;
-    try { return this.mcpWorks(machine) === true; } catch { return false; }
+    try { return this.studioListed(machine) === true; } catch { return false; }
+  }
+
+  /** The same, asked now. A list that does not come back leaves the last one standing. @param {string} machine @returns {Promise<Connected>} */
+  async #connected(machine) {
+    if (!SIGN_IN_STUDIO_MCP_WORKING_WINS) return { connected: false };
+    /** @type {Connected} */
+    let asked;
+    try { asked = await this.studioConnected(machine); } catch (e) { asked = { connected: null, why: errorText(e) }; }
+    return asked.connected === null && this.#working(machine) ? { connected: true } : asked;
   }
 
   /**
-   * The alert's sentence while Studio's MCP server is off there, else null. Clears at once when the machine's live link
-   * lists Studio's tools (SIGN_IN_STUDIO_MCP_WORKING_WINS), and reads the machine again then, so its state and Activity follow.
+   * Why test copies there can't connect, when the switch is the reason: it was off, or could not be read, the last time a
+   * Studio there showed its account (the copies that failed may all have closed since). Else null. @param {string} machine
+   */
+  causeOf(machine) {
+    const s = this.states.get(machine);
+    if (!s?.problem || this.#working(machine)) return null;
+    return fill(s.enabled === false && !s.unread ? SIGN_IN_STUDIO_MCP_OFF_CAUSE_TEXT : SIGN_IN_STUDIO_MCP_UNREAD_CAUSE_TEXT, { why: s.why ?? 'no reason given' });
+  }
+
+  /**
+   * The alert's sentence while Studio's MCP server is off there, or can't be read, else null. Clears at once when a Studio
+   * is on its Studio MCP's list (SIGN_IN_STUDIO_MCP_WORKING_WINS), and reads the machine again then, so its state and Activity follow.
    * @param {string} machine
    */
   problem(machine) {
     const s = this.states.get(machine);
     // SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO: an alert about an account no open Studio runs as stays quiet.
-    let problem = s?.live === false ? null : s?.problem ?? null;
+    let problem = s?.live === false && !s.unread ? null : s?.problem ?? null;
     // SIGN_IN_STUDIO_MCP_OFF_NEEDS_OPEN_STUDIO: shown only while a Studio is known to be open there, and read again soon.
     if (problem && SIGN_IN_STUDIO_MCP_OFF_NEEDS_OPEN_STUDIO && s?.openKnown !== true) problem = null;
     if (problem && s && this.now() - s.checkedAt >= SIGN_IN_STUDIO_MCP_ALERT_RECHECK_MS && !this.running.has(machine)) void this.check(machine, { maxAgeMs: 0 });

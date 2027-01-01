@@ -1004,6 +1004,18 @@ export function createFeature(ctx) {
     return p;
   }
 
+  /** A Studio was on the machine's last list since its link came up: connected to its Studio MCP. @param {string} machine */
+  const connectedListed = (machine) => backendOf(machine)?.state === 'connected' && mapListed(machine) && Boolean(listed.get(machine)?.size);
+
+  /**
+   * Whether any Studio is connected to the machine's Studio MCP, by its own Studio list, asked now. null: it did not
+   * answer, and why. @param {string} machine @returns {Promise<{connected: boolean|null, why?: string}>}
+   */
+  async function connectedNow(machine) {
+    if (await refreshMachine(machine, { probe: false })) return { connected: Boolean(listed.get(machine)?.size) };
+    return { connected: null, why: listError.get(machine) ?? 'its Studio MCP link is down' };
+  }
+
   /**
    * The gateway closed this window (close_studio, the dashboard's Close, a test copy's close): it leaves the list now,
    * with everything that follows a window leaving (its Rojo grace, its test copy's slot), and its machine's list is not
@@ -1186,7 +1198,7 @@ export function createFeature(ctx) {
   }
 
   const studios = {
-    parse, withStudioId, machineOf, linkUp, isListed, stillOpen, status, busy, inUse, sessionOf, studioState, studioClosed, list, snapshot, targetGone, noteListed, forget, closed, startPageWindow, startPageWindowOfProcess, processOf, refreshInBackground, refreshListsInBackground, refreshPlayModesInBackground, playModeOf, refreshMachine,
+    parse, withStudioId, machineOf, linkUp, isListed, stillOpen, status, busy, inUse, sessionOf, studioState, studioClosed, list, snapshot, targetGone, noteListed, forget, closed, startPageWindow, startPageWindowOfProcess, processOf, refreshInBackground, refreshListsInBackground, refreshPlayModesInBackground, playModeOf, refreshMachine, connectedListed, connectedNow,
     ownerOf, guardCall, blockedResult, timeoutAnswer, transitionWhile, transitionBarrier, markedText, unresponsiveText, callStudio, rawCall, busyWhile, windowOpenedAt,
     /** @param {string} fullId */
     machine: (fullId) => { const m = machineOf(fullId); return m ? backendOf(m) ?? null : null; },

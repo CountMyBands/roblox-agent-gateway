@@ -324,7 +324,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const playtests = createPlaytests({ ...ctx, deps: { studios: S, forward: (n, a) => router.forward(n, a), ...fd.playtests } });
 
   // 4. Sign-in watch, then 5. open_place / close_studio.
-  const signIn = createSignIn({ ...ctx, deps: { placeHost, ...(deps.fetch ? { fetch: deps.fetch } : {}), ...fd.signIn } });
+  const signIn = createSignIn({ ...ctx, deps: { placeHost, studios: S, ...(deps.fetch ? { fetch: deps.fetch } : {}), ...fd.signIn } });
   launch = createLaunch({
     ...ctx,
     deps: {
@@ -377,7 +377,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
         scripted.machineHealth.launchSettled(record);
         if (record.testCopy && (record.outcome === 'failed' || record.outcome === 'open_without_mcp') && !record.signedOut) void signIn.studioMcp.check(record.machine, { maxAgeMs: 0 });
       },
-      mcpProblem: (machine) => signIn.studioMcp.problem(machine),
+      mcpCause: (machine) => signIn.studioMcp.causeOf(machine),
       // STUDIO_LAUNCH_RECORD_LIMIT: the launch of a window still open is never dropped.
       stillOpen: (fullId) => S.stillOpen(fullId),
       ...fd.launch,
@@ -553,6 +553,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       quietWindow: (m, task, label, o) => L.launcher.quietWindow(m, task, label, o),
       // Named in a run's asset warning: "Assets aren't loading on <machine> (Studio signed in as <account>)".
       studioAccount: (m) => signIn.studioMcp.summaryOf(m)?.account ?? null,
+      mcpCause: (m) => signIn.studioMcp.causeOf(m),
       // A run's frozen code, served to its copies by its own Rojo server.
       exports: rojo.exports,
       // staged_dir's models: read as insert_instance reads a file, and brought into a run's copies as it does.

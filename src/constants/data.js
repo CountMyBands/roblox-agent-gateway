@@ -127,7 +127,7 @@ export const DATA_LOGS_DEVICES_MAX_BYTES = 2_097_152;
 
 /**
  * The Studio link log, under the data folder's logs: what happened to each machine's Studio MCP server (connected, down,
- * restarted and why, its tool count, what it wrote, taken out of the playtests), and a snapshot of the machine when it
+ * restarted and why, its tool count, what it wrote, taken out of the playtests, Studio's account and MCP switch there), and a snapshot of the machine when it
  * crashed, before a restart, and when test copies stop connecting. One JSON object per line, kept across restarts.
  *
  * Why: two playtest machines took no test copy for hours, and nothing on the hub's disk said why: those lines were only in

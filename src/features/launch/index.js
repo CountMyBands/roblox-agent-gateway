@@ -46,7 +46,7 @@ import { STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAU
  * @property {(machine: string, since: number, pid: number) => Promise<string|null>} [startPageOf]  the studios feature: that Studio process's window, first listed after `since`, when it sits on the Start Page
  * @property {(machine: string, pid: number) => Promise<string|null>} [startPageWindowOf]  the studios feature: that Studio process's window when it sits on its Start Page
  * @property {(fullId: string) => boolean} [stillOpen]  the studios feature: that window is still open, as far as its machine's list says
- * @property {(machine: string) => string|null} [mcpProblem]  the MCP-setting watch's sentence while Studio's MCP server is off there
+ * @property {(machine: string) => string|null} [mcpCause]  why copies there can't connect, when Studio's MCP switch is the reason (signIn.studioMcp.causeOf)
  * @property {(record: import('./launcher.js').LaunchRecord) => void} [onLaunchSettled]  every launch that settled (copies-not-connecting alert, MCP-setting check)
  * @property {(fullId: string) => string|null} [windowName]  the studios feature's place name for a window (the window buttons' answers)
  * @property {(fullId: string) => {placeId?: number|null, universeId?: number|null}|null} [placeInfo]  the studios feature's place for a window (Publish)
@@ -109,7 +109,7 @@ export function createFeature(ctx) {
   const copyStreaks = createCopyStreaks({
     activity, now,
     label: (machine) => router.enabled?.().find((/** @type {*} */ b) => b.id === machine)?.label || machine,
-    mcpProblem: (machine) => deps.mcpProblem?.(machine) ?? null,
+    mcpCause: (machine) => deps.mcpCause?.(machine) ?? null,
     onRaised: (machine) => deps.onCopiesNotConnecting?.(machine),
   });
   const launcher = createLauncher({

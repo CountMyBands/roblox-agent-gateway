@@ -126,6 +126,7 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {(args: {target_studio_id: string}) => Promise<*>} [closeStudio]  close_studio's work (the launch feature's closer.close); answers v2's {ok, ...} or a tool result
  * @property {{find: (q: string) => {project: Project}|{error: string}, list?: () => {id: string}[]}} [projects]  the Rojo projects (required to run)
  * @property {(machine: string) => string|null} [studioAccount]  the Roblox account Studio there runs as, when read (signIn.studioMcp): named in asset warnings
+ * @property {(machine: string) => string|null} [mcpCause]  why copies there can't connect, when Studio's MCP switch is the reason (signIn.studioMcp.causeOf): named on a machine out of the pool
  * @property {Forward} [forward]   execute_luau and video_capture as the router forwards Studio tools; o.timeoutMs is the call's own limit. Default: ctx.router.forward
  * @property {Files} [files]       the hub's disk (default: node fs)
  * @property {{open: (o: import('../rojo/exports.js').ExportInit) => import('../rojo/exports.js').Served, live?: (projectId: string) => Promise<ScriptNode[]>}} [exports]  serves a run's frozen code to its copies (the Rojo feature's; required for a project that maps files);
@@ -1661,6 +1662,7 @@ export function createFeature(ctx) {
     ...(ctx.dataDir ? { dataDir: ctx.dataDir } : {}), ...(deps.sleep ? { sleep: deps.sleep } : {}),
     known: (machine) => router?.backends?.has?.(machine) !== false,
     waited: () => slotQueue.some((w) => w.ready()),
+    copyCause: (machine) => deps.mcpCause?.(machine) ?? null,
     // Runs in line go on at once when a machine comes back, and hear why they wait when the last one leaves.
     changed: () => { admit(); moved(); },
   });

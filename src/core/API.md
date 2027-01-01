@@ -124,7 +124,7 @@ Add a machine's routes (the pairing routes above) answer a refusal as one plain 
                assetWarning,     // {game, text, account, at} or null: run_playtest's newest asset warning there (`PLAYTESTS_SCRIPTED_ASSET_WARNING_TEXT`), while Studio there runs as the account it was read under; for agents (list_devices), never shown on Devices, never a hold
                accountWarning,   // {account, previous, text, at} or null: a copy there ran on another Roblox account than the copy before it (`PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT`), while Studio there still runs as it; for agents only (list_devices), never shown on Devices, never a hold
                alerts: [{ id: 'studioMcpOff'|'copiesNotConnecting', sev: 'crit', text, cause, since }],   // red: the user must act ([] when fine).
-                                 // studioMcpOff: SIGN_IN_STUDIO_MCP_OFF (cause: why the gateway did not turn it on); copiesNotConnecting: TEST_COPIES_NOT_CONNECTING_AFTER (cause: the likely one)
+                                 // studioMcpOff: SIGN_IN_STUDIO_MCP_OFF (off or unreadable; cause: why the gateway did not turn it on, or what the read said); copiesNotConnecting: TEST_COPIES_NOT_CONNECTING_AFTER (cause: the likely one)
                linkRefresh,      // {card, word, rest, since, waitingFor: [string]}|null: Studio updated under its link ("Client proxy is out of date"), which restarts by
                                  // itself once nothing runs there (machines.staleLinkRestart); grey, nothing for the user to do. null while fine or down
                appUpdate,        // {card, version, since, waitingFor: [string]}|null: its app has this update ready and installs it when its playtests end
