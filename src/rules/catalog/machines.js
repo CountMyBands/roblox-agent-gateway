@@ -49,6 +49,16 @@ export default [
     appliesTo: ['list_roblox_studios', 'instructions', 'tools'],
     v2: 'server.js:1500, 1510, 2106 (enabled: false)',
   }),
+  defineRule({
+    id: 'machines.agentsMayFix', title: 'Agents may fix it', group,
+    type: t.switch(), default: true, scopes: ['machine'], safetyRail: true, level: 'essential',
+    why: "Whether an agent you gave access (Settings, Agent access) may use it on this machine: look at its programs and log, end a stuck Studio, run commands, restart it. Off: no agent does any of that here, whatever it was given. Agents without access never can.",
+    learnedFrom: { date: '2026-12-31', ref: 'the user: "I want all the machines on the gateway", on an agent that diagnoses and fixes them' },
+    applies: 'immediately',
+    agentText: "Agents may not look into or fix '{machine}': \"Agents may fix it\" is off for it. Only a person turns it on, there or on the hub. Tell the user what you found from outside.",
+    appliesTo: ['machine_check', 'machine_fix', 'machine_command', 'machine_restart', 'Devices'],
+    v2: 'none: new in v3',
+  }),
   // src/core/machineMode.js reads it: router.playtestMachines() (test copies, wait_for_playtest's picks) and the
   // launcher's refusal of agents' open_place.
   defineRule({

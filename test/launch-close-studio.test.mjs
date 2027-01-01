@@ -1,6 +1,7 @@
 // close_studio (src/features/launch/closer.js): only windows the gateway
 // opened (or user_studio), never during a playtest, never with unsaved edits
 // unless discard_unsaved, and test copies through the test-copies feature.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

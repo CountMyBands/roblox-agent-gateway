@@ -9,6 +9,7 @@
 // A fake Rojo (HTTP + a WebSocket that echoes), the relay and the forwarder
 // all listen on 127.0.0.1 on free ports (port 0); no real Rojo, Studio, device
 // or LAN address is used.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';

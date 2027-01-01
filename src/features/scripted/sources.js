@@ -8,7 +8,7 @@
 //              then did every file hold what was copied at one moment. A folder that keeps changing past
 //              playtests.scripted.settleSeconds ends the run untested, naming the files.
 //   layers     where files are read from: this PC's disk (diskLayer), or a commit with some files from disk
-//              (gitSources.js: change, source_dir and staged_dir). Links are followed, so the copy holds real files only.
+//              (gitSources.js: change, source_dir, staged_dir and ref). Links are followed, so the copy holds real files only.
 //   the copy   keeps every file's place relative to the others, so the project's own relative paths work in it.
 //
 // No source folder is ever written to. Files with the same content are stored once (hard links), all exports together
@@ -41,7 +41,7 @@ import { readStaged } from './staged.js';
  * @typedef {{files: Map<string, FileNode>, dirs: Set<string>, projects: Map<string, *>, dead: Map<string, string>}} Plan  by absolute path as the project names it; dead: links to nothing, and where they point
  *
  * @typedef {object} CodeInfo  what a run says it tested (the answer's code)
- * @property {'folder'|'change'|'source_dir'|'staged_dir'} source
+ * @property {'folder'|'change'|'source_dir'|'staged_dir'|'ref'} source
  * @property {string} what     in words
  * @property {string} hash     the export's hash: every file's place and content
  * @property {number} files
@@ -52,10 +52,12 @@ import { readStaged } from './staged.js';
  * @property {string[]} [change]
  * @property {string[]} [unused_change]
  * @property {string} [source_commit]
+ * @property {string} [ref]         the branch, pull request or commit asked for
+ * @property {string} [ref_commit]  the commit it was then
  * @property {{folder: string, hash: string, added: string[], replaced: string[], gone: string[], unused?: string[], models: import('./staged.js').StagedModel[]}} [staged]
  *   what came from staged_dir; hash: all of it; unused: code no project path uses
  * @property {string[]} [from_project_folder]
- * @property {{repo: string, commit: string, changed_files: number}[]} [linked_repos]
+ * @property {{repo: string, commit: string, changed_files: number, ref?: string, uncommitted_left_out?: number}[]} [linked_repos]  with ref, only what its commit has; uncommitted_left_out: files there that were not in it
  *
  * @typedef {object} Frozen
  * @property {string} id
@@ -350,13 +352,13 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
 
   /**
    * Freezes a project's code for one run.
-   * @param {{id: string, project: {name: string, projectPath: string}, change?: string[]|null, sourceDir?: string|null, stagedDir?: string|null, halt?: () => void, say?: (text: string) => void, line?: InLine|null, earlier?: Map<string, string>|null, onKept?: () => void}} o
+   * @param {{id: string, project: {name: string, projectPath: string}, change?: string[]|null, sourceDir?: string|null, stagedDir?: string|null, ref?: string|null, linkedRefs?: Record<string, string>|null, halt?: () => void, say?: (text: string) => void, line?: InLine|null, earlier?: Map<string, string>|null, onKept?: () => void}} o
    *   halt: throws once the run is cancelled; line: the run's place in line, taken when the folder is not quiet at once: it is
    *   looked at until the first quiet moment, at the longest until the run's turn comes. Without one, until playtests.scripted.settleSeconds is over.
    *   earlier: what each file held when the run was asked for, from before a restart (revive); onKept: what a restart needs of it is on the disk
    * @returns {Promise<Frozen>}
    */
-  async function freeze({ id, project, change = null, sourceDir = null, stagedDir = null, halt = () => {}, say = () => {}, line = null, earlier = null, onKept = () => {} }) {
+  async function freeze({ id, project, change = null, sourceDir = null, stagedDir = null, ref = null, linkedRefs = null, halt = () => {}, say = () => {}, line = null, earlier = null, onKept = () => {} }) {
     const started = now();
     const dir = dirOf(id);
     used.add(dir);
@@ -371,7 +373,7 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
       if (stagedDir) say('reading staged_dir');
       const staged = await takeStaged();
       halt();
-      const from = change || sourceDir || staged ? await gitSources.open({ projectFile: project.projectPath, change, sourceDir, staged, halt, say, scratch: path.join(dir, '.git-work') }) : { layer, info: () => ({}), done: async () => {} };
+      const from = change || sourceDir || staged || ref ? await gitSources.open({ projectFile: project.projectPath, change, sourceDir, staged, ref, linkedRefs, halt, say, scratch: path.join(dir, '.git-work') }) : { layer, info: () => ({}), done: async () => {} };
       const maxBytes = Math.max(1, Number(rules.get('playtests.scripted.exportsMaxMb')) || 1) * MB;
       const settleMs = Math.max(0, Number(rules.get('playtests.scripted.settleSeconds')) || 0) * SECOND;
       const marker = randomInt(PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN, PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN * 2); // not-a-rule: any number in one range
@@ -466,7 +468,7 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
       }
       // What was saved between the call and the moment the code was taken: the run tests that, not what its caller had then.
       const changed = [...[...copied].filter(([at, c]) => atCall.get(at) !== c.hash).map(([at]) => at), ...[...atCall.keys()].filter((at) => !copied.has(at))].map(nameOf).sort();
-      const extra = from.info(plan);
+      const extra = await from.info(plan);
       // Its code was read between two looks that found the same: what is tested is what the hash says.
       if (staged && (await takeStaged())?.hash !== staged.hash) throw sourceError(PLAYTESTS_SCRIPTED_STAGED_CHANGED_TEXT, 'yours');
       const models = [];
@@ -476,7 +478,7 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
         await store(path.join(dir, kept), bytes, model.hash, maxBytes, written);
         models.push({ ...model, kept });
       }
-      const linked = await gitSources.linkedRepos(plan, project.projectPath, sourceDir);
+      const linked = ref ? [] : await gitSources.linkedRepos(plan, project.projectPath, sourceDir);
       await from.done();
       const rels = [...copied].map(([at, c]) => ({ rel: path.relative(/** @type {string} */ (base), at).replaceAll('\\', '/'), at, ...c })).sort((a, b) => (a.rel < b.rel ? -1 : 1));
       const size = rels.reduce((n, f) => n + f.size, 0);
@@ -498,7 +500,7 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
       const manifest = {
         format: PLAYTESTS_SCRIPTED_KEPT_FORMAT, id, repo, repoDir: inDir(out(repo)), projectFile: inDir(out(project.projectPath)), marker, placeIds: Array.isArray(value?.servePlaceIds) ? value.servePlaceIds.map(Number) : [], models, mapsFiles: pathsIn(value?.tree).length > 0, ms: now() - started, placeScripts, changed,
         code: {
-          source: sourceDir ? 'source_dir' : staged ? 'staged_dir' : change ? 'change' : 'folder',
+          source: ref ? 'ref' : sourceDir ? 'source_dir' : staged ? 'staged_dir' : change ? 'change' : 'folder',
           what: gitSources.describe({ sourceDir, change, staged, main: extra.main }),
           hash: sha256(rels.map((f) => `${f.rel}\0${f.hash}\n`).join('')), files: rels.length, mb: Math.round(size / MB * 10) / 10, // not-a-rule: one decimal
           taken_at: new Date(takenAt).toISOString(), ...(changed.length ? { changed_since_call: { count: changed.length, names: namesText(changed) } } : {}), ...extra, ...(staged ? { staged: { folder: staged.folder, hash: staged.hash, ...extra.staged, models: models.map(({ kept: _k, ...m }) => m) } } : {}), ...(linked.length ? { linked_repos: linked } : {}),

@@ -3,6 +3,7 @@
 // that has one (empty: the hub first), with no dashboard pick needed, never a test copy; with none open it syncs
 // nothing and says to open it on the first machine of that order. A project already syncing stays where it is. The
 // order is a setting: no machine is named in code. Rojo, the plugin and Studio are fakes (src/features/rojo/fakes.js).
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';

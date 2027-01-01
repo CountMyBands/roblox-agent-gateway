@@ -24,6 +24,8 @@ export function createActivityLog({ dataDir, file, match, maxBytes }) {
       try { kept = match(entry); } catch { kept = false; }
       if (kept) log.append(keepable(entry, 1));
     },
+    /** Appends a line that is no Activity entry, as it is (the Studio link log's snapshots). @param {Record<string, *>} line */
+    append(line) { log.append(line); },
     /** Resolves once every append so far is on disk (tests, shutdown). */
     flush: log.flush,
   };

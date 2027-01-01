@@ -2,6 +2,7 @@
 // hub holds for a pending update (503 + NETWORK_DRAINING_HEADER 'update',
 // APP_UPDATE_QUEUES_HELD_CALLS), through the hub's restart (the link drops),
 // and sends the hub's answer when the new gateway runs it. Loopback, port 0.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startAgentMcp } from '../src/devices/agentMcp.js';

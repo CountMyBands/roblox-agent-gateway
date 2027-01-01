@@ -7,6 +7,7 @@
 export const SETTINGS_JUMP = [
   { id: 'general', title: 'General', words: 'hub machine gateway change hub notifications notify' },
   { id: 'agents', title: 'Agents', words: 'release check reports folder model files insert_instance' },
+  { id: 'access', title: 'Agent access', words: 'permission machines fix commands restart allow ask key pause' },
   { id: 'uploads', title: 'Uploads & screening', words: 'screening engine model fallback effort lock uploads approval goes up on its own waits for you' },
   { id: 'rojo', title: 'Rojo', words: 'rojo links app tunnel tailscale lan this pc' },
   { id: 'network', title: 'Network', words: 'port lan tailscale tailnet devices connect' },
