@@ -518,6 +518,33 @@ export const TRANSFER_INSERT_STRICT_PATHS_TEXT = 'file_path must be an absolute 
 export const TRANSFER_INSERT_MODEL_FILES_ONLY_TEXT = "insert_instance loads only .rbxm (binary) or .rbxmx (XML) model files; '{path}' {problem}.";
 
 /**
+ * Files search_place_file looks into, and insert_instance takes instance_paths from.
+ *
+ * Why: Places and models share one binary format, which the gateway reads in pieces. The XML forms would have to be read whole.
+ * Platform fact (Studio, Roblox or the OS).
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: search_place_file, insert_instance with instance_paths
+ */
+export const TRANSFER_PLACE_EXTENSIONS = Object.freeze(['.rbxl', '.rbxm']);
+
+/**
+ * What agents are told when a file is not one of TRANSFER_PLACE_EXTENSIONS.
+ *
+ * Why: Says which formats can be looked into, so the agent saves the other ones again as one of them.
+ * Applies to: search_place_file, insert_instance with instance_paths
+ */
+export const TRANSFER_PLACE_EXTENSIONS_TEXT = "Only binary place and model files (.rbxl, .rbxm) can be looked into; '{path}' {problem}.";
+
+/**
+ * Rows search_place_file answers when the call gives no limit.
+ *
+ * Why: Enough to see what a folder holds without filling the agent's context. The answer gives the total, and limit and
+ * offset bring the rest.
+ * Applies to: search_place_file
+ */
+export const TRANSFER_PLACE_SEARCH_ROWS = 50;
+
+/**
  * What agents are told when a model file is over TRANSFER_INSERT_MAX_MB.
  *
  * Why: Gives the size and the cap so the agent knows to split or slim the file.
