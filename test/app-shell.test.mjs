@@ -3,6 +3,7 @@
 // folder is a temp folder. Covers the hub and device start, the doorway and
 // its watchdog alert, the quit order, Start at login and the approval
 // notification.
+import './temp.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';

@@ -3,6 +3,7 @@
 // (Server datamodel only in Play), wait_for_playtest and start_stop_play are
 // the real ones, and the test copy is a fake opener over that server. Also
 // stop() closing a run's copy. Nothing touches a real machine.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

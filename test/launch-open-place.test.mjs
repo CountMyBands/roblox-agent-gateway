@@ -2,6 +2,7 @@
 // on a machine, cools down after a launch that never connected, refuses a
 // signed-out machine, persists its launches. Everything runs on the fake
 // world (src/machines/placeHostFake.js): no processes, no Studio, virtual time.
+import './temp.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';

@@ -2,6 +2,7 @@
 // the key's permission check through Open Cloud introspection, the save →
 // download → Place Publishing flow on fakes, and every refusal. Nothing here
 // reaches Roblox.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createFakeWorld } from '../src/machines/placeHostFake.js';

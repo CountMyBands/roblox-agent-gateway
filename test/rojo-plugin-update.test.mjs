@@ -13,6 +13,7 @@
 //   - restart.js never restarts the user's own window, one in Play or one
 //     with unsaved changes.
 // Fakes only: fake Studios, a fake device link, fake place hosts. No real machine.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

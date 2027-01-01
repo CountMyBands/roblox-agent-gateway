@@ -2,6 +2,7 @@
 // itself (never PowerShell, ps, open or kill), and how the real place
 // hosts are chosen and wired: realPlaceHosts, the resolver, the stubs when no
 // runner is passed, and the Studio process lister for the studios feature.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';

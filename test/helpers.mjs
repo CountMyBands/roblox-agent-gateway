@@ -2,6 +2,7 @@
 // machines reached through their app, whose app runs here in-process), an MCP
 // client for it, and polling. Everything runs against
 // test/mock-studio-backend.mjs.
+import './temp.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

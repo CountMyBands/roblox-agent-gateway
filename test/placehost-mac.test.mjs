@@ -1,6 +1,7 @@
 // The real Mac place host (src/machines/hosts/mac.js), on this Mac, against a
 // fake runner. Unchanged scripts match v2's lib/place-hosts.js. Nothing
 // here starts a Studio (one test runs a stop script on sleeps).
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

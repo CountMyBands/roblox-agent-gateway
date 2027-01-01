@@ -1,5 +1,6 @@
 // When Studio on a machine last renewed its sign-in token, from its logs (hosts/common.js readLocalTokenRenewal), for
 // run_playtest's multi-client token turn (playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN).
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

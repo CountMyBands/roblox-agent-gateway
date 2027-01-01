@@ -2,6 +2,7 @@
 // stay named constants whatever GATEWAY_RELEASE says, and bin/dev.mjs
 // --beside picks them (with free device and plugin ports, no tailnet and
 // observe mode).
+import './temp.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
