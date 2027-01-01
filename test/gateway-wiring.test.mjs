@@ -14,7 +14,7 @@ import { mockMachine, sleep, startGateway, textOf, tmpDir } from './helpers.mjs'
 import { HEALTH_ASKED_TIMEOUT_MARGIN_MS, HEALTH_FORWARD_TIMEOUT_MAX_MS } from '../src/constants/health.js';
 import { PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS } from '../src/constants/playtests.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
-import { ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_TIMEOUT_SECONDS } from '../src/constants/rojo.js';
+import { ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_FIRST_SYNC_SECONDS } from '../src/constants/rojo.js';
 
 /** @type {Awaited<ReturnType<typeof startGateway>>} */
 let g;
@@ -100,7 +100,7 @@ test('rojo_connect: one window at a time; a second window is refused naming the 
   assert.deepEqual(g.gw.features.rojo.rojoProjectsOf('win:other'), [projectId]);
   const script = sent.win.filter((c) => c.tool === 'execute_luau').at(-1);
   assert.match(script.code, /local action = "connect"/);
-  assert.equal(script.timeoutMs, (ROJO_CONNECT_TIMEOUT_SECONDS + ROJO_CONNECT_CALL_MARGIN_SECONDS) * 1000, 'the Studio call gets timeout_seconds + the margin, through router.forward');
+  assert.equal(script.timeoutMs, (ROJO_FIRST_SYNC_SECONDS + ROJO_CONNECT_CALL_MARGIN_SECONDS) * 1000, 'the Studio call gets timeout_seconds + the margin, through router.forward');
 
   // A second window, without takeover: refused, naming the holder; nothing runs.
   let sentBefore = sent.win.length;
