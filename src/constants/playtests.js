@@ -1712,13 +1712,23 @@ export const PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS = 3_600_000;
 export const PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN = 10;
 
 /**
- * One git command on a run's source, time limit (ms); fetching and reading every file have PLAYTESTS_SCRIPTED_FETCH_TIMEOUT_MS.
+ * How long one git command on a run's source may print nothing (ms); fetching and reading every file have PLAYTESTS_SCRIPTED_FETCH_TIMEOUT_MS.
  *
- * Why: a hung git must not hold the run.
+ * Why: a hung git must not hold the run. But a PC short of memory can stand still as a whole: the hub did for 30.6 s and for
+ * 23.9 s on 2027-01-01 (08:38Z and 08:39Z), computing nothing, and right after each a git command that takes under a second
+ * ended its run at the 15 s this was. Twice the longer of the two.
  * v2: lib/scripted-playtests.js:252 (execFile git timeout 15_000)
  * Applies to: run_playtest
  */
-export const PLAYTESTS_SCRIPTED_GIT_TIMEOUT_MS = 15_000;
+export const PLAYTESTS_SCRIPTED_GIT_TIMEOUT_MS = 60_000;
+
+/**
+ * Why git gave no answer while a run's code was read. {why}: no output in time, no start, or a crash.
+ *
+ * Why: "timed out after 15s" left the caller to guess whether their code was at fault.
+ * Applies to: run_playtest, open_test_copy, sync_test_copy
+ */
+export const PLAYTESTS_SCRIPTED_GIT_STOPPED_TEXT = 'git gave no answer: {why}. That is the gateway, not your code';
 
 /**
  * Largest text git may print for a run's source (bytes); file contents have no limit of their own.
