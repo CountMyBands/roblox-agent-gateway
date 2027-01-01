@@ -3513,7 +3513,7 @@ test('PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT: a copy on another account than it
   assert.equal(s.feature.accountWarnings().length, 1, 'Devices keeps it while Studio there runs as that account');
 });
 
-test("a project hosted on another machine is refused, and the hub's folder of the same path is never tested for it", async () => {
+test("a project on another machine whose app can't hand its code over stays untested, and the hub's folder of the same path is never tested for it", async () => {
   const { project } = oneProject(tmp());
   const away = { ...project, id: 'p9', name: 'Hollow Game', host: 'igloo' };
   const list = { p9: away, p1: project };
@@ -3521,12 +3521,10 @@ test("a project hosted on another machine is refused, and the hub's folder of th
   const s = setup({ projects });
   for (const extra of [{}, { overrides: { 'Body.Machine': true }, overrides_module: 'src/Settings.lua' }]) {
     const r = await s.run({ project: 'Hollow Game', ...extra });
-    assert.equal(r.value.verdict, 'refused');
-    assert.match(r.value.error, /^Hollow Game was not tested: its files are on 'igloo'/);
+    assert.equal(r.value.verdict, 'untested');
+    assert.match(r.value.error, /no link to other PCs/);
   }
-  const harness = await s.feature.injectHarness('p9', 'agent:x');
-  assert.equal(harness.ok, false);
-  assert.match(harness.error, /its files are on 'igloo'/);
+  await assert.rejects(s.feature.injectHarness('p9', 'agent:x'), /no link to other PCs/);
   assert.equal(s.calls.length, 0, 'no copy opened, nothing written into one');
 
   // 'all': listed first, it does not hide the hub's project of the same path, and the answer and report name it.

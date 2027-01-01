@@ -330,7 +330,7 @@ opens the files there (`src/devices/filesHost.js`).
 | `/art/sign.png`, `C:\art\sign.png`, `studio_mac:/art/sign.png` (its own machine) | the file on its own PC. Needs no switch |
 | `studio_pc:C:\art\sign.png` (the hub) | the hub's file: reading needs **Can read files on other machines**, writing (`save_image`) **Can write files on other machines**. Each use is in the Activity. The hub's own data folder stays closed, except its results |
 | `den_pc:/art/sign.png` (a third machine) | refused for now |
-| a folder for `source_dir`, `staged_dir` or `project_path` | refused: projects are on the hub. `ref` tests a pushed branch from any PC |
+| a folder for `source_dir` or `staged_dir`, a project file for `project_path` | on its own PC too; see [Code](#code) |
 
 For an agent on the hub nothing changes. An app from before this can't open files: a path is then refused with "update the app
 on that PC", never looked up on the hub, and results stay on the hub and say so.
@@ -360,6 +360,38 @@ on that PC", never looked up on the hub, and results stay on the hub and say so.
   its own, and the app answers "still waiting" with that reason after `DEVICES_FILES_ANSWER_HOLD_MS`, so the link and every
   other call go on.
 - **In memory** a file is never whole: it crosses in pieces of `DEVICES_LINK_CHUNK_BYTES`. One that changes meanwhile is an error.
+
+### Code
+
+`run_playtest`, `open_test_copy` and `sync_test_copy` can take their code from a paired machine: a project hosted there, or a
+`source_dir` or `staged_dir` that an agent on it names, for a project of its own or one of the hub's. The app there
+(`src/devices/codeHost.js`) freezes what the run uses with the hub's own code (`features/scripted/sources.js`), git's part of it
+included, at one moment. The hub (`features/scripted/codeThere.js`) reads that copy into the run's own folder, and from there
+everything goes on as with a project of its own, on any playtest machine.
+
+```
+hub -> app  code.start {"code","project"|"inRepo":{"file","origin"},"name","change"?,"sourceDir"?,"stagedDir"?,"ref"?,"linkedRefs"?,"rules"}   {}
+hub -> app  code.state {"code","version","turn"}     {"version","doing","began","late"?,"done"?:{"size"},"error"?,"fault"?}
+hub -> app  code.read {"code","parts":[{"file","offset","length"}]}   {"data"}: gzip, base64; file 0 says what the copy is
+hub -> app  code.drop {"code"}                       the copy there goes
+hub -> app  code.game {"project"}                    {"text"|null}: the game's own file for run_playtest beside the project file
+hub -> app  code.git {"project"}                     {"commit","uncommitted"} | null
+```
+
+- **Whose project.** A project's name means the one on the caller's PC when several machines have it. `project: 'all'` is every
+  project on the caller's PC; the others are in `hosted_elsewhere`, each with the id that tests it. An agent on any machine may test
+  a project by its id, as `rojo_connect` already syncs it to any machine. A `source_dir` or `staged_dir` opens only for the agents
+  of the machine it is on, while their call names it. `rojo_project`'s `add` needs **Machine may host Rojo projects** set to Yes for
+  the machine (`rojo.mayHost`).
+- **A hub project with a folder of another machine.** The folder has to be a checkout of the same repo: its `origin` is compared
+  with the project's. What git ignores comes from that machine too.
+- **What the app opens:** the files the project file maps, as Rojo would serve them, and never its own data folder.
+- **What the hub checks** before it writes anything: every name stays inside the run's folder, no two differ only by case, and the
+  bytes of each file have the hash the app gave. Files the hub already has from another run are not sent again.
+- **Settings** are the hub's (`DEVICES_CODE_RULES`): the app gets them with `code.start`.
+- **Left behind.** The copy on the app's machine goes when the hub has it, when the run ends, when the hub has not asked for
+  `DEVICES_LINK_PIECES_ABANDONED_MS`, and at the app's next start.
+- **An older app** gets "update the app on that PC" (`DEVICES_CODE_APP_TOO_OLD_TEXT`), and nothing is tested.
 
 ### Blender jobs
 

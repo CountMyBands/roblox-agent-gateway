@@ -555,9 +555,10 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
   /**
    * An id, name, folder/name label or project file path that matches exactly
    * one project (the same rules the plugin uses).
-   * @param {*} query @returns {{project: Project, error?: undefined}|{error: string, project?: undefined}}
+   * @param {*} query @param {string|null} [near] the PC its caller runs on (null: the hub), whose project wins over another PC's of that name
+   * @returns {{project: Project, error?: undefined}|{error: string, project?: undefined}}
    */
-  function find(query) {
+  function find(query, near) {
     if (query == null || String(query).trim() === '') return { error: 'Name the project: its id, name, folder/name label or project file path (see rojo_projects).' };
     const byId = projects.get(String(query)) ?? exported.get(String(query));
     if (byId) return { project: byId };
@@ -577,7 +578,9 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
         if (!matches.length) matches = [...projects.values()].filter((p) => loose(pathsOf(p).basename(p.folderPath)) === want);
       }
     }
-    if (matches.length === 1) return { project: matches[0] };
+    // The same project on several PCs: the one on the PC its caller runs on.
+    const own = near === undefined ? [] : matches.filter((p) => (isRemote(p) ? p.host : null) === near);
+    if (matches.length === 1 || own.length === 1) return { project: own.length === 1 ? own[0] : matches[0] };
     const names = (matches.length ? matches : [...projects.values()]).map((p) => publicProject(p).label).join(', ') || 'none';
     return matches.length
       ? { error: `'${query}' matches more than one project (${names}). Use the folder/name label or the id.` }

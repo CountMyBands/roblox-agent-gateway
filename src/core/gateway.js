@@ -102,7 +102,7 @@ import { APP_UPDATE_NAMES_SYNCS_IN_PLAY, APP_UPDATE_SYNCS_IN_PLAY_EVERY_MS } fro
  * @property {typeof fetch} [fetch]           Roblox (universe lookups, place downloads, uploads)
  * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]
  * @property {() => number} [now]
- * @property {{find: (project: string) => {project: {id: string, name: string, projectPath: string}}|{error: string}, list?: () => {id: string}[]}} [projects]
+ * @property {{find: (project: string, near?: string|null) => {project: {id: string, name: string, projectPath: string}}|{error: string}, list?: () => {id: string}[]}} [projects]
  *   the projects open_test_copy and run_playtest find; default: the Rojo feature's (rojo.projects)
  * @property {Partial<Record<'studios'|'playtests'|'signIn'|'launch'|'rojo'|'testCopies'|'uploads'|'transfer'|'images'|'devices'|'scripted'|'status'|'agentAccess', Record<string, *>>>} [features]  per-feature deps, merged last
  * @property {{start?: (b: Backend) => void, randomCode?: () => string, now?: () => number}} [addMachines]
@@ -475,6 +475,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       injectHarness: (/** @type {string} */ projectId, /** @type {string} */ target, /** @type {string|null} */ from = null) => scripted.injectHarness(projectId, target, from),
       // open_test_copy and sync_test_copy ref: the project's code at a commit, frozen and served as a run's is.
       codeAt: (/** @type {string} */ projectId, /** @type {{ref: string, linkedRefs: Record<string, string>}} */ at) => scripted.codeAt(projectId, at),
+      // The checkout of a project on a paired PC, as its app reads it there.
+      gitThere: (/** @type {{host?: string|null, projectPath?: string}} */ project) => scripted.gitThere(project),
       unresponsive: () => S.healthSummary().filter((h) => h.quarantined).map((h) => ({ targetStudioId: h.targetStudioId, since: h.since, quarantined: true })),
       ...fd.testCopies,
     },
@@ -557,6 +559,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       studioAccount: (m) => signIn.studioMcp.summaryOf(m)?.account ?? null,
       // A run's frozen code, served to its copies by its own Rojo server.
       exports: rojo.exports,
+      // Code on a paired PC, frozen by its app.
+      devices,
       // staged_dir's models: read as insert_instance reads a file, and brought into a run's copies as it does.
       models: transfer,
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
@@ -723,7 +727,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   // Whose disk a path in an agent's call is on, and the files of agents on paired PCs (docs/EVERY-PC.md).
   const callerFiles = createCallerFiles({
     rules, activity, router, devices, dataDir, uploads: { extensionsOf: U.service.extensionsOf, maxFiles: UPLOADS_BATCH_MAX_ITEMS },
-    inUse: (folder) => testCopies.copies.readsFrom(folder) || blender.readsFrom(folder),
+    inUse: (folder) => testCopies.copies.readsFrom(folder) || blender.readsFrom(folder) || scripted.readsFrom(folder),
   });
   // callerFiles after the features: its first look for copies nothing needs comes once they know what they still do.
   const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, deviceTools, scripted, blender, deviceLoad, status, deviceHealth, settingsTools, agentTools, callerFiles];

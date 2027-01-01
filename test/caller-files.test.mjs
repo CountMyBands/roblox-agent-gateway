@@ -90,8 +90,9 @@ after(async () => {
 beforeEach(() => { given = null; while (undo.length) /** @type {() => void} */ (undo.pop())(); });
 
 test('every tool argument on the list exists, and every path argument of a gateway tool is on it or read by its own tool', () => {
-  const own = new Set(['insert_instance.file_path', 'search_place_file.file_path', 'save_image.source', 'save_image.destination', 'open_place.file']); // open_place: on the machine it names
-  const listed = Object.entries(DEVICES_FILES_ARGUMENTS).flatMap(([tool, s]) => [.../** @type {*} */ (s).copied ?? [], .../** @type {*} */ (s).projects ?? []].map((a) => [tool, a.replace(/\[\]/, '')]));
+  const own = new Set(['insert_instance.file_path', 'search_place_file.file_path', 'save_image.source', 'save_image.destination', 'open_place.file', // open_place: on the machine it names
+    'run_playtest.source_dir', 'run_playtest.staged_dir', 'rojo_project.project_path']);
+  const listed = Object.entries(DEVICES_FILES_ARGUMENTS).flatMap(([tool, s]) => s.copied.map((a) => [tool, a.replace(/\[\]/, '')]));
   const all = new Map();
   const walk = (/** @type {*} */ props, /** @type {string} */ at) => { for (const [k, v] of Object.entries(props ?? {})) { all.set(at + k, v); walk(/** @type {*} */ (v).items?.properties, `${at}${k}.`); } };
   for (const t of gw.router.features.values()) walk(t.inputSchema?.properties, `${t.name}.`);
@@ -149,10 +150,8 @@ test('the hub\'s disk takes a switch of its own for reading and one for writing,
   } finally { set('devices.canReadOtherFiles', false); }
 });
 
-test('a path that is none there, another PC\'s, or a project folder: the refusal says whose disk was looked at', async () => {
+test('a path that is none there, or another PC\'s: the refusal says whose disk was looked at', async () => {
   instead('open_test_copy');
-  instead('run_playtest');
-  instead('rojo_project');
   for (const [args, want] of /** @type {[Record<string, *>, RegExp][]} */ ([
     [{ place_file: path.join(art, 'gone.rbxl') }, /There is no '.*gone\.rbxl' on 'imac'.*A file on the hub is 'win:'/],
     [{ place_file: 'art/game.rbxl' }, /not a full path on 'imac'/],
@@ -160,18 +159,40 @@ test('a path that is none there, another PC\'s, or a project folder: the refusal
     [{ place_file: path.join(appData, 'pairing.json') }, /own data folder/],
   ])) { const r = await ask('paired', 'open_test_copy', args); assert.ok(r.isError, r.text); assert.match(r.text, want); }
   assert.match((await ask('hub', 'open_test_copy', { place_file: `imac:${place}` })).text, /is on 'imac', and files there can't be used from 'win' yet/);
-  for (const key of ['source_dir', 'staged_dir']) assert.match((await ask('paired', 'run_playtest', { project: 'x', [key]: art })).text, new RegExp(`${key} takes a folder on the hub only.*'imac'.*as ref`));
-  assert.match((await ask('paired', 'rojo_project', { action: 'add', project_path: path.join(art, 'a.project.json') })).text, /project_path takes a folder on the hub only/);
   assert.equal(given, null, 'no tool ran');
-  await ask('hub', 'run_playtest', { project: 'x', source_dir: art });
-  assert.equal(given.source_dir, art);
-  given = null;
-  assert.match((await ask('paired', 'run_playtest', { project: 'x', source_dir: `win:${art}` })).text, /may not read files on 'win'/);
-  assert.equal(given, null);
-  set('devices.canReadOtherFiles', true);
-  await ask('paired', 'run_playtest', { project: 'x', source_dir: `win:${art}` });
-  set('devices.canReadOtherFiles', false);
-  assert.equal(given.source_dir, art, 'the hub\'s folder, with its name and the switch');
+});
+
+test('a project is added on the PC of the agent that names it, its name means that one there, and its folders are on that PC', async () => {
+  const at = path.join(art, 'game', 'default.project.json');
+  fs.mkdirSync(path.dirname(at), { recursive: true });
+  fs.writeFileSync(at, JSON.stringify({ name: 'Hollow Game', servePlaceIds: [555], tree: { $className: 'DataModel' } }));
+  assert.match((await ask('paired', 'rojo_project', { action: 'add', project_path: at })).text, /'imac' does not host Rojo projects.*Machine may host Rojo projects/, 'only once its setting says so');
+  set('rojo.mayHost', 'yes');
+  const added = { hub: await ask('hub', 'rojo_project', { action: 'add', project_path: at }), paired: await ask('paired', 'rojo_project', { action: 'add', project_path: at }) };
+  assert.ok(added.hub.ok && added.paired.ok, added.paired.text);
+  const hosts = Object.fromEntries(gw.features.rojo.projects.list().map((/** @type {*} */ p) => [p.id, p.host ?? null]));
+  assert.deepEqual([hosts[added.hub.project.id], hosts[added.paired.project.id]], [null, 'imac']);
+  assert.match((await ask('paired', 'rojo_project', { action: 'add', project_path: path.join(art, 'gone.project.json') })).text, /on 'imac'/);
+  assert.match((await ask('paired', 'rojo_project', { action: 'add', project_path: `win:${at}` })).text, /may not read files on 'win'/);
+
+  // The same name on two PCs is the caller's own; gone there, it is the other PC's.
+  instead('open_test_copy');
+  for (const who of /** @type {const} */ (['hub', 'paired'])) {
+    assert.equal(gw.features.rojo.projects.find('Hollow Game', who === 'hub' ? null : 'imac').project.id, added[who].project.id);
+    assert.match((await ask(who, 'run_playtest', { project: 'Hollow Game', ref: 'x', change: ['a'] })).text, /ref is tested from its commits alone/);
+  }
+  assert.match(gw.features.rojo.projects.find('Hollow Game').error, /more than one project/, 'inside the gateway nothing is guessed');
+
+  for (const key of ['source_dir', 'staged_dir']) {
+    assert.match((await ask('paired', 'run_playtest', { project: added.hub.project.id, [key]: sign })).text, new RegExp(`${key} .*sign.png is not a folder`));
+    assert.match((await ask('paired', 'run_playtest', { project: added.hub.project.id, [key]: path.join(art, 'gone') })).text, /There is no '.*gone' on 'imac'/);
+    assert.match((await ask('paired', 'run_playtest', { project: added.hub.project.id, [key]: `win:${art}` })).text, /may not read files on 'win'/);
+    assert.match((await ask('hub', 'run_playtest', { project: added.paired.project.id, [key]: art })).text, new RegExp(`${key} '.*' is on 'win', and Hollow Game is a project on 'imac'`));
+  }
+  const removed = await ask('paired', 'rojo_project', { action: 'remove', project: 'Hollow Game' });
+  assert.equal(removed.removed, added.paired.project.id, 'its own, not the hub\'s');
+  await ask('hub', 'rojo_project', { action: 'remove', project: 'Hollow Game' });
+  assert.ok(fs.existsSync(at), 'the files stay');
 });
 
 test('what the gateway saves lands on the caller\'s PC, named there; a path somebody else wrote is only text', async () => {

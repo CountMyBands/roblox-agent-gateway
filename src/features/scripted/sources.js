@@ -10,6 +10,8 @@
 //   layers     where files are read from: this PC's disk (diskLayer), or a commit with some files from disk
 //              (gitSources.js: change, source_dir, staged_dir and ref). Links are followed, so the copy holds real files only.
 //   the copy   keeps every file's place relative to the others, so the project's own relative paths work in it.
+//   there      code on a paired PC is frozen by its app (devices/codeHost.js) and comes here as it was frozen (codeThere.js);
+//              from there on it is a run's export like any other.
 //
 // No source folder is ever written to. Files with the same content are stored once (hard links), all exports together
 // stay under playtests.scripted.exportsMaxMb, and an export is deleted when its run ends or, after a crash, at start.
@@ -22,9 +24,11 @@ import {
   PLAYTESTS_SCRIPTED_STAGED_CHANGED_TEXT, PLAYTESTS_SCRIPTED_STAGED_MODELS_SUBDIR,
   PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_ROOT, PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT, PLAYTESTS_SCRIPTED_SOURCE_UNSETTLED_TEXT,
 } from '../../constants/playtests.js';
+import { DEVICES_FILES_OWN_DATA_TEXT } from '../../constants/devices.js';
 import { errorText, fill } from '../../core/text.js';
 import { sleep as realSleep } from '../../core/sleep.js';
 import { parseJsonc } from '../../core/jsonc.js';
+import { codeProblem } from './codeThere.js';
 import { createGitSources } from './gitSources.js';
 import { diskLayer, each, fileReader, isIn, sha256, sourceError, sourceHash } from './layers.js';
 import { gameFileOf } from './placeRows.js';
@@ -42,6 +46,7 @@ import { readStaged } from './staged.js';
  *
  * @typedef {object} CodeInfo  what a run says it tested (the answer's code)
  * @property {'folder'|'change'|'source_dir'|'staged_dir'|'ref'} source
+ * @property {string} [machine]  the paired PC it was read on (none: the hub)
  * @property {string} what     in words
  * @property {string} hash     the export's hash: every file's place and content
  * @property {number} files
@@ -74,6 +79,8 @@ import { readStaged } from './staged.js';
  * @property {number} ms
  * @property {Promise<unknown>} whole  settles once every file was read back from the export; rejects when one is not what was read
  * @property {() => Promise<void>} drop  deletes it
+ * @property {string} dir         its folder, and what that folder says of it
+ * @property {Manifest} manifest
  */
 
 const PROJECT_FILE = /\.project\.jsonc?$/i;
@@ -239,10 +246,11 @@ function commonFolder(all) {
  * @param {{
  *   rules: import('../../rules/registry.js').Registry, activity: import('../../core/activity.js').Activity, dataDir: string,
  *   now?: () => number, sleep?: (ms: number) => Promise<void>, git?: import('./gitSources.js').RunGit, layer?: Layer,
- *   readModelFile?: (file: string) => {error: string}|{bytes?: Buffer},
- * }} o  layer: tests' own disk; readModelFile: a staged model's file, read as insert_instance reads one
+ *   readModelFile?: (file: string, inside?: boolean) => {error: string}|{bytes?: Buffer}, closed?: string|null, there?: import('./codeThere.js').CodeThere|null,
+ * }} o  layer: tests' own disk; readModelFile: a staged model's file, read as insert_instance reads one; closed: a folder whose files are
+ *   never code (an app's own data folder); there: code on paired PCs
  */
-export function createSources({ rules, activity, dataDir, now = Date.now, sleep = realSleep, git, layer = diskLayer(), readModelFile = (file) => ({ bytes: fs.readFileSync(file) }) }) {
+export function createSources({ rules, activity, dataDir, now = Date.now, sleep = realSleep, git, layer = diskLayer(), readModelFile = (file) => ({ bytes: fs.readFileSync(file) }), closed = null, there = null }) {
   const root = path.join(dataDir, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR);
   const dirOf = (/** @type {string} */ id) => path.join(root, id.replace(/[^A-Za-z0-9_-]+/g, '-')); // not-a-rule: file-name characters
   const gitSources = createGitSources({ rules, dataDir, sleep, now, ...(git ? { run: git } : {}) });
@@ -281,7 +289,7 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
   const frozenOf = (m, dir, whole, drop) => {
     const byScript = new Map(m.scripts);
     return {
-      id: m.id, repoDir: path.join(dir, m.repoDir), projectFile: path.join(dir, m.projectFile), marker: m.marker, placeIds: m.placeIds, mapsFiles: m.mapsFiles, ms: m.ms, whole, drop,
+      id: m.id, dir, manifest: m, repoDir: path.join(dir, m.repoDir), projectFile: path.join(dir, m.projectFile), marker: m.marker, placeIds: m.placeIds, mapsFiles: m.mapsFiles, ms: m.ms, whole, drop,
       placeScripts: m.placeScripts, changed: m.changed, code: m.code,
       models: m.models.map(({ kept, ...model }) => ({ ...model, read: () => fs.promises.readFile(path.join(dir, kept)) })),
       fileOf: (hash, name) => {
@@ -352,13 +360,18 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
 
   /**
    * Freezes a project's code for one run.
-   * @param {{id: string, project: {name: string, projectPath: string}, change?: string[]|null, sourceDir?: string|null, stagedDir?: string|null, ref?: string|null, linkedRefs?: Record<string, string>|null, halt?: () => void, say?: (text: string) => void, line?: InLine|null, earlier?: Map<string, string>|null, onKept?: () => void}} o
+   * @param {{id: string, project: {name: string, projectPath: string}, change?: string[]|null, sourceDir?: string|null, stagedDir?: string|null, stagedAs?: string|null, stagedInside?: boolean, ref?: string|null, linkedRefs?: Record<string, string>|null, halt?: () => void, say?: (text: string) => void, line?: InLine|null, earlier?: Map<string, string>|null, onKept?: () => void,
+   *   on?: string|null, inRepo?: {file: string, origin: string}|null, origin?: string|null, began?: () => void}} o
    *   halt: throws once the run is cancelled; line: the run's place in line, taken when the folder is not quiet at once: it is
    *   looked at until the first quiet moment, at the longest until the run's turn comes. Without one, until playtests.scripted.settleSeconds is over.
    *   earlier: what each file held when the run was asked for, from before a restart (revive); onKept: what a restart needs of it is on the disk
+   *   on: the paired PC the project, sourceDir and stagedDir are on (none: here); inRepo: the project is the hub's, and this is its
+   *   file in sourceDir's repo there; began: that PC has opened what the call named, so the call may end
+   *   stagedAs: stagedDir as its caller wrote it, when it is a copy, and stagedInside whether models may come from there; origin: the remote sourceDir's repo must have
    * @returns {Promise<Frozen>}
    */
-  async function freeze({ id, project, change = null, sourceDir = null, stagedDir = null, ref = null, linkedRefs = null, halt = () => {}, say = () => {}, line = null, earlier = null, onKept = () => {} }) {
+  async function freeze({ id, project, change = null, sourceDir = null, stagedDir = null, stagedAs = null, stagedInside, ref = null, linkedRefs = null, halt = () => {}, say = () => {}, line = null, earlier = null, onKept = () => {}, on = null, inRepo = null, origin = null, began = () => {} }) {
+    if (on) return receive({ id, on, ask: { name: project.name, project: project.projectPath, inRepo, change, sourceDir, stagedDir, ref, linkedRefs }, halt, say, line, onKept, began });
     const started = now();
     const dir = dirOf(id);
     used.add(dir);
@@ -369,11 +382,11 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
       await sweep();
       if (earlier) for (const name of ['files', '.git-work', PLAYTESTS_SCRIPTED_STAGED_MODELS_SUBDIR]) await fs.promises.rm(path.join(dir, name), { recursive: true, force: true });
       halt();
-      const takeStaged = () => (stagedDir ? readStaged(stagedDir, readModelFile) : Promise.resolve(null));
+      const takeStaged = () => (stagedDir ? readStaged(stagedDir, (file) => readModelFile(file, stagedInside)) : Promise.resolve(null));
       if (stagedDir) say('reading staged_dir');
       const staged = await takeStaged();
       halt();
-      const from = change || sourceDir || staged || ref ? await gitSources.open({ projectFile: project.projectPath, change, sourceDir, staged, ref, linkedRefs, halt, say, scratch: path.join(dir, '.git-work') }) : { layer, info: () => ({}), done: async () => {} };
+      const from = change || sourceDir || staged || ref ? await gitSources.open({ projectFile: project.projectPath, change, sourceDir, staged, ref, linkedRefs, origin, halt, say, scratch: path.join(dir, '.git-work') }) : { layer, info: () => ({}), done: async () => {} };
       const maxBytes = Math.max(1, Number(rules.get('playtests.scripted.exportsMaxMb')) || 1) * MB;
       const settleMs = Math.max(0, Number(rules.get('playtests.scripted.settleSeconds')) || 0) * SECOND;
       const marker = randomInt(PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN, PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN * 2); // not-a-rule: any number in one range
@@ -390,13 +403,20 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
         await (line && now() >= settleBy && !line.up() ? line.rest(PLAYTESTS_SCRIPTED_EXPORT_LATE_PAUSE_MS) : sleep(PLAYTESTS_SCRIPTED_EXPORT_SETTLE_PAUSE_MS));
         halt();
       };
+      const plannedOf = async () => {
+        const found = await planOf(from.layer, project.projectPath);
+        if (closedAt) for (const [at, node] of found.files) if (!node.blob && isIn(closedAt, node.real)) throw sourceError(fill(DEVICES_FILES_OWN_DATA_TEXT, { path: at }), 'yours');
+        return found;
+      };
+      // An app that has kept nothing yet has no data folder: no file is in it then.
+      const closedAt = closed ? await fs.promises.realpath(closed).catch((e) => { if (e?.code === 'ENOENT') return null; throw e; }) : null;
       /** One look at the whole of it. After the first, a project file caught half-written, or a folder being replaced, is looked at again. */
       const look = async () => {
         /** @type {number|null} */
         let since = null;
         for (;;) {
           takenAt = now();
-          try { return await planOf(from.layer, project.projectPath); } catch (e) {
+          try { return await plannedOf(); } catch (e) {
             since ??= takenAt;
             // Its turn has come: one more look, as the slot is held for it.
             if (now() >= since + settleMs || (since !== takenAt && expired())) throw e;
@@ -404,7 +424,7 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
           }
         }
       };
-      let plan = await planOf(from.layer, project.projectPath);
+      let plan = await plannedOf();
       /** @type {Map<string, {stamp: string, hash: string, script: string|null, size: number}>} what was copied, by the path the project names */
       const copied = new Map();
       /** @type {string|null} */
@@ -485,12 +505,7 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
       /** @type {Map<string, string[]>} */
       const byScript = new Map();
       for (const f of rels) if (f.script) byScript.set(f.script, [...(byScript.get(f.script) ?? []), f.at]);
-      // Read back while Rojo starts: the export holds what was read, and a virus scanner has looked at its files by the time
-      // Rojo opens them one after another (which took it 20 s and more on 6,000 new files, 2026-12-28).
-      const whole = each([...written], async ([file, hash], readFile) => {
-        if (used.has(dir) && sha256(await readFile(file)) !== hash) throw sourceError(`${path.relative(dir, file).replaceAll('\\', '/')} in the run's frozen code is not what was read`, 'gateway');
-      }, fileReader);
-      whole.catch(() => {});
+      const whole = readAgain(written, dir);
       const placeFile = placeScriptsFileOf(project.projectPath);
       const placeScripts = { file: path.basename(placeFile), list: plan.files.has(placeFile) ? readPlaceScripts(await fs.promises.readFile(out(placeFile), 'utf8'), path.basename(placeFile)) : null };
       const repo = path.dirname(project.projectPath);
@@ -503,7 +518,7 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
           source: ref ? 'ref' : sourceDir ? 'source_dir' : staged ? 'staged_dir' : change ? 'change' : 'folder',
           what: gitSources.describe({ sourceDir, change, staged, main: extra.main }),
           hash: sha256(rels.map((f) => `${f.rel}\0${f.hash}\n`).join('')), files: rels.length, mb: Math.round(size / MB * 10) / 10, // not-a-rule: one decimal
-          taken_at: new Date(takenAt).toISOString(), ...(changed.length ? { changed_since_call: { count: changed.length, names: namesText(changed) } } : {}), ...extra, ...(staged ? { staged: { folder: staged.folder, hash: staged.hash, ...extra.staged, models: models.map(({ kept: _k, ...m }) => m) } } : {}), ...(linked.length ? { linked_repos: linked } : {}),
+          taken_at: new Date(takenAt).toISOString(), ...(changed.length ? { changed_since_call: { count: changed.length, names: namesText(changed) } } : {}), ...extra, ...(staged ? { staged: { folder: stagedAs ?? staged.folder, hash: staged.hash, ...extra.staged, models: models.map(({ kept: _k, ...m }) => m) } } : {}), ...(linked.length ? { linked_repos: linked } : {}),
         },
         files: [...written].map(([file, hash]) => [inDir(file), hash]), scripts: [...byScript],
       };
@@ -517,15 +532,87 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
     }
   }
 
-  /** Writes one file of an export, or links it to the same content already in one. @param {string} file @param {Buffer} bytes @param {string} hash @param {number} maxBytes @param {Map<string, string>} written */
-  async function store(file, bytes, hash, maxBytes, written) {
+  /**
+   * Every file of an export read back, while Rojo starts: it holds what was read, and a virus scanner has looked at its files by
+   * the time Rojo opens them one after another (which once took it longer than the whole freeze).
+   * @param {Map<string, string>} written @param {string} dir
+   */
+  function readAgain(written, dir) {
+    const whole = each([...written], async ([file, hash], readFile) => {
+      if (used.has(dir) && sha256(await readFile(file)) !== hash) throw sourceError(`${path.relative(dir, file).replaceAll('\\', '/')} in the run's frozen code is not what was read`, 'gateway');
+    }, fileReader);
+    whole.catch(() => {});
+    return whole;
+  }
+
+  /**
+   * A run's code from a paired PC: its app froze it there, and it comes here file by file, only what no export here has.
+   * @param {{id: string, on: string, ask: Record<string, *>, halt: () => void, say: (text: string) => void, line: InLine|null, onKept: () => void, began: () => void}} o @returns {Promise<Frozen>}
+   */
+  async function receive({ id, on, ask, halt, say, line, onKept, began }) {
+    if (!there) throw sourceError('this gateway has no link to other PCs', 'gateway');
+    const dir = dirOf(id);
+    used.add(dir);
+    /** @type {Map<string, string>} */
+    const written = new Map();
+    const drop = dropper(written, dir);
+    /** @type {Awaited<ReturnType<import('./codeThere.js').CodeThere['freeze']>>|null} */
+    let code = null;
+    try {
+      await sweep();
+      code = await there.freeze({ machine: on, id, ask, halt, say, line, began });
+      const { about } = code;
+      const maxBytes = Math.max(1, Number(rules.get('playtests.scripted.exportsMaxMb')) || 1) * MB;
+      await fs.promises.rm(dir, { recursive: true, force: true });
+      await fs.promises.mkdir(dir, { recursive: true });
+      const at = (/** @type {string} */ rel) => path.join(dir, ...rel.split('/'));
+      const folders = new Set(about.files.map(([rel]) => path.dirname(at(rel))));
+      await each([...folders, at(about.repoDir)], async (folder) => { await fs.promises.mkdir(folder, { recursive: true }); });
+      /** What no export here has, by its content. @type {Map<string, {n: number, size: number, files: string[]}>} */
+      const need = new Map();
+      await each([...about.files.entries()], async ([n, [rel, hash, size]]) => {
+        if (await linkSame(at(rel), hash, written)) return;
+        const same = need.get(hash);
+        if (same) same.files.push(at(rel)); else need.set(hash, { n: n + 1, size, files: [at(rel)] });
+      });
+      say(`copying the code from '${on}'`);
+      await code.read([...need.values()], async (n, bytes) => {
+        halt();
+        const [rel, hash] = about.files[n - 1];
+        if (sha256(bytes) !== hash) throw sourceError(codeProblem(on, `${rel} did not arrive as it was`), 'gateway');
+        for (const file of need.get(hash)?.files ?? []) await store(file, bytes, hash, maxBytes, written);
+      });
+      const repo = at(about.repoDir);
+      /** @type {Manifest} */
+      const manifest = {
+        ...about, id, repo, repoDir: path.relative(dir, repo), projectFile: path.relative(dir, at(about.projectFile)), code: { ...about.code, machine: on },
+        models: about.models.map((m) => ({ ...m, kept: path.relative(dir, at(m.kept)) })),
+        scripts: about.scripts.map(([hash, all]) => [hash, all.map((rel) => path.resolve(repo, rel))]), files: about.files.map(([rel, hash]) => [path.relative(dir, at(rel)), hash]),
+      };
+      await writeJson(path.join(dir, FROZEN_FILE), manifest);
+      onKept();
+      return frozenOf(manifest, dir, readAgain(written, dir), drop);
+    } catch (e) {
+      if (!/** @type {*} */ (e)?.keep) await drop();
+      throw e;
+    } finally { await code?.drop(); }
+  }
+
+  /** Links one file of an export to the same content already in one, when there is some. @param {string} file @param {string} hash @param {Map<string, string>} written @returns {Promise<boolean>} */
+  async function linkSame(file, hash, written) {
     if (written.has(file)) { forget(file, written.get(file)); written.delete(file); }
     await fs.promises.rm(file, { force: true });
     const same = stored.get(hash);
     for (const at of same?.at ?? []) {
       // A drive without hard links, or a file with as many as it can have, is written like any other.
-      try { await fs.promises.link(at, file); same?.at.add(file); written.set(file, hash); return; } catch { break; }
+      try { await fs.promises.link(at, file); same?.at.add(file); written.set(file, hash); return true; } catch { break; }
     }
+    return false;
+  }
+
+  /** Writes one file of an export, or links it to the same content already in one. @param {string} file @param {Buffer} bytes @param {string} hash @param {number} maxBytes @param {Map<string, string>} written */
+  async function store(file, bytes, hash, maxBytes, written) {
+    if (await linkSame(file, hash, written)) return;
     if (bytesStored + bytes.length > maxBytes) throw sourceError(fill(PLAYTESTS_SCRIPTED_EXPORTS_FULL_TEXT, { max: Math.round(maxBytes / MB) }), 'gateway');
     bytesStored += bytes.length;
     try { await fs.promises.writeFile(file, bytes); } catch (e) { bytesStored -= bytes.length; throw e; }
@@ -538,6 +625,8 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
     freeze, revive, sweep,
     /** A kept run's folder is in use before anything is swept. @param {string} id */
     keep: (id) => { used.add(dirOf(id)); },
+    /** Where a project of the hub's is in its repo, for finding it in another PC's checkout. */ whereIs: gitSources.whereIs,
+    /** The project file a checkout of its repo goes by. */ projectIn: gitSources.projectIn,
     /** Bytes the exports hold now. */ bytes: () => bytesStored,
   };
 }
