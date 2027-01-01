@@ -545,6 +545,56 @@ export const HEALTH_STUDIO_DISCONNECT_PATTERNS = Object.freeze([
 ]);
 
 /**
+ * What a Studio MCP server writes when it crashed inside. Such a line goes to the hub's Studio link log from any machine,
+ * and a snapshot of that machine is taken.
+ *
+ * Why: Platform fact, from a playtest machine's own log (2026-12-31): "thread 'tokio-rt-worker' (35144) panicked at …
+ * io/driver.rs:207:23:". Its network thread was gone while the process lived on with the port, so no test copy connected
+ * there for over seven hours, and only that machine's log said so.
+ * Applies to: the Studio link log (src/machines/linkSnapshot.js)
+ */
+export const HEALTH_STUDIO_MCP_CRASH_PATTERNS = Object.freeze([/\bpanicked at\b/i, /\bfatal runtime error\b/i, /\bmemory allocation of \d+ bytes failed\b/i]);
+
+/**
+ * How many lines after a crash line belong to it.
+ *
+ * Why: the reason comes on the next line ("unexpected error when polling the I/O driver: Os { code: 1450, … }"), then a
+ * note. Applies to: HEALTH_STUDIO_MCP_CRASH_PATTERNS
+ */
+export const HEALTH_STUDIO_MCP_CRASH_LINES = 2;
+
+/** How many of a Studio MCP server's last lines a snapshot has. Why: enough for the minute before a crash on a busy machine. */
+export const HEALTH_LINK_LINES_KEPT = 40;
+
+/**
+ * The port a Studio MCP server listens on, and every Studio on that computer connects to.
+ *
+ * Why: Platform fact (Studio's own log: "url: http://localhost:13469/studio"). Who holds it tells a leftover server from a
+ * healthy one. Applies to: snapshots of a machine (src/machines/linkSnapshot.js)
+ */
+export const HEALTH_STUDIO_MCP_PORT = 13_469;
+
+/**
+ * How long a restart of a machine's Studio link waits for the snapshot of that machine (ms).
+ *
+ * Why: the restart ends the server the snapshot is about. It took 4 to 8 s on two busy PCs; on one short of memory it can take
+ * much longer, and getting the machine back then comes first (the snapshot is still written when it comes).
+ * Applies to: the Studio link log (src/machines/linkLog.js)
+ */
+export const HEALTH_SNAPSHOT_WAIT_MS = 10_000;
+
+/** How long a machine may take to answer with its snapshot (ms). Why: one short of memory is slow, and that is when it matters. */
+export const HEALTH_SNAPSHOT_TIMEOUT_MS = 60_000;
+
+/**
+ * How many of a machine's last load readings a snapshot has.
+ *
+ * Why: one each HEALTH_STATUS_CHECK_EVERY_MS, so the last ten minutes: whether its memory filled slowly or at once.
+ * Applies to: the Studio link log
+ */
+export const HEALTH_SNAPSHOT_LOADS = 40;
+
+/**
  * The Devices map shows a machine's Studio windows only while its link is up.
  *
  * Why: A machine's Studio list is what its Studio MCP said before the link dropped. After a reboot (edu, 2026-12-07) or a

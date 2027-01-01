@@ -7,6 +7,7 @@
 //               ends the run before anything opens, naming the files.
 //   staged_dir  the base branch as for change, plus the code in a folder outside the checkout (staged.js); with change too,
 //               each file from one of them.
+//   ref         a branch, pull request or commit, with the repos its links lead to at a commit too (gitRefs.js).
 //
 // No checkout is written to. A fetch in someone's checkout moves its remote branches and FETCH_HEAD, so none is run there:
 // the gateway keeps a bare repo of its own per checkout (PLAYTESTS_SCRIPTED_BASES_SUBDIR) that borrows the checkout's
@@ -29,6 +30,7 @@ import {
 import { STUDIO_HOST_INPUT_CHUNK_BYTES, STUDIO_HOST_STDERR_KEEP_CHARS } from '../../constants/launches.js';
 import { runOffThread } from '../../core/offThreadExec.js';
 import { fill } from '../../core/text.js';
+import { createGitRefs } from './gitRefs.js';
 import { diskLayer, each, isIn, sourceError } from './layers.js';
 import { namesText } from './scriptList.js';
 
@@ -42,7 +44,8 @@ import { namesText } from './scriptList.js';
  * @typedef {(args: string[], o?: GitOptions) => Promise<{code: number|null, stdout: Buffer, stderr: string, problem?: string}>} RunGit
  * @typedef {{top: string, common: string}} Checkout  its folder and its shared .git folder
  * @typedef {'disk'|'gone'|{staged: string}} Over  what lies over a commit's file: the project folder's own, none, or a staged one (where it is)
- * @typedef {{layer: Layer, info: (plan: Plan) => Record<string, *>, done: () => Promise<void>}} Opened
+ * @typedef {{layer: Layer, info: (plan: Plan) => Record<string, *>|Promise<Record<string, *>>, done: () => Promise<void>}} Opened
+ * @typedef {{gitDir: string, fetch: (url: string, refs: [from: string, to: string][]) => ReturnType<RunGit>}} OwnRepo  the gateway's own repo for a checkout; fetch: refs from a remote into some of its own, all or none
  */
 
 const SECOND = 1000;
@@ -85,30 +88,50 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
   /** The fetches into each of the gateway's own repos, one at a time. @type {Map<string, Promise<unknown>>} */
   const turns = new Map();
 
-  /** The remote's base branch now, in the gateway's own repo for this checkout. @param {Checkout} checkout @param {string} url */
-  function fetchBase(checkout, url) {
-    const branch = String(rules.get('playtests.scripted.baseBranch') ?? '').trim() || 'main';
+  /**
+   * Work in the gateway's own repo for a checkout, which is made when it is not there; one at a time in each.
+   * @template T @param {Checkout} checkout @param {(repo: OwnRepo) => Promise<T>} work @returns {Promise<T>}
+   */
+  function withRepo(checkout, work) {
     const gitDir = path.join(dataDir, PLAYTESTS_SCRIPTED_BASES_SUBDIR, `${createHash('sha256').update(checkout.common.toLowerCase()).digest('hex').slice(0, 16)}.git`); // not-a-rule: folder name width
-    const work = async () => {
+    const go = async () => {
       const create = async () => {
         await fs.promises.rm(gitDir, { recursive: true, force: true });
         await git(['init', '--bare', '--quiet', gitDir], { what: "could not make the gateway's own copy of the repo" });
         await fs.promises.writeFile(path.join(gitDir, 'objects', 'info', 'alternates'), `${slashed(path.join(checkout.common, 'objects'))}\n`);
       };
-      const ref = `refs/playtest/${branch}`;
-      const fetch = () => run(['--git-dir', gitDir, 'fetch', '--quiet', '--no-tags', '--force', url, `refs/heads/${branch}:${ref}`], { timeoutMs: PLAYTESTS_SCRIPTED_FETCH_TIMEOUT_MS });
       const existed = fs.existsSync(path.join(gitDir, 'HEAD'));
       if (!existed) await create();
-      let got = await fetch();
-      // Objects it borrowed are gone from the checkout (or a crash cut a write): made again, once.
-      if (got.code !== 0 && existed && /object|corrupt|not a git repository|did not send all|unable to read/i.test(got.stderr)) { await create(); got = await fetch(); }
+      return work({
+        gitDir,
+        async fetch(url, refs) {
+          // Only the origin's branches are offered as what is here already: a checkout agents work in had 78,000 refs, and listing them took 8 s of every fetch.
+          const once = () => run(['--git-dir', gitDir, '-c', 'core.alternateRefsPrefixes=refs/remotes/origin', 'fetch', '--quiet', '--no-tags', '--force', url, ...refs.map(([from, to]) => `${from}:${to}`)], { timeoutMs: PLAYTESTS_SCRIPTED_FETCH_TIMEOUT_MS });
+          const got = await once();
+          // Objects it borrowed are gone from the checkout (or a crash cut a write): made again, once.
+          if (got.code !== 0 && existed && /object|corrupt|not a git repository|did not send all|unable to read/i.test(got.stderr)) { await create(); return once(); }
+          return got;
+        },
+      });
+    };
+    const mine = (turns.get(gitDir) ?? Promise.resolve()).then(go, go);
+    turns.set(gitDir, mine.catch(() => {}));
+    return mine;
+  }
+
+  /** The branch a run's work is put on or merged with. */
+  const baseBranch = () => String(rules.get('playtests.scripted.baseBranch') ?? '').trim() || 'main';
+
+  /** The remote's base branch now, in the gateway's own repo for this checkout. @param {Checkout} checkout @param {string} url */
+  function fetchBase(checkout, url) {
+    const branch = baseBranch();
+    return withRepo(checkout, async ({ gitDir, fetch }) => {
+      const ref = `refs/playtest/${branch}`;
+      const got = await fetch(url, [[`refs/heads/${branch}`, ref]]);
       if (got.code !== 0) throw sourceError(fill(PLAYTESTS_SCRIPTED_SOURCE_FETCH_TEXT, { branch, why: (got.problem ?? got.stderr.trim()) || `git ended with ${got.code}` }), 'gateway');
       const commit = (await git(['--git-dir', gitDir, 'rev-parse', '--verify', `${ref}^{commit}`], { what: `could not read ${branch}` })).trim();
       return { gitDir, branch, commit };
-    };
-    const mine = (turns.get(gitDir) ?? Promise.resolve()).then(work, work);
-    turns.set(gitDir, mine.catch(() => {}));
-    return mine;
+    });
   }
 
   /** Deletes the gateway's own repos whose checkout is gone. */
@@ -165,12 +188,13 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
 
   /**
    * A commit's files (treeish in gitDir), with some of the checkout's own on top.
-   * @param {{root: string, gitDir: string, treeish: string, env: Record<string, string>, overlay: Map<string, Over>, ignored: Map<string, string>, reals: string[], outside?: (at: string) => string}} o
+   * @param {{root: string, gitDir: string, treeish: string, env: Record<string, string>, overlay: Map<string, Over>, ignored: Map<string, string>, reals: string[], outside?: (at: string) => string, others?: import('./gitRefs.js').Others|null}} o
    *   root: the checkout's folder as the project names it; ignored: each ignored path and the checkout it is read from;
-   *   reals: the checkouts' real folders, whose tracked files are only ever the commit's; outside: where a path that leads out of the checkout is
+   *   reals: the checkouts' real folders, whose tracked files are only ever the commit's; outside: where a path that leads out of the checkout is;
+   *   others: other repos read from a commit as well (gitRefs.js)
    * @returns {Promise<Layer>}
    */
-  async function treeLayer({ root, gitDir, treeish, env, overlay, ignored, reals, outside = (at) => at }) {
+  async function treeLayer({ root, gitDir, treeish, env, overlay, ignored, reals, outside = (at) => at, others = null }) {
     /** Over a path, whatever its case where the disk has none. @type {Map<string, Over>} */
     const over = new Map([...overlay].map(([rel, how]) => [fold(rel), how]));
     const staged = diskLayer();
@@ -226,11 +250,17 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
         if (over.get(fold(rel)) === 'disk' || ignoredAt(rel)) return undefined;
         return look(path.join(root, rel));
       }
-      return undefined;
+      return others?.look(real, 0);
     } });
+    /** Another repo's layer, when a node is from there. @param {Node} node */
+    const elsewhere = (node) => { const its = others?.of.get(node); return its && its !== layer ? its : null; };
+    /** @template {Node|null} N @param {N} node @returns {N} the node, known as this layer's own unless it is another's */
+    const own = (node) => { if (others && node && !others.of.has(node)) others.of.set(node, layer); return node; };
 
     /** @param {DirNode} dir @param {string} part @param {number} hops @returns {Promise<Node|null>} */
     async function child(dir, part, hops) {
+      const its = elsewhere(dir);
+      if (its) return its.look(path.join(dir.real, part), hops);
       if (dir.tree === undefined) return disk.look(path.join(dir.real, part));
       const rel = dir.tree ? `${dir.tree}/${part}` : part;
       const how = over.get(fold(rel));
@@ -242,12 +272,12 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
         const to = targets.get(entry.sha) ?? '';
         const at = path.resolve(path.dirname(path.join(root, entry.rel)), to);
         if (hops > PLAYTESTS_SCRIPTED_LINK_HOPS) return null;
-        return path.isAbsolute(to) && !isIn(root, at) ? disk.look(at) : look(at, hops + 1);
+        return path.isAbsolute(to) && !isIn(root, at) ? others?.look(at, hops + 1) ?? disk.look(at) : look(at, hops + 1);
       }
       if (entry?.mode === SUBMODULE_MODE) {
         const at = path.join(root, entry.rel);
-        const own = await run(['-C', at, 'rev-parse', 'HEAD']);
-        const has = own.code === 0 && fs.existsSync(path.join(at, '.git')) ? own.stdout.toString('utf8').trim() : null;
+        const there = await run(['-C', at, 'rev-parse', 'HEAD']);
+        const has = there.code === 0 && fs.existsSync(path.join(at, '.git')) ? there.stdout.toString('utf8').trim() : null;
         if (has !== entry.sha) throw sourceError(`the submodule ${entry.rel} is ${has ? `at ${has.slice(0, 7)}` : 'not checked out'} in the project folder, and this code needs ${entry.sha.slice(0, 7)}`, 'yours'); // not-a-rule: git's short hash length
         return { kind: 'dir', real: await fs.promises.realpath(at) };
       }
@@ -258,7 +288,7 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
     }
     /** @param {string} at @param {number} [hops] @returns {Promise<Node|null>} */
     async function look(at, hops = 0) {
-      if (!isIn(root, at)) return disk.look(outside(at));
+      if (!isIn(root, at)) return others?.look(at, hops) ?? disk.look(outside(at));
       /** @type {Node|null} */
       let node = { kind: 'dir', real: root, tree: '' };
       for (const part of path.relative(root, at).split(/[\\/]/).filter(Boolean)) {
@@ -267,13 +297,21 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
       }
       return node;
     }
-    return {
-      look: (at) => look(at),
+    /** @type {Layer} */
+    const layer = {
+      look: async (at, hops) => own(await look(at, hops)),
       async list(dir) {
+        const its = elsewhere(dir);
+        if (its) return its.list(dir);
         if (dir.tree === undefined) return disk.list(dir);
-        return Promise.all([...(folders.get(fold(dir.tree)) ?? new Map()).values()].map(async (part) => ({ name: part, node: await child(dir, part, 0) })));
+        return Promise.all([...(folders.get(fold(dir.tree)) ?? new Map()).values()].map(async (part) => ({ name: part, node: own(await child(dir, part, 0)) })));
       },
       async read(files, take) {
+        /** @type {Map<Layer, FileNode[]>} */
+        const away = new Map();
+        for (const f of files) { const its = elsewhere(f); if (its) away.set(its, [...(away.get(its) ?? []), f]); }
+        for (const [its, theirs] of away) await its.read(theirs, take);
+        if (away.size) files = files.filter((f) => !elsewhere(f));
         await disk.read(files.filter((f) => !f.blob), take);
         /** @type {Map<string, FileNode[]>} */
         const bySha = new Map();
@@ -298,21 +336,26 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
         }
       },
     };
+    return layer;
   }
 
+  /** A checkout's origin. @param {Checkout} c */
+  const urlOf = async (c) => { const url = (await git(['-C', c.top, 'remote', 'get-url', 'origin'], { what: `${c.top} has no origin remote`, fault: 'yours' })).trim(); return /^\.{1,2}[\\/]/.test(url) ? path.resolve(c.top, url) : url; };
+  const refs = createGitRefs({ run, git, withRepo, baseBranch, checkoutOf, urlOf, ignoredIn, treeLayer, ignoredUsed });
+
   /**
-   * The code for change, source_dir or staged_dir, as a layer to freeze from.
-   * @param {{projectFile: string, change: string[]|null, sourceDir: string|null, staged?: import('./staged.js').Staged|null, scratch: string, halt: () => void, say: (text: string) => void}} o
+   * The code for change, source_dir, staged_dir or ref, as a layer to freeze from.
+   * @param {{projectFile: string, change: string[]|null, sourceDir: string|null, staged?: import('./staged.js').Staged|null, ref?: string|null, linkedRefs?: Record<string, string>|null, scratch: string, halt: () => void, say: (text: string) => void}} o
    * @returns {Promise<Opened>}
    */
-  async function open({ projectFile, change, sourceDir, staged = null, scratch, halt, say }) {
+  async function open({ projectFile, change, sourceDir, staged = null, ref = null, linkedRefs = null, scratch, halt, say }) {
     const folder = path.dirname(projectFile);
     const checkout = await checkoutOf(folder);
-    if (!checkout) throw sourceError(`${folder} is not in a git checkout, so ${sourceDir ? 'source_dir' : change ? 'change' : 'staged_dir'} has no branch to start from`, 'yours');
+    if (!checkout) throw sourceError(`${folder} is not in a git checkout, so ${ref ? 'ref' : sourceDir ? 'source_dir' : change ? 'change' : 'staged_dir'} has no branch to start from`, 'yours');
     const real = await fs.promises.realpath(checkout.top);
     // The checkout's folder by the path the project is registered under.
     const root = path.resolve(folder, ...path.relative(real, await fs.promises.realpath(folder)).split(/[\\/]/).filter(Boolean).map(() => '..'));
-    const urlOf = async (/** @type {Checkout} */ c) => { const url = (await git(['-C', c.top, 'remote', 'get-url', 'origin'], { what: `${c.top} has no origin remote`, fault: 'yours' })).trim(); return /^\.{1,2}[\\/]/.test(url) ? path.resolve(c.top, url) : url; };
+    if (ref) return refs.open({ checkout, root, real, ref, linkedRefs: linkedRefs ?? {}, scratch, halt, say });
     const url = await urlOf(checkout);
     say('fetching the base branch');
     const base = await fetchBase(checkout, url);

@@ -5,6 +5,7 @@
 // plugin's SyncOnce (no session, nothing to disconnect); a plugin without it gets the one-time Connect. Only a gateway
 // test copy of one of the project's own places is synced (sync_test_copy's checks). The device link's tunnels, Rojo,
 // the plugin and Studio are fakes.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';

@@ -110,6 +110,7 @@ export function createFeature(ctx) {
     activity, now,
     label: (machine) => router.enabled?.().find((/** @type {*} */ b) => b.id === machine)?.label || machine,
     mcpProblem: (machine) => deps.mcpProblem?.(machine) ?? null,
+    onRaised: (machine) => deps.onCopiesNotConnecting?.(machine),
   });
   const launcher = createLauncher({
     rules, activity, hostFor, studios, guard, signIn: deps.signIn ?? null, dataDir, now, sleep,

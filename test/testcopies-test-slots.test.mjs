@@ -2,6 +2,7 @@
 // How many of a machine's "Test copies at once" a multiplayer test takes: one per Studio that plays, so a server and
 // 2 clients are 3 (the user 2026-12-26: "a server and 2 clients would be 3 slots"), whoever started it, with the
 // processes as a Mac and a Windows PC really list them (a test's server and clients name the copy's own file).
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

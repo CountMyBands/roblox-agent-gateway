@@ -1,5 +1,6 @@
 // Fakes for run_playtest's tests (src/features/scripted): a game repo in a temp folder, a fake test-copies feature, a
 // fake playtests feature and a forward that answers the harness protocol. Nothing here reaches a real machine.
+import './temp.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

@@ -1,5 +1,6 @@
 // The Rojo sync log (DATA_LOGS_ROJO_SYNC_FILE): every 'rojo' Activity line and rojo.* Decision is kept on disk, one
 // JSON object per line, across restarts; nothing else is; a full log moves to one .old copy. A temp folder only.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

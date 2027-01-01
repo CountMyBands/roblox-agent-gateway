@@ -22,7 +22,7 @@ import { signInShown, trayStatus } from './tray.js';
 import { heldRows, playSessionsOf } from './testCopy.js';
 import { statusOf as rojoStatusOf } from '../features/rojo/manager.js';
 import { placeFromListedName, stripPlaceIdSuffix } from '../features/studios/identity.js';
-import { TOOLS_LEGACY_HIDDEN, TOOLS_MACHINE_ARGUMENT, TOOLS_PLAIN_NAMES, TOOLS_SHADOWED, GATEWAY_READ_ONLY_TOOLS } from '../constants/tools.js';
+import { TOOLS_LEGACY_HIDDEN, TOOLS_MACHINE_ARGUMENT, TOOLS_PLAIN_NAMES, TOOLS_SHADOWED, GATEWAY_READ_ONLY_TOOLS, TOOLS_ACCESS_POWERS } from '../constants/tools.js';
 import { DEVICES_UPDATES_CHECK_MINUTES, DEVICES_UPDATES_WAIT_CARD, DEVICES_OWN_MACHINE_SETTINGS, DEVICES_OTHER_MACHINE_SETTINGS, DEVICES_PERMISSIONS, DEVICES_PERMISSIONS_FROM_HUB, DEVICES_UNPAIR_RESETS_PERMISSIONS } from '../constants/devices.js';
 import { MACHINES_ID_TAKEN_TEXT } from '../constants/machines.js';
 import { idFromName } from '../machines/machineId.js';
@@ -83,14 +83,15 @@ function statusOf(e) {
 }
 
 /**
- * @param {{rules: Registry, store: RuleStore, settings?: import('./settings.js').Settings|null, activity: Activity, router: Router, auth: Auth, leases: RojoLeases, features: ApiFeatures, info: () => {version: string, port: number|null, devicePort?: number|null}, onRulesChanged?: () => void, adding?: AddMachines, devices?: {drop: (machine: string, reason: string) => boolean, tokenRefusedAt?: (machine: string) => string|null, protocolRefusedOf?: (machine: string) => {theirs: string, at: string}|null, describe?: (machine: string) => {route?: string|null}}}} o
+ * @param {{rules: Registry, store: RuleStore, settings?: import('./settings.js').Settings|null, activity: Activity, router: Router, auth: Auth, leases: RojoLeases, features: ApiFeatures, info: () => {version: string, port: number|null, devicePort?: number|null}, onRulesChanged?: () => void, adding?: AddMachines, access?: import('./agentAccess.js').AgentAccess|null, devices?: {drop: (machine: string, reason: string) => boolean, tokenRefusedAt?: (machine: string) => string|null, protocolRefusedOf?: (machine: string) => {theirs: string, at: string}|null, describe?: (machine: string) => {route?: string|null}}}} o
  *   adding: Add a machine (src/machines/registry.js, pairing.js); without it the /pair and /machines routes are absent
+ *   access: the agents with powers of their own (agentAccess.js); without it the /agents routes are absent
  *   devices: the device link (src/machines/deviceLink.js); unpairing drops the machine's app link at once
  *   desktop, releases (from the desktop app, app/shell.js; @type {(() => *)|null} and {import('../../app/releases.js').Releases|null}):
  *   desktop: its alert, shown in GET /status and /tray; releases: the release relay mounted at /updates (absent without the app)
  * @returns {import('express').Router}
  */
-export function apiRouter({ rules, store, settings: given = null, activity, router, auth, leases, features, info, onRulesChanged, adding, devices, desktop = /** @type {(() => *)|null} */ (null), releases = /** @type {import('../../app/releases.js').Releases|null} */ (null), pickFile = /** @type {((o?: {title?: string, defaultPath?: string, filters?: {name: string, extensions: string[]}[]}) => Promise<{cancelled: boolean, path: string|null}|null>)|null} */ (null) }) {
+export function apiRouter({ rules, store, settings: given = null, activity, router, auth, leases, features, info, onRulesChanged, adding, devices, access = null, desktop = /** @type {(() => *)|null} */ (null), releases = /** @type {import('../../app/releases.js').Releases|null} */ (null), pickFile = /** @type {((o?: {title?: string, defaultPath?: string, filters?: {name: string, extensions: string[]}[]}) => Promise<{cancelled: boolean, path: string|null}|null>)|null} */ (null) }) {
   const settings = given ?? createSettings({ rules, store, activity, machines: () => [...router.backends.keys()], onRulesChanged: onRulesChanged ?? null, registry: () => adding?.registry ?? null, machineOf: (m) => router.backends.get(m)?.machine ?? null,
     osOf: (m) => { const b = router.backends.get(m); return b ? osOf(b.machine, rules, b.remote) : null; } });
   const api = express.Router();
@@ -873,6 +874,27 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     const out = settings.revert({ id, rule, scope, ...(target ? { target: String(target) } : {}), unlock: unlock === true, by: 'dashboard', ...whoOf(callerOf(res)) });
     return { ...out, settings: settings.list(null) };
   }));
+
+  // ------------------------------------------------------------ agents with powers of their own (agentAccess.js)
+
+  if (access) {
+    /** Only the hub's own dashboard gives an agent a power, as with a device's permissions (DEVICES_PERMISSIONS_FROM_HUB). @type {import('express').RequestHandler} */
+    const hubOnly = (req, res, next) => {
+      const { device } = callerOf(res);
+      if (!device) { next(); return; }
+      const d = activity.decide({ constant: 'devices.DEVICES_PERMISSIONS_FROM_HUB', action: 'refuse', machine: device, summary: `Refused ${req.method} ${req.path} from '${device}': only the hub gives agents access`, detail: { device, path: req.path } });
+      res.status(FORBIDDEN).json({ error: d.forAgent() });
+    };
+    const agents = async () => ({ ...(await access.all()), powers: Object.entries(TOOLS_ACCESS_POWERS).map(([id, p]) => ({ id, ...p })) });
+    api.get('/agents', need('devices.canChangeSettings', 'see which agents have access'), route(agents));
+    api.post('/agents/:id', need('any'), hubOnly, route(async (req) => {
+      const { powers, machines, paused } = req.body ?? {};
+      await access.update(String(req.params.id), { powers, machines, paused });
+      return agents();
+    }));
+    api.post('/agents/:id/decline', need('any'), hubOnly, route(async (req) => { await access.decline(String(req.params.id)); return agents(); }));
+    api.delete('/agents/:id', need('any'), hubOnly, route(async (req) => { await access.remove(String(req.params.id)); return agents(); }));
+  }
 
   // ------------------------------------------------------------ connected agents (names only: never a session id, header or token)
 

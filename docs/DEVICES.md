@@ -105,7 +105,10 @@ client checks the ones above every 2 minutes and moves up when one answers. The 
 window does not pick on its own: it opens the dashboard on the route the link is using
 (`src/devices/routes.js` is the one route picker) and follows the link when it moves.
 Until the link is up it has no hub address: it says what the link is doing (connecting,
-or why it can't reach the hub), with no timer and no second address. It moves
+or why it can't reach the hub), with no timer and no second address. When the dashboard doesn't
+load (no answer, an HTTP error, or an error for its script or a stylesheet), the window says it is trying
+again, asks the hub every 5 seconds (the hub's own window: every second) and opens the dashboard once it is
+served; `desktop.log` names the reason. A closed window asks nothing. It moves
 switching address only while the window is hidden or not focused. The device port also serves the whole hub
 (dashboard, API, MCP) to paired devices: every request needs the device's token
 (`Authorization: Bearer`, or a `rag_token` cookie), because requests arrive through
@@ -314,6 +317,27 @@ hub -> app  rojo.picker.clone {"url","folder"}       {"dir","files"} | {"error",
 from the relay at its own `127.0.0.1`, and `tar` unpacks it. The key in the command opens those files only; they expire
 with the parked copies (`TRANSFER_RELAY_TTL_HOURS`). No path on the hub is taken from the caller or shown to another PC.
 
+### Files
+
+A paired machine's app opens files there for the calls of its own agents (`src/devices/filesHost.js`): the first part of making a
+path in a tool mean the PC of the agent that wrote it ([EVERY-PC.md](EVERY-PC.md)). No tool uses it yet.
+
+- **What it opens.** A path that a running call of an agent on that machine names, or that lies in a folder the call names.
+  The app passes the call on, so it knows its arguments itself. When the call ends, the path is closed again and an
+  unfinished file goes. It goes by where a path really is: a link leads nowhere else, and is left out of a listing.
+- **What it never opens.** Its own data folder, where the pairing is, except `<data>/results`, and other computers' disks
+  (`\\server\share`, or a drive letter that stands for one): opening one signs in there with that person's account.
+- **Folder settings**, such as the folders models may be loaded from, count on the disk the path is on: the app says whether the
+  real path is inside one of them there.
+- **Results** of its agents' calls go into `<data>/results`, made when the first one is saved. The hub names the age at which they go, from the same settings as
+  its own copies.
+- **Writing.** Into a file beside the target, checked by size and sha256, then put in its place. Never over a file unless the
+  call asks for it. A disk without room for the whole file is refused before the first piece.
+- **On a Mac** the first look into Documents, Desktop or Downloads waits for someone to click Allow. The work is on a thread of
+  its own, and the app answers "still waiting" with that reason after `DEVICES_FILES_ANSWER_HOLD_MS`, so the link and every
+  other call go on.
+- **In memory** a file is never whole: it crosses in pieces of `DEVICES_LINK_CHUNK_BYTES`. One that changes meanwhile is an error.
+
 ### Blender jobs
 
 An agent runs Blender with `run_blender`: a Python script, a `.blend` to open and any files it needs go in, and what the
@@ -377,6 +401,34 @@ Messages (`src/devices/blenderHost.js` has their shapes): `blender.find`, `blend
 `blender.status`, `blender.read`, `blender.stop`, `blender.drop`, `blender.open`, `blender.step`, `blender.stepAnswer`, `blender.end`, `blender.others`, `blender.install`,
 `blender.removeOld`, `blender.installStatus`. An app without them is skipped, and says it needs an update.
 
+### Agents that fix machines
+
+Most agents can't look inside a machine or change a protected setting. One whose job that is can be given the power to
+(the user, 2026-12-31), by name, and any number of agents can have some:
+
+1. The agent calls `agent_access` with its name, the powers it needs and why. It gets its key at once, which opens nothing yet.
+2. A person answers on the hub's dashboard, **Settings › Agent access**: a switch per power, the machines they count on, **Allow** or **No**.
+3. From then on each request with that key in the header `x-gateway-agent-key` has those powers. A pause or a removal counts at its next call.
+
+| Power | Opens |
+|---|---|
+| Look | `machine_check`: memory, the biggest programs, each Studio, StudioMCP and Blender, disks, the end of the app's log |
+| Fix | `machine_fix`: end a stuck program (`MACHINES_REPAIR_MAY_END`), restart the gateway app |
+| Settings | `settings_update` and `settings_revert` for safety rails too, except `TOOLS_ACCESS_SETTINGS_NEVER` (uploads, screening, permissions, ports and how devices connect, tools turned off, the hub, places agents keep out of) |
+| Commands | `machine_command`: anything, in PowerShell or sh, as the person signed in |
+| Restart PC | `machine_restart`, Windows only |
+
+- The tools behind a power are listed only for an agent that has it. `gateway_restart` stays open to every agent.
+- **Left alone**, whatever an agent was given: a machine whose **Agents may fix it** is off (`machines.agentsMayFix`, which each
+  device's own dashboard can switch), a Studio window a person opened, a PC or app something is being tested on or (for a PC restart)
+  somebody uses, and the hub, which never restarts this way.
+- The work is done by that machine's own app (`src/machines/repairHost.js`: `repair.look`, `repair.end`, `repair.command`,
+  `repair.restartApp`, `repair.restartPc`), so its app must be new enough. A machine that is not connected can't be reached this way.
+- **Written down**: every use, with who, where, what, why and how it went, in `<data>/logs/agent-access.jsonl`, on the same page, in
+  Activity, and in that machine's own app log.
+- The list of agents is in the secret store with only a hash of each key (`src/core/agentAccess.js`). It is a guard, not a wall: an
+  agent that runs on the hub as the person signed in can read what that person can, another agent's key among it.
+
 ### Load
 
 Every 15 seconds the hub reads how busy each machine is (`load.read`: processor and memory, a Mac's memory as macOS
@@ -398,6 +450,11 @@ machines Playtest order has in the same place. Nothing else is held or refused b
 - Data folder: `%APPDATA%\agent-gateway-v3` on Windows, `~/Library/Application Support/agent-gateway-v3`
   on a Mac (`DATA_FOLDER_NAME`, `DEVICES_MAC_DATA_DIR`). Its log is `desktop.log` there; the device link's
   own lines also reach the hub's Activity and `<data>/logs/devices.jsonl` on the hub.
+- When a machine's Studio MCP server stops working, look in `<data>/logs/studio-link.jsonl` on the hub
+  (`DATA_LOGS_STUDIO_LINK_FILE`). It has every connect, restart and crash line of each machine, and a
+  `kind: "snapshot"` line when a server crashed, before each restart and when test copies stop connecting: how full
+  the memory was and who held it, which process held the Studio MCP port, and the server's last lines
+  (`src/machines/linkSnapshot.js`). Of programs that are not Studio, Blender or the gateway it has only the total.
 - Start at login (`app.launchAtLogin`, on by default) keeps the machine reachable after a restart: the hub
   reaches a machine only while its app runs.
 

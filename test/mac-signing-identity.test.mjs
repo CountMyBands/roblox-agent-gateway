@@ -1,5 +1,6 @@
 // The Mac app signs with v2's identity when v2 left one (app/macSigning.js signingDir): macOS keeps each privacy grant
 // with the certificate, so a new v3 identity turned every grant Off (2026-12-05).
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

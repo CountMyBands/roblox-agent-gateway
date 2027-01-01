@@ -3,6 +3,7 @@
 // a copy's Studio is a fake luau. Covers the argument check, the windows (no multi-client start inside another run's
 // window), putting the file back when the copy's Studio fails, the post-run check and repair, and a stopped gateway's
 // leftover put back from disk. Nothing touches a real machine or file outside a temp dir.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

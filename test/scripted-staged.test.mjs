@@ -2,6 +2,7 @@
 // repo and real folders in temp: the newest main plus a folder's code and models, frozen and hashed once. What its list
 // says is held against what is there, and anything else ends the run before a copy opens. The run itself, with the
 // models going into its copies, is in scripted-exact-code.test.mjs.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

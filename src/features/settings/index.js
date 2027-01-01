@@ -3,8 +3,8 @@
 // gateway's settings over MCP, so an agent can set up someone's gateway the
 // way they would on the dashboard's Settings page. The same service the
 // dashboard uses (src/core/settings.js) checks, stores, records and applies
-// each change. Safety rails and locked rules are always
-// refused for agents; settings hold no secrets (keys, tokens and pairing
+// each change. Safety rails are refused, but for an agent
+// a person gave the power Settings (core/agentAccess.js), and locked rules always; settings hold no secrets (keys, tokens and pairing
 // codes live in the secret store, never in a rule). machine_rename renames a
 // machine through the machines registry (its name now; its id, derived from
 // the name, at the next gateway start; the old id then stops working).
@@ -47,10 +47,10 @@ export function createFeature({ settings, machines, exampleMachine, renamer = ()
     return s;
   };
 
-  /** One rule as the tools show it. @param {*} r from Settings.list() @param {boolean} full every machine's value, not only the ones set there */
-  function row(r, full) {
+  /** One rule as the tools show it. @param {*} r from Settings.list() @param {boolean} full every machine's value, not only the ones set there @param {*} [callCtx] the call: an agent with a key may change more */
+  function row(r, full, callCtx) {
     const s = svc();
-    const no = s.agentRefusal(s.def(r.id));
+    const no = s.agentRefusal(s.def(r.id), callCtx?.agent, r.scopes.includes('machine') && Array.isArray(callCtx?.agent?.machines) ? callCtx.agent.machines[0] : null);
     const machineValues = r.machines ? Object.fromEntries(Object.entries(r.machines).filter(([, v]) => full || /** @type {*} */ (v).from === 'machine').map(([m, v]) => [m, /** @type {*} */ (v).value])) : undefined;
     return {
       id: r.id, title: r.title, group: r.group, type: typeOf(r.type), scopes: r.scopes, default: r.default,
@@ -61,22 +61,22 @@ export function createFeature({ settings, machines, exampleMachine, renamer = ()
     };
   }
 
-  /** @param {Record<string, *>} args */
-  function list(args) {
+  /** @param {Record<string, *>} args @param {*} [callCtx] */
+  function list(args, callCtx) {
     const group = typeof args.group === 'string' && args.group ? args.group : null;
     const all = svc().list(null).rules;
-    const rows = all.filter((r) => !group || r.group === group).map((r) => row(r, false));
+    const rows = all.filter((r) => !group || r.group === group).map((r) => row(r, false, callCtx));
     return json({ machines: machines(), groups: [...new Set(all.map((r) => r.group))], settings: rows });
   }
 
-  /** @param {Record<string, *>} args */
-  function get(args) {
+  /** @param {Record<string, *>} args @param {*} [callCtx] */
+  function get(args, callCtx) {
     const s = svc();
     const def = s.def(args.rule);
     const r = s.list(null).rules.find((x) => x.id === def.id);
     const changes = s.history().filter((c) => c.rule === def.id).slice(-RECENT_CHANGES).reverse()
       .map((c) => ({ id: c.id, at: c.at, by: c.by, ...(c.target ? { machine: c.target } : {}), ...(c.from !== undefined ? { from: c.from } : {}), ...(c.to !== undefined ? { to: c.to } : {}) }));
-    return json({ ...row(r, true), applies: def.applies ?? null, recentChanges: changes });
+    return json({ ...row(r, true, callCtx), applies: def.applies ?? null, recentChanges: changes });
   }
 
   /** The scope a call names: a machine's own value, or the value everywhere. @param {Record<string, *>} args */
@@ -97,7 +97,7 @@ export function createFeature({ settings, machines, exampleMachine, renamer = ()
     const reset = args.reset === true;
     if (!reset && !('value' in args)) throw new Error('Give a value, or reset: true to go back to the value below (the default, or the one every machine has).');
     const where = scopeOf(args);
-    const out = svc().set({ rule: args.rule, ...where, value: reset ? undefined : args.value, reset, by: 'agent', who: callCtx?.intent || undefined });
+    const out = svc().set({ rule: args.rule, ...where, value: reset ? undefined : args.value, reset, by: 'agent', who: callCtx?.intent || undefined, agent: callCtx?.agent });
     return json({ ok: true, change: { id: out.change.id, rule: out.change.rule, ...(out.change.target ? { machine: out.change.target } : {}), from: out.change.from ?? null, to: out.change.to ?? null }, effective: out.effective });
   }
 
@@ -106,8 +106,8 @@ export function createFeature({ settings, machines, exampleMachine, renamer = ()
     const id = args.change_id;
     const who = callCtx?.intent || undefined;
     const out = id !== undefined && id !== null && id !== ''
-      ? svc().revert({ id: String(id), by: 'agent', who })
-      : svc().revert({ rule: args.rule, ...scopeOf(args), by: 'agent', who });
+      ? svc().revert({ id: String(id), by: 'agent', who, agent: callCtx?.agent })
+      : svc().revert({ rule: args.rule, ...scopeOf(args), by: 'agent', who, agent: callCtx?.agent });
     return json({ ok: true, change: { id: out.change.id, rule: out.change.rule, ...(out.change.target ? { machine: out.change.target } : {}), to: out.change.to ?? null, ...(out.change.reverts ? { undid: out.change.reverts } : {}) }, effective: out.effective });
   }
 
@@ -152,7 +152,7 @@ export function createFeature({ settings, machines, exampleMachine, renamer = ()
     },
     {
       name: 'settings_update',
-      description: "Change one setting, as the user would on the dashboard: the value everywhere, or one machine's own value. Checked against the setting's type; recorded in the settings history and Activity, and it applies at once (or when its 'applies' says). Safety rails, locked settings and a few that decide what agents may do are refused: tell the user to change those in Settings.",
+      description: "Change one setting, as the user would on the dashboard: the value everywhere, or one machine's own value. Checked against the setting's type; recorded in the settings history and Activity, and it applies at once (or when its 'applies' says). Safety rails and locked settings are refused: tell the user to change those in Settings. An agent the user gave the power Settings (agent_access) may change most safety rails.",
       get inputSchema() {
         return {
           type: 'object',

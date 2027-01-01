@@ -103,13 +103,14 @@ export function hostLabel(host) {
 export const nameFromHost = (host) => nameFrom(hostLabel(host));
 
 /**
- * @param {{router: Router, rules: Registry, activity: Activity, cacheDir?: string, clientVersion?: string, file?: string|null, start?: (b: Backend) => void, deviceLink?: import('./backend.js').DeviceLinks|null, store?: import('../rules/store.js').RuleStore|null}} o
+ * @param {{router: Router, rules: Registry, activity: Activity, cacheDir?: string, clientVersion?: string, file?: string|null, start?: (b: Backend) => void, deviceLink?: import('./backend.js').DeviceLinks|null, snapshot?: import('./linkLog.js').TakeSnapshot|null, store?: import('../rules/store.js').RuleStore|null}} o
  *   store: where rename() writes a new name or id (machines.label, machines.id), and where remove() deletes the machine's settings
  *   file: the machines file to add new machines to (bin/dev.mjs's --machines); without one they last for this run only.
  *   start: how a new machine starts connecting (default: Backend.start(); tests pass a no-op so nothing is spawned)
  *   deviceLink: how a machine paired by code is reached (machines/deviceLink.js)
+ *   snapshot: keeps what a machine looks like in the Studio link log (machines/linkLog.js)
  */
-export function createMachineRegistry({ router, rules, activity, cacheDir, clientVersion = '', file = null, start = (b) => b.start(), deviceLink = null, store = null }) {
+export function createMachineRegistry({ router, rules, activity, cacheDir, clientVersion = '', file = null, start = (b) => b.start(), deviceLink = null, snapshot = null, store = null }) {
   const pattern = new RegExp(MACHINES_NAME_PATTERN);
 
   /** The machine already named this, whatever the case. @param {string} name @returns {string|null} */
@@ -200,7 +201,7 @@ export function createMachineRegistry({ router, rules, activity, cacheDir, clien
     if (taken) throw plainError(fill(MACHINES_ADD_UNIQUE_NAMES_TEXT, { name: taken }), CONFLICT, 'machines.MACHINES_ADD_UNIQUE_NAMES');
     const other = takenNow(machine.id);
     if (other) throw plainError(fill(MACHINES_ID_TAKEN_TEXT, { name: machine.label || machine.id, id: machine.id, other }), CONFLICT, 'machines.MACHINES_ID_UNIQUE');
-    const backend = new Backend(machine, { rules, activity, ...(cacheDir ? { cacheDir } : {}), clientVersion, deviceLink });
+    const backend = new Backend(machine, { rules, activity, ...(cacheDir ? { cacheDir } : {}), clientVersion, deviceLink, snapshot });
     router.backends.set(machine.id, backend);
     let kept = false;
     try { kept = save(machine); } catch (e) {
