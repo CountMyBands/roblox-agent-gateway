@@ -14,13 +14,27 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BUSY_PC_MS } from './helpers.mjs';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dashboard');
 const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
 
+/**
+ * app.js waits 8 s for a page's or window's script, then shows "hit an error" until someone presses Retry. Chrome on a
+ * full processor is later than that (2027-01-01), and no wait in a test gets past it, so the page waits BUSY_PC_MS here.
+ * @param {Buffer} source
+ */
+function patientApp(source) {
+  const limit = /const VIEW_LOAD_TIMEOUT_MS = \d+;/g;
+  const text = source.toString('utf8');
+  if (text.match(limit)?.length !== 1) throw new Error('dashboard/app.js no longer has one VIEW_LOAD_TIMEOUT_MS: change patientApp in test/dashboard-server.mjs with it');
+  return text.replace(limit, `const VIEW_LOAD_TIMEOUT_MS = ${BUSY_PC_MS};`);
+}
+
 /** @param {{upstream: {base: string, token: string}}} o */
 export async function startDashboardServer({ upstream }) {
+  patientApp(fs.readFileSync(path.join(ROOT, 'app.js'))); // throws here, not as a page that does not load
   let mode = 'up';
   let up = upstream;
   /** @type {Map<string, string>} */
@@ -58,7 +72,7 @@ export async function startDashboardServer({ upstream }) {
       if (overrides.has(rel)) { res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' }); res.end(overrides.get(rel)); return; }
       const data = await fs.promises.readFile(file);
       res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' });
-      res.end(data);
+      res.end(rel === 'app.js' ? patientApp(data) : data);
     } catch (e) {
       if (!res.headersSent) res.writeHead(e?.code === 'ENOENT' ? 404 : 502);
       res.end();

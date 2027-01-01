@@ -7,7 +7,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { resolvePort } from '../src/core/server.js';
-import { mockMachine, startGateway, textOf, tmpDir, waitFor } from './helpers.mjs';
+import { mcpClient, mockMachine, startGateway, textOf, tmpDir, waitFor } from './helpers.mjs';
 import { GATEWAY_MODE, TOOLS_SKILLS_LIST_DESCRIPTION } from '../src/constants/tools.js';
 import { NETWORK_V3_DEV_PORT } from '../src/constants/network.js';
 import { besidePort } from '../src/core/beside.js';
@@ -182,9 +182,8 @@ test('instructions are assembled from the fixed sentences with machine names fil
     { rule: 'machines.mode', scope: 'machine', target: 'test-mac', value: 'both' },
     { rule: 'machines.mode', scope: 'machine', target: 'spare', value: 'both' },
   ]);
-  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
-  const fresh = new Client({ name: 'second-agent', version: '1' });
+  const fresh = mcpClient({ name: 'second-agent', version: '1' });
   await fresh.connect(new StreamableHTTPClientTransport(new URL(g.gw.url)));
   const changed = fresh.getInstructions();
   await fresh.close();
@@ -195,7 +194,7 @@ test('instructions are assembled from the fixed sentences with machine names fil
   // Several machines, the hub among them: every one is listed and the hub is not refused.
   // Three copies on the hub too (its own default is one), so the pick orders by open copies, not by room.
   await withRules(t, [{ rule: 'machines.mode', scope: 'machine', target: 'main-pc', value: 'both' }, { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'main-pc', value: 3 }]);
-  const third = new Client({ name: 'third-agent', version: '1' });
+  const third = mcpClient({ name: 'third-agent', version: '1' });
   await third.connect(new StreamableHTTPClientTransport(new URL(g.gw.url)));
   const both = third.getInstructions();
   await third.close();
