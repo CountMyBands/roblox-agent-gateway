@@ -134,9 +134,12 @@ local function diff(instanceMap, virtualInstances, rootId)
 		-- corresponding virtual instance should be removed. Any instance that
 		-- does have a corresponding virtual instance is recursively diffed.
 		for _, childInstance in ipairs(instance:GetChildren()) do
-			local childId = instanceMap.fromInstances[childInstance]
+			local childId = if instanceMap:tracks(childInstance) then instanceMap.fromInstances[childInstance] else nil
 
-			if childId == nil then
+			if childId ~= nil and virtualInstances[childId] == nil then
+				-- Rojo's, but from elsewhere in the project: somebody moved it here.
+				continue
+			elseif childId == nil then
 				-- pcall to avoid security permission errors
 				local success, skip = pcall(function()
 					-- We don't remove instances that aren't going to be saved anyway,

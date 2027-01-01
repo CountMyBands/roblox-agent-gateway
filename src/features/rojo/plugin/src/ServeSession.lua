@@ -383,6 +383,11 @@ function ServeSession:__replaceInstances(idList)
 			Log.warn("Instance {} not found in InstanceMap during sync replacement", id)
 			continue
 		end
+		if oldInstance.Parent == game then
+			-- Trying it would take the service's ID away from it.
+			Log.warn("{} is a service and can't be replaced, so it keeps what Rojo can't set there", oldInstance.Name)
+			continue
+		end
 
 		table.insert(swaps, {
 			id = id,

@@ -118311,6 +118311,25 @@ function InstanceMap.new(onInstanceChanged)
 		-- A map from instances to IDs.
 		fromInstances = {},
 
+		-- IDs made up to show an instance in a list of changes (PatchTree).
+		-- Rojo's server doesn't know them.
+		madeUpIds = {},
+
+		-- The parent each ID has in the project, wherever its instance is
+		-- now, and the same the other way round (setParentId).
+		parentIds = {},
+		childIds = {},
+
+		-- What the project dropped but is still there, for what was made by
+		-- hand in it (removeTracked).
+		left = {},
+
+		-- Scripts made by hand that a copy took the place of (swapForCopy), by
+		-- their ID: {script, copy, properties}, the last being what the project
+		-- changed since. And all such scripts, as a set.
+		swaps = {},
+		swappedScripts = {},
+
 		-- A set of all instances that updates should be paused for. This set
 		-- should generally be empty, and will be filled by pauseInstance
 		-- temporarily.
@@ -118373,15 +118392,85 @@ function InstanceMap:__fmtDebug(output)
 end
 
 function InstanceMap:insert(id, instance)
+	local parentId = self.parentIds[id]
 	self:removeId(id)
 	self:removeInstance(instance)
 
+	self:setParentId(id, parentId)
 	self.fromIds[id] = instance
 	self.fromInstances[instance] = id
 	self:__connectSignals(instance)
 end
 
+--[[
+	Like insert, for an instance that only has to be found again under an ID.
+]]
+function InstanceMap:insertMadeUp(id, instance)
+	self:insert(id, instance)
+	self.madeUpIds[id] = true
+end
+
+function InstanceMap:setParentId(id, parentId)
+	local before = self.parentIds[id]
+	if before ~= nil then
+		local siblings = self.childIds[before]
+		siblings[id] = nil
+		if next(siblings) == nil then
+			self.childIds[before] = nil
+		end
+	end
+	self.parentIds[id] = parentId
+	if parentId ~= nil then
+		local siblings = self.childIds[parentId]
+		if siblings == nil then
+			siblings = {}
+			self.childIds[parentId] = siblings
+		end
+		siblings[id] = true
+	end
+end
+
+-- An ID and all that are under it in the project, as a set.
+function InstanceMap:idsUnder(id)
+	local ids, open = { [id] = true }, { id }
+	while #open > 0 do
+		for childId in self.childIds[table.remove(open)] or {} do
+			if not ids[childId] then
+				ids[childId] = true
+				table.insert(open, childId)
+			end
+		end
+	end
+	return ids
+end
+
+--[[
+	Undo brings a swapped script back and takes its copy away, and Redo the
+	other way round: the ID goes with the one that is in the place.
+]]
+function InstanceMap:followUndo()
+	for id, swap in self.swaps do
+		local current = self.fromIds[id]
+		if current ~= swap.script and current ~= swap.copy then
+			self.swaps[id] = nil
+			continue
+		end
+		local other = if current == swap.copy then swap.script else swap.copy
+		if current.Parent == nil and other.Parent ~= nil then
+			self:insert(id, other)
+		end
+	end
+end
+
+-- Whether an instance is one of Rojo's: it has an ID the server knows.
+function InstanceMap:tracks(instance)
+	local id = self.fromInstances[instance]
+	return id ~= nil and not self.madeUpIds[id]
+end
+
 function InstanceMap:removeId(id)
+	self.madeUpIds[id] = nil
+	self:setParentId(id, nil)
 	local instance = self.fromIds[id]
 
 	if instance ~= nil then
@@ -118396,6 +118485,8 @@ function InstanceMap:removeInstance(instance)
 	self:__disconnectSignals(instance)
 
 	if id ~= nil then
+		self.madeUpIds[id] = nil
+		self:setParentId(id, nil)
 		self.fromInstances[instance] = nil
 		self.fromIds[id] = nil
 	end
@@ -119380,6 +119471,20 @@ function Tree:buildAncestryNodes(previousId: string?, ancestryIds: { string }, p
 	end
 end
 
+-- The instance's ID. One Rojo doesn't know, such as a folder made by hand, gets
+-- one, so it can be found again for the tree.
+local function idFor(instanceMap, instance)
+	if instance == nil then
+		return nil
+	end
+	local id = instanceMap.fromInstances[instance]
+	if id == nil then
+		id = HttpService:GenerateGUID(false)
+		instanceMap:insertMadeUp(id, instance)
+	end
+	return id
+end
+
 local PatchTree = {}
 
 -- Builds a new tree from a patch and instanceMap
@@ -119404,7 +119509,7 @@ function PatchTree.build(patch, instanceMap, changeListHeaders)
 		-- Gather ancestors from existing DOM
 		local ancestryIds = {}
 		local parentObject = instance.Parent
-		local parentId = instanceMap.fromInstances[parentObject]
+		local parentId = idFor(instanceMap, parentObject)
 		local previousId = nil
 		while parentObject do
 			if knownAncestors[parentId] then
@@ -119416,7 +119521,7 @@ function PatchTree.build(patch, instanceMap, changeListHeaders)
 			table.insert(ancestryIds, 1, parentId)
 			knownAncestors[parentId] = true
 			parentObject = parentObject.Parent
-			parentId = instanceMap.fromInstances[parentObject]
+			parentId = idFor(instanceMap, parentObject)
 		end
 
 		tree:buildAncestryNodes(previousId, ancestryIds, patch, instanceMap)
@@ -119488,7 +119593,7 @@ function PatchTree.build(patch, instanceMap, changeListHeaders)
 		-- (note that they may have no ID if they're being removed as unknown)
 		local ancestryIds = {}
 		local parentObject = instance.Parent
-		local parentId = instanceMap.fromInstances[parentObject] or HttpService:GenerateGUID(false)
+		local parentId = idFor(instanceMap, parentObject)
 		local previousId = nil
 		while parentObject do
 			if knownAncestors[parentId] then
@@ -119497,18 +119602,16 @@ function PatchTree.build(patch, instanceMap, changeListHeaders)
 				break
 			end
 
-			instanceMap:insert(parentId, parentObject) -- This ensures we can find the parent later
 			table.insert(ancestryIds, 1, parentId)
 			knownAncestors[parentId] = true
 			parentObject = parentObject.Parent
-			parentId = instanceMap.fromInstances[parentObject] or HttpService:GenerateGUID(false)
+			parentId = idFor(instanceMap, parentObject)
 		end
 
 		tree:buildAncestryNodes(previousId, ancestryIds, patch, instanceMap)
 
 		-- Add this node to tree
-		local nodeId = instanceMap.fromInstances[instance] or HttpService:GenerateGUID(false)
-		instanceMap:insert(nodeId, instance)
+		local nodeId = idFor(instanceMap, instance)
 		tree:addNode(instanceMap.fromInstances[instance.Parent], {
 			id = nodeId,
 			patchType = "Remove",
@@ -119548,7 +119651,7 @@ function PatchTree.build(patch, instanceMap, changeListHeaders)
 			elseif parentObject then
 				-- object is parented to an instance that exists
 				parentObject = parentObject.Parent
-				parentId = instanceMap.fromInstances[parentObject]
+				parentId = idFor(instanceMap, parentObject)
 				parentData = patch.added[parentId]
 			end
 		end
@@ -119904,6 +120007,9 @@ local decodeValue = require(script.Parent.decodeValue)
 local reify = require(script.Parent.reify)
 local reifyInstance, applyDeferredRefs = reify.reifyInstance, reify.applyDeferredRefs
 local setProperty = require(script.Parent.setProperty)
+local removal = require(script.Parent.removeTracked)
+local swapForCopy = require(script.Parent.swapForCopy)
+local takeOver = require(script.Parent.takeOver)
 
 local function applyPatch(instanceMap, patch)
 	-- Tracks any portions of the patch that could not be applied to the DOM.
@@ -119914,10 +120020,14 @@ local function applyPatch(instanceMap, patch)
 	-- to ensure that referents can be mapped to instances correctly.
 	local deferredRefs = {}
 
+	instanceMap:followUndo()
+
+	-- The server names what it drops by ID. An instance is one that connecting
+	-- found and the project doesn't know: that one goes whole.
 	for _, removedIdOrInstance in ipairs(patch.removed) do
 		local removeInstanceSuccess = pcall(function()
 			if Types.RbxId(removedIdOrInstance) then
-				instanceMap:destroyId(removedIdOrInstance)
+				removal.removeTracked(instanceMap, removedIdOrInstance)
 			else
 				instanceMap:destroyInstance(removedIdOrInstance)
 			end
@@ -119927,7 +120037,10 @@ local function applyPatch(instanceMap, patch)
 		end
 	end
 
-	for id, virtualInstance in pairs(patch.added) do
+	-- Nothing to take over while connecting: hydrate has paired everything by then.
+	local added, updated = takeOver(instanceMap, patch)
+
+	for id, virtualInstance in pairs(added) do
 		if instanceMap.fromIds[id] ~= nil then
 			-- This instance already exists. We might've already added it in a
 			-- previous iteration of this loop, or maybe this patch was not
@@ -119942,9 +120055,9 @@ local function applyPatch(instanceMap, patch)
 		--
 		-- This helps us make sure we only reify each instance once, and we
 		-- start from the top.
-		while patch.added[virtualInstance.Parent] ~= nil do
+		while added[virtualInstance.Parent] ~= nil do
 			id = virtualInstance.Parent
-			virtualInstance = patch.added[id]
+			virtualInstance = added[id]
 		end
 
 		local parentInstance = instanceMap.fromIds[virtualInstance.Parent]
@@ -119960,7 +120073,7 @@ local function applyPatch(instanceMap, patch)
 			)
 		end
 
-		local failedToReify = reifyInstance(deferredRefs, instanceMap, patch.added, id, parentInstance)
+		local failedToReify = reifyInstance(deferredRefs, instanceMap, added, id, parentInstance)
 
 		if not PatchSet.isEmpty(failedToReify) then
 			Log.debug("Failed to reify as part of applying a patch: {:#?}", failedToReify)
@@ -119968,13 +120081,30 @@ local function applyPatch(instanceMap, patch)
 		end
 	end
 
-	for _, update in ipairs(patch.updated) do
+	removal.settle(instanceMap, patch.added)
+
+	for _, update in ipairs(updated) do
 		local instance = instanceMap.fromIds[update.id]
 
 		if instance == nil then
 			-- We can't update an instance that doesn't exist.
 			table.insert(unappliedPatch.updated, update)
 			continue
+		end
+
+		local swap = instanceMap.swaps[update.id]
+		if swap ~= nil and update.changedProperties ~= nil then
+			for propertyName, propertyValue in update.changedProperties do
+				swap.properties[propertyName] = propertyValue
+			end
+			-- Undo brought back the script made by hand: it makes way again, or this would overwrite it for good.
+			-- The new copy gets all that the project changed before, which Undo took back too.
+			if instanceMap.swappedScripts[instance] and update.changedProperties.Source ~= nil then
+				swapForCopy(instanceMap, update.id)
+				instance = instanceMap.fromIds[update.id]
+				update = table.clone(update)
+				update.changedProperties = table.clone(swap.properties)
+			end
 		end
 
 		-- Pause updates on this instance to avoid picking up our changes when
@@ -120367,9 +120497,12 @@ local function diff(instanceMap, virtualInstances, rootId)
 		-- corresponding virtual instance should be removed. Any instance that
 		-- does have a corresponding virtual instance is recursively diffed.
 		for _, childInstance in ipairs(instance:GetChildren()) do
-			local childId = instanceMap.fromInstances[childInstance]
+			local childId = if instanceMap:tracks(childInstance) then instanceMap.fromInstances[childInstance] else nil
 
-			if childId == nil then
+			if childId ~= nil and virtualInstances[childId] == nil then
+				-- Rojo's, but from elsewhere in the project: somebody moved it here.
+				continue
+			elseif childId == nil then
 				-- pcall to avoid security permission errors
 				local success, skip = pcall(function()
 					-- We don't remove instances that aren't going to be saved anyway,
@@ -120517,6 +120650,8 @@ local countMatchingProperties = require(script.Parent.countMatchingProperties)
 -- group regardless of how large the group is.
 local MAX_CANDIDATES_TO_SCORE = 32
 
+local hydrateChildren
+
 local function hydrateInner(stats, instanceMap, virtualInstances, rootId, rootInstance)
 	local virtualInstance = virtualInstances[rootId]
 
@@ -120525,8 +120660,13 @@ local function hydrateInner(stats, instanceMap, virtualInstances, rootId, rootIn
 	end
 
 	instanceMap:insert(rootId, rootInstance)
+	instanceMap:setParentId(rootId, virtualInstance.Parent)
 	stats.hydrated += 1
 
+	hydrateChildren(stats, instanceMap, virtualInstances, virtualInstance.Children, rootInstance)
+end
+
+function hydrateChildren(stats, instanceMap, virtualInstances, childIds, rootInstance)
 	local existingChildren = rootInstance:GetChildren()
 
 	-- Group existing children by Name then ClassName so each virtual child can
@@ -120536,6 +120676,11 @@ local function hydrateInner(stats, instanceMap, virtualInstances, rootId, rootIn
 	-- exact, with no way for one to bleed into the other.
 	local buckets = {}
 	for _, childInstance in existingChildren do
+		-- During a live update some are another ID's already.
+		if instanceMap:tracks(childInstance) then
+			continue
+		end
+
 		-- We guard accessing Name and ClassName in order to avoid tripping over
 		-- children of DataModel that Rojo won't have permissions to access at all.
 		local accessSuccess, name, className = pcall(function()
@@ -120564,7 +120709,7 @@ local function hydrateInner(stats, instanceMap, virtualInstances, rootId, rootIn
 	-- isn't matched to two different virtual instances.
 	local visited = {}
 
-	for _, childId in ipairs(virtualInstance.Children) do
+	for _, childId in ipairs(childIds) do
 		local virtualChild = virtualInstances[childId]
 
 		local bucketsByClassName = buckets[virtualChild.Name]
@@ -120665,7 +120810,8 @@ local function hydrateInner(stats, instanceMap, virtualInstances, rootId, rootIn
 	end
 end
 
-local function hydrate(instanceMap, virtualInstances, rootId, rootInstance)
+-- With childIds, only those children of rootInstance are paired, and it needs no ID here (takeOver).
+local function hydrate(instanceMap, virtualInstances, rootId, rootInstance, childIds)
 	-- Tallies of the work hydration did, surfaced in a single debug log below so
 	-- the cost of property-based disambiguation is visible without per-node spam.
 	local stats = {
@@ -120674,7 +120820,11 @@ local function hydrate(instanceMap, virtualInstances, rootId, rootInstance)
 		candidatesScored = 0,
 	}
 
-	hydrateInner(stats, instanceMap, virtualInstances, rootId, rootInstance)
+	if childIds ~= nil then
+		hydrateChildren(stats, instanceMap, virtualInstances, childIds, rootInstance)
+	else
+		hydrateInner(stats, instanceMap, virtualInstances, rootId, rootInstance)
+	end
 
 	Log.debug(
 		"Hydrated {} instances ({} ambiguous name+class groups, {} candidates scored)",
@@ -120689,6 +120839,26 @@ return hydrate
           </Properties>
         </Item>
         <Item class="ModuleScript" referent="154">
+          <Properties>
+            <string name="Name">nameList</string>
+            <string name="Source"><![CDATA[-- A log line stays readable, whatever an update touches.
+local MAX_NAMES = 100
+
+-- Names for one log message: sorted, one a line, the rest counted.
+local function nameList(names: { string }): string
+	table.sort(names)
+	local lines = table.move(names, 1, math.min(#names, MAX_NAMES), 1, {})
+	if #names > MAX_NAMES then
+		table.insert(lines, string.format("and %d more", #names - MAX_NAMES))
+	end
+	return "\n\t" .. table.concat(lines, "\n\t")
+end
+
+return nameList
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="155">
           <Properties>
             <string name="Name">reify</string>
             <string name="Source"><![CDATA[--[[
@@ -120791,6 +120961,8 @@ function reifyInstanceInner(unappliedPatch, deferredRefs, instanceMap, virtualIn
 
 	instance.Parent = parentInstance
 	instanceMap:insert(id, instance)
+	-- An item that only changes its class comes without one and keeps it (applyPatch).
+	instanceMap:setParentId(id, virtualInstance.Parent or instanceMap.parentIds[id])
 end
 
 function applyDeferredRefs(instanceMap, deferredRefs, unappliedPatch)
@@ -120847,7 +121019,237 @@ return {
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="155">
+        <Item class="ModuleScript" referent="156">
+          <Properties>
+            <string name="Name">removeTracked</string>
+            <string name="Source"><![CDATA[--[[
+	Removes what a live update drops, by its ID, and keeps what was made by hand
+	inside it, in the folder it is in. Connecting removes such items only where
+	the project says so; a live update never does.
+]]
+
+local Packages = script.Parent.Parent.Parent.Packages
+local Log = require(Packages.Log)
+
+local nameList = require(script.Parent.nameList)
+
+-- Studio makes these itself, once, and nothing else can. Services are the same.
+local BUILT_IN = {
+	Terrain = true,
+	StarterPlayerScripts = true,
+	StarterCharacterScripts = true,
+	ChatWindowConfiguration = true,
+	ChatInputBarConfiguration = true,
+	BubbleChatConfiguration = true,
+	ChannelTabsConfiguration = true,
+}
+
+-- What is never saved is nobody's work, like the Rojo session lock value.
+local function isSaved(instance)
+	local success, archivable = pcall(function()
+		return instance.Archivable
+	end)
+	return success and archivable
+end
+
+--[[
+	Notes in `dropped` what goes under `instance`, and in `staying` what doesn't: items made by hand, items the project
+	still has that somebody moved here, and whatever holds one of these. Answers whether `instance` holds any.
+]]
+local function look(instanceMap, droppedIds, instance, dropped, staying, kept, inKept)
+	local holds = false
+	for _, child in instance:GetChildren() do
+		local goes = instanceMap:tracks(child)
+			and droppedIds[instanceMap.fromInstances[child]] == true
+			and not instanceMap.swappedScripts[child]
+		if goes then
+			dropped[child] = true
+		end
+		local childHolds = look(instanceMap, droppedIds, child, dropped, staying, kept, inKept or not goes)
+		if childHolds or (not goes and isSaved(child)) then
+			holds = true
+			staying[child] = true
+			if not goes and not inKept then
+				table.insert(kept, child:GetFullName())
+			end
+		end
+	end
+	return holds
+end
+
+-- What has to stay goes on instanceMap.left. Throws when nothing was removed.
+local function removeTracked(instanceMap, id)
+	local instance = instanceMap.fromIds[id]
+	if instance == nil then
+		instanceMap:removeId(id)
+		return
+	end
+
+	-- All that was under it in the project, also what somebody moved out of it.
+	local droppedIds = instanceMap:idsUnder(id)
+	local name = instance:GetFullName()
+	local function forget()
+		for droppedId in droppedIds do
+			instanceMap:removeId(droppedId)
+		end
+	end
+	-- After the removal only what stays elsewhere still has its ID.
+	local function forgetAndNameTheRest()
+		local rest, names = {}, {}
+		for droppedId in droppedIds do
+			local other = instanceMap.fromIds[droppedId]
+			if other ~= nil and other:IsDescendantOf(game) then
+				rest[other] = true
+			end
+		end
+		for other in rest do
+			if not rest[other.Parent] then
+				table.insert(names, other:GetFullName())
+			end
+		end
+		forget()
+		if #names > 0 then
+			table.sort(names)
+			Log.warn(
+				"The project dropped {}. What somebody moved out of it, or brought back with Undo, stays and no longer follows the project: {}",
+				name,
+				nameList(names)
+			)
+		end
+	end
+
+	-- As on connecting, what is in it stays, and a mapping that comes back finds it.
+	if instance.Parent == game or BUILT_IN[instance.ClassName] then
+		forget()
+		Log.warn(
+			"The project dropped {}. Studio needs it, so it stays with all that is in it, and no longer follows the project.",
+			name
+		)
+		return
+	end
+
+	-- Undo brought back a script made by hand, and that is what the ID has now.
+	if instanceMap.swappedScripts[instance] then
+		forgetAndNameTheRest()
+		return
+	end
+
+	local dropped, staying, kept = {}, {}, {}
+	if not look(instanceMap, droppedIds, instance, dropped, staying, kept, false) then
+		instanceMap:destroyId(id)
+		forgetAndNameTheRest()
+		return
+	end
+
+	local function prune(holder)
+		for _, child in holder:GetChildren() do
+			if staying[child] then
+				if dropped[child] then
+					instanceMap:removeInstance(child)
+					table.insert(instanceMap.left, child)
+				end
+				prune(child)
+			elseif dropped[child] then
+				local success = pcall(instanceMap.destroyInstance, instanceMap, child)
+				if not success then
+					instanceMap:removeInstance(child)
+				end
+			end
+		end
+	end
+	instanceMap:removeInstance(instance)
+	table.insert(instanceMap.left, instance)
+	prune(instance)
+
+	Log.warn("The project dropped {}, but not everything in it was the project's. Kept: {}", name, nameList(kept))
+	forgetAndNameTheRest()
+end
+
+local function moveChildren(from, to)
+	for _, child in from:GetChildren() do
+		-- Some children cannot be reparented, such as a TouchTransmitter
+		pcall(function()
+			child.Parent = to
+		end)
+	end
+end
+
+--[[
+	After the update's additions: what stayed moves into the item that came in
+	place of the dropped one (same name and parent, another class), in this
+	update or a later one. A script that is still left becomes a Folder, so
+	dropped code never runs on.
+]]
+local function settle(instanceMap, added)
+	if #instanceMap.left == 0 then
+		return
+	end
+
+	local idsByName = {}
+	for id, virtualInstance in added do
+		local ids = idsByName[virtualInstance.Name]
+		if ids == nil then
+			ids = {}
+			idsByName[virtualInstance.Name] = ids
+		end
+		table.insert(ids, id)
+	end
+
+	-- Outer ones first: what is in them is looked for where it is after they moved.
+	local depths = {}
+	for _, instance in instanceMap.left do
+		local depth, parent = 0, instance.Parent
+		while parent ~= nil do
+			depth += 1
+			parent = parent.Parent
+		end
+		depths[instance] = depth
+	end
+	table.sort(instanceMap.left, function(a, b)
+		return depths[a] < depths[b]
+	end)
+
+	local stillLeft = {}
+	for _, instance in instanceMap.left do
+		local parent = instance.Parent
+		if parent == nil or instanceMap:tracks(instance) then
+			continue -- somebody removed it, or an update added it again
+		end
+
+		local successor
+		for _, id in idsByName[instance.Name] or {} do
+			local candidate = instanceMap.fromIds[id]
+			if candidate ~= nil and candidate.Parent == parent then
+				successor = candidate
+				break
+			end
+		end
+
+		if successor ~= nil then
+			moveChildren(instance, successor)
+			instance.Parent = nil
+		elseif instance:IsA("LuaSourceContainer") then
+			local folder = Instance.new("Folder")
+			folder.Name = instance.Name
+			folder.Parent = parent
+			moveChildren(instance, folder)
+			instance.Parent = nil
+			table.insert(stillLeft, folder)
+		else
+			table.insert(stillLeft, instance)
+		end
+	end
+	instanceMap.left = stillLeft
+end
+
+return {
+	removeTracked = removeTracked,
+	settle = settle,
+}
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="157">
           <Properties>
             <string name="Name">setProperty</string>
             <string name="Source"><![CDATA[--[[
@@ -120905,7 +121307,189 @@ return setProperty
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="156">
+        <Item class="ModuleScript" referent="158">
+          <Properties>
+            <string name="Name">swapForCopy</string>
+            <string name="Source"><![CDATA[--[[
+	Studio doesn't undo a change of a script's Source. So a script made by hand
+	makes way for a copy, which gets the project's Source: Undo brings back the
+	script itself, as it was.
+]]
+local function swapForCopy(instanceMap, id)
+	local script = instanceMap.fromIds[id]
+	local copy = script:Clone()
+	if copy == nil then
+		return -- not Archivable: Studio neither saves it nor undoes anything about it
+	end
+	instanceMap:insert(id, copy)
+	local before = instanceMap.swaps[id]
+	instanceMap.swaps[id] = { script = script, copy = copy, properties = if before then before.properties else {} }
+	instanceMap.swappedScripts[script] = true
+	copy:ClearAllChildren()
+	-- In the place before anything moves into it, or Undo doesn't bring that back.
+	copy.Parent = script.Parent
+	for _, child in script:GetChildren() do
+		-- Some children cannot be reparented, such as a TouchTransmitter
+		pcall(function()
+			child.Parent = copy
+		end)
+	end
+	script.Parent = nil
+end
+
+return swapForCopy
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="159">
+          <Properties>
+            <string name="Name">takeOver</string>
+            <string name="Source"><![CDATA[--[[
+	A live update adds items the place may already have: made by hand, or left
+	from an earlier sync. On connecting, hydrate pairs such items with Rojo's;
+	this does the same for what a live update adds, so no second copy appears
+	beside the one that is there.
+
+	What the place has and the project doesn't stays, also where connecting
+	would remove it: a live update comes when nobody is looking.
+]]
+
+local Packages = script.Parent.Parent.Parent.Packages
+local Log = require(Packages.Log)
+
+local diff = require(script.Parent.diff)
+local hydrate = require(script.Parent.hydrate)
+local nameList = require(script.Parent.nameList)
+local swapForCopy = require(script.Parent.swapForCopy)
+
+local FEW = 8
+
+--[[
+	Pairs what `patch` adds with existing items Rojo doesn't track, same Name and
+	ClassName under the same parent (the best match of several, see hydrate).
+
+	Answers what is left to add, and the updates with the ones that make the
+	paired items like the project's. `patch` itself stays as it is.
+]]
+local function takeOver(instanceMap, patch)
+	-- The topmost added items, by the parent they go into.
+	local idsByParent = {}
+	for id, virtualInstance in patch.added do
+		if patch.added[virtualInstance.Parent] ~= nil or instanceMap.fromIds[id] ~= nil then
+			continue
+		end
+		local parentInstance = instanceMap.fromIds[virtualInstance.Parent]
+		if parentInstance ~= nil then
+			local ids = idsByParent[parentInstance]
+			if ids == nil then
+				ids = {}
+				idsByParent[parentInstance] = ids
+			end
+			table.insert(ids, id)
+		end
+	end
+
+	-- Most updates add a few new items. Asking for those by name keeps a parent with thousands of children cheap.
+	for parentInstance, ids in idsByParent do
+		if #ids <= FEW then
+			for i = #ids, 1, -1 do
+				if not parentInstance:FindFirstChild(patch.added[ids[i]].Name) then
+					table.remove(ids, i)
+				end
+			end
+			if #ids == 0 then
+				idsByParent[parentInstance] = nil
+			end
+		end
+	end
+	if next(idsByParent) == nil then
+		return patch.added, patch.updated
+	end
+
+	local updated = table.clone(patch.updated)
+	local changed, kept = {}, {}
+
+	local taken = {}
+	for parentInstance, ids in idsByParent do
+		hydrate(instanceMap, patch.added, nil, parentInstance, ids)
+		for _, id in ids do
+			if instanceMap.fromIds[id] ~= nil then
+				table.insert(taken, id)
+			end
+		end
+	end
+
+	local function compare()
+		local catchUps = {}
+		for _, id in taken do
+			local success, catchUp = diff(instanceMap, patch.added, id)
+			if success then
+				table.insert(catchUps, catchUp)
+			else
+				Log.warn("Could not compare {} with the project: {:#?}", instanceMap.fromIds[id]:GetFullName(), catchUp)
+			end
+		end
+		return catchUps
+	end
+
+	local catchUps = compare()
+	local hasSwapped = false
+	for _, catchUp in catchUps do
+		for _, update in catchUp.updated do
+			if update.changedProperties.Source ~= nil and instanceMap.fromIds[update.id]:IsA("LuaSourceContainer") then
+				swapForCopy(instanceMap, update.id)
+				hasSwapped = true
+			end
+		end
+	end
+	if hasSwapped then
+		-- What points at a swapped script has to point at the copy now.
+		catchUps = compare()
+	end
+
+	for _, catchUp in catchUps do
+		for _, update in catchUp.updated do
+			local names = {}
+			for name in update.changedProperties do
+				table.insert(names, name)
+			end
+			table.sort(names)
+			table.insert(
+				changed,
+				string.format("%s (%s)", instanceMap.fromIds[update.id]:GetFullName(), table.concat(names, ", "))
+			)
+			table.insert(updated, update)
+		end
+		for _, instance in catchUp.removed do
+			table.insert(kept, instance:GetFullName())
+		end
+	end
+
+	local added = {}
+	for id, virtualInstance in patch.added do
+		if instanceMap.fromIds[id] == nil then
+			added[id] = virtualInstance
+		end
+	end
+
+	if #changed > 0 then
+		Log.info("Items that were already in the place now follow the project, and were changed: {}", nameList(changed))
+	end
+	if #kept > 0 then
+		Log.warn(
+			"The project now has a folder that holds items it doesn't know. They were kept, but connecting again removes them: {}",
+			nameList(kept)
+		)
+	end
+
+	return added, updated
+end
+
+return takeOver
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="160">
           <Properties>
             <string name="Name">trueEquals</string>
             <string name="Source"><![CDATA[--[[
@@ -121012,7 +121596,7 @@ return trueEquals
           </Properties>
         </Item>
       </Item>
-      <Item class="ModuleScript" referent="157">
+      <Item class="ModuleScript" referent="161">
         <Properties>
           <string name="Name">ServeSession</string>
           <string name="Source"><![CDATA[local StudioService = game:GetService("StudioService")
@@ -121400,6 +121984,11 @@ function ServeSession:__replaceInstances(idList)
 			Log.warn("Instance {} not found in InstanceMap during sync replacement", id)
 			continue
 		end
+		if oldInstance.Parent == game then
+			-- Trying it would take the service's ID away from it.
+			Log.warn("{} is a service and can't be replaced, so it keeps what Rojo can't set there", oldInstance.Name)
+			continue
+		end
 
 		table.insert(swaps, {
 			id = id,
@@ -121659,7 +122248,7 @@ return ServeSession
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="158">
+      <Item class="ModuleScript" referent="162">
         <Properties>
           <string name="Name">Settings</string>
           <string name="Source"><![CDATA[--[[
@@ -121790,7 +122379,7 @@ return Settings
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="159">
+      <Item class="ModuleScript" referent="163">
         <Properties>
           <string name="Name">Timer</string>
           <string name="Source"><![CDATA[local Settings = require(script.Parent.Settings)
@@ -121853,7 +122442,7 @@ return Timer
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="160">
+      <Item class="ModuleScript" referent="164">
         <Properties>
           <string name="Name">Types</string>
           <string name="Source"><![CDATA[local Packages = script.Parent.Parent.Packages
@@ -121972,7 +122561,7 @@ return strict("Types", {
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="161">
+      <Item class="ModuleScript" referent="165">
         <Properties>
           <string name="Name">Version</string>
           <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -122211,7 +122800,7 @@ return Version
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="162">
+      <Item class="ModuleScript" referent="166">
         <Properties>
           <string name="Name">ignorePlaceIds</string>
           <string name="Source"><![CDATA[--[[
@@ -122244,7 +122833,7 @@ return {
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="163">
+      <Item class="ModuleScript" referent="167">
         <Properties>
           <string name="Name">invariant</string>
           <string name="Source"><![CDATA[local Packages = script.Parent.Parent.Packages
@@ -122280,7 +122869,7 @@ return invariant
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="164">
+      <Item class="ModuleScript" referent="168">
         <Properties>
           <string name="Name">orderSwaps</string>
           <string name="Source"><![CDATA[--[[
@@ -122330,7 +122919,7 @@ return orderSwaps
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="165">
+      <Item class="ModuleScript" referent="169">
         <Properties>
           <string name="Name">placeProjects</string>
           <string name="Source"><![CDATA[--[[
@@ -122379,7 +122968,7 @@ return placeProjects
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="166">
+      <Item class="ModuleScript" referent="170">
         <Properties>
           <string name="Name">preloadAssets</string>
           <string name="Source"><![CDATA[local ContentProvider = game:GetService("ContentProvider")
@@ -122418,7 +123007,7 @@ return preloadAssets
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="167">
+      <Item class="ModuleScript" referent="171">
         <Properties>
           <string name="Name">soundPlayer</string>
           <string name="Source"><![CDATA[-- Sounds only play in Edit mode when parented to a plugin widget, for some reason
@@ -122467,7 +123056,7 @@ return SoundPlayer
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="168">
+      <Item class="ModuleScript" referent="172">
         <Properties>
           <string name="Name">strict</string>
           <string name="Source"><![CDATA[local function strictInner(name, target)
@@ -122497,7 +123086,7 @@ end
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="169">
+      <Item class="ModuleScript" referent="173">
         <Properties>
           <string name="Name">timeUtil</string>
           <string name="Source"><![CDATA[local timeUtil = {}
@@ -122559,7 +123148,7 @@ return timeUtil
         </Properties>
       </Item>
     </Item>
-    <Item class="StringValue" referent="170">
+    <Item class="StringValue" referent="174">
       <Properties>
         <string name="Name">Version</string>
         <string name="Value">7.7.1</string>
