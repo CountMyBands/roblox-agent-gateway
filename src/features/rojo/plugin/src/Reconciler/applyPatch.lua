@@ -17,6 +17,7 @@ local reify = require(script.Parent.reify)
 local reifyInstance, applyDeferredRefs = reify.reifyInstance, reify.applyDeferredRefs
 local setProperty = require(script.Parent.setProperty)
 local removal = require(script.Parent.removeTracked)
+local swapForCopy = require(script.Parent.swapForCopy)
 local takeOver = require(script.Parent.takeOver)
 
 local function applyPatch(instanceMap, patch)
@@ -98,6 +99,12 @@ local function applyPatch(instanceMap, patch)
 			-- We can't update an instance that doesn't exist.
 			table.insert(unappliedPatch.updated, update)
 			continue
+		end
+
+		-- Undo brought back a script made by hand: it makes way again, or this would overwrite it for good.
+		if instanceMap.swappedScripts[instance] and update.changedProperties ~= nil and update.changedProperties.Source ~= nil then
+			swapForCopy(instanceMap, update.id)
+			instance = instanceMap.fromIds[update.id]
 		end
 
 		-- Pause updates on this instance to avoid picking up our changes when

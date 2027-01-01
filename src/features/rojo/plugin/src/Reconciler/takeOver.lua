@@ -14,33 +14,9 @@ local Log = require(Packages.Log)
 local diff = require(script.Parent.diff)
 local hydrate = require(script.Parent.hydrate)
 local nameList = require(script.Parent.nameList)
+local swapForCopy = require(script.Parent.swapForCopy)
 
 local FEW = 8
-
---[[
-	Studio doesn't undo a change of a script's Source. So a script made by hand
-	makes way for a copy, which gets the project's Source: Undo brings back the
-	script itself, as it was.
-]]
-local function swapForCopy(instanceMap, id)
-	local script = instanceMap.fromIds[id]
-	local copy = script:Clone()
-	if copy == nil then
-		return -- not Archivable
-	end
-	instanceMap:insert(id, copy)
-	table.insert(instanceMap.swapped, { id = id, script = script, copy = copy })
-	copy:ClearAllChildren()
-	-- In the place before anything moves into it, or Undo doesn't bring that back.
-	copy.Parent = script.Parent
-	for _, child in script:GetChildren() do
-		-- Some children cannot be reparented, such as a TouchTransmitter
-		pcall(function()
-			child.Parent = copy
-		end)
-	end
-	script.Parent = nil
-end
 
 --[[
 	Pairs what `patch` adds with existing items Rojo doesn't track, same Name and
@@ -87,49 +63,59 @@ local function takeOver(instanceMap, patch)
 	local updated = table.clone(patch.updated)
 	local changed, kept = {}, {}
 
+	local taken = {}
 	for parentInstance, ids in idsByParent do
 		hydrate(instanceMap, patch.added, nil, parentInstance, ids)
-
 		for _, id in ids do
-			if instanceMap.fromIds[id] == nil then
-				continue
+			if instanceMap.fromIds[id] ~= nil then
+				table.insert(taken, id)
 			end
+		end
+	end
 
+	local function compare()
+		local catchUps = {}
+		for _, id in taken do
 			local success, catchUp = diff(instanceMap, patch.added, id)
 			if success then
-				local hasSwapped = false
-				for _, update in catchUp.updated do
-					local instance = instanceMap.fromIds[update.id]
-					if update.changedProperties.Source ~= nil and instance:IsA("LuaSourceContainer") then
-						swapForCopy(instanceMap, update.id)
-						hasSwapped = true
-					end
-				end
-				-- What points at a swapped script has to point at the copy now.
-				if hasSwapped then
-					success, catchUp = diff(instanceMap, patch.added, id)
-				end
-			end
-			if not success then
+				table.insert(catchUps, catchUp)
+			else
 				Log.warn("Could not compare {} with the project: {:#?}", instanceMap.fromIds[id]:GetFullName(), catchUp)
-				continue
 			end
+		end
+		return catchUps
+	end
 
-			for _, update in catchUp.updated do
-				local names = {}
-				for name in update.changedProperties do
-					table.insert(names, name)
-				end
-				table.sort(names)
-				table.insert(
-					changed,
-					string.format("%s (%s)", instanceMap.fromIds[update.id]:GetFullName(), table.concat(names, ", "))
-				)
-				table.insert(updated, update)
+	local catchUps = compare()
+	local hasSwapped = false
+	for _, catchUp in catchUps do
+		for _, update in catchUp.updated do
+			if update.changedProperties.Source ~= nil and instanceMap.fromIds[update.id]:IsA("LuaSourceContainer") then
+				swapForCopy(instanceMap, update.id)
+				hasSwapped = true
 			end
-			for _, instance in catchUp.removed do
-				table.insert(kept, instance:GetFullName())
+		end
+	end
+	if hasSwapped then
+		-- What points at a swapped script has to point at the copy now.
+		catchUps = compare()
+	end
+
+	for _, catchUp in catchUps do
+		for _, update in catchUp.updated do
+			local names = {}
+			for name in update.changedProperties do
+				table.insert(names, name)
 			end
+			table.sort(names)
+			table.insert(
+				changed,
+				string.format("%s (%s)", instanceMap.fromIds[update.id]:GetFullName(), table.concat(names, ", "))
+			)
+			table.insert(updated, update)
+		end
+		for _, instance in catchUp.removed do
+			table.insert(kept, instance:GetFullName())
 		end
 	end
 

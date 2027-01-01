@@ -24,8 +24,10 @@ function InstanceMap.new(onInstanceChanged)
 		-- Rojo's server doesn't know them.
 		madeUpIds = {},
 
-		-- The parent each ID has in the project, wherever its instance is now.
+		-- The parent each ID has in the project, wherever its instance is
+		-- now, and the same the other way round (setParentId).
 		parentIds = {},
+		childIds = {},
 
 		-- What the project dropped but is still there, for what was made by
 		-- hand in it (removeTracked).
@@ -34,6 +36,7 @@ function InstanceMap.new(onInstanceChanged)
 		-- Scripts made by hand that a copy took the place of (takeOver):
 		-- {id, script, copy}.
 		swapped = {},
+		swappedScripts = {},
 
 		-- A set of all instances that updates should be paused for. This set
 		-- should generally be empty, and will be filled by pauseInstance
@@ -101,7 +104,7 @@ function InstanceMap:insert(id, instance)
 	self:removeId(id)
 	self:removeInstance(instance)
 
-	self.parentIds[id] = parentId
+	self:setParentId(id, parentId)
 	self.fromIds[id] = instance
 	self.fromInstances[instance] = id
 	self:__connectSignals(instance)
@@ -113,6 +116,40 @@ end
 function InstanceMap:insertMadeUp(id, instance)
 	self:insert(id, instance)
 	self.madeUpIds[id] = true
+end
+
+function InstanceMap:setParentId(id, parentId)
+	local before = self.parentIds[id]
+	if before ~= nil then
+		local siblings = self.childIds[before]
+		siblings[id] = nil
+		if next(siblings) == nil then
+			self.childIds[before] = nil
+		end
+	end
+	self.parentIds[id] = parentId
+	if parentId ~= nil then
+		local siblings = self.childIds[parentId]
+		if siblings == nil then
+			siblings = {}
+			self.childIds[parentId] = siblings
+		end
+		siblings[id] = true
+	end
+end
+
+-- An ID and all that are under it in the project, as a set.
+function InstanceMap:idsUnder(id)
+	local ids, open = { [id] = true }, { id }
+	while #open > 0 do
+		for childId in self.childIds[table.remove(open)] or {} do
+			if not ids[childId] then
+				ids[childId] = true
+				table.insert(open, childId)
+			end
+		end
+	end
+	return ids
 end
 
 --[[
@@ -143,7 +180,7 @@ end
 
 function InstanceMap:removeId(id)
 	self.madeUpIds[id] = nil
-	self.parentIds[id] = nil
+	self:setParentId(id, nil)
 	local instance = self.fromIds[id]
 
 	if instance ~= nil then
@@ -159,7 +196,7 @@ function InstanceMap:removeInstance(instance)
 
 	if id ~= nil then
 		self.madeUpIds[id] = nil
-		self.parentIds[id] = nil
+		self:setParentId(id, nil)
 		self.fromInstances[instance] = nil
 		self.fromIds[id] = nil
 	end

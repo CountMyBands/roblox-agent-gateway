@@ -156,13 +156,13 @@ comes when nobody is looking: **it never removes what Rojo doesn't track.**
 | The project drops a file, a folder or a mapping | everything in it goes | what Rojo tracks goes. Items made by hand stay in their folder, with one warning that names them |
 | It drops a script that holds items made by hand | they go too | they stay, in a Folder of the script's name; when a script of that name comes back, they move into it |
 | It drops a folder that somebody moved another project item into | that item goes too, and a later file in it fails | the item stays and goes on following the project |
-| It drops a service | nothing goes, and the service can't be mapped again until the next connection | nothing goes, with one warning, as on connecting: its scripts stay. A mapping that comes back takes it over |
+| It drops a service, or a container Studio makes itself (StarterPlayerScripts) | nothing goes, and it can't be mapped again until the next connection | nothing goes, with one warning, as on connecting: its scripts stay. A mapping that comes back takes it over |
 
 Connecting still removes what the project doesn't know, where `$ignoreUnknownInstances` is off. Dropping a mapping removes the items the
 project has, also those that were in the place before: the plugin is only told that an item is gone, not why. To keep them, disconnect first.
 
 Each update is one step for Undo. Studio doesn't undo a change of a script's source, so a script that is taken over is swapped for a copy, and
-Undo brings back the first one. An item made by hand that points at that script (an ObjectValue) points at the first one still. Code: `src/Reconciler/takeOver.lua` and `removeTracked.lua`.
+Undo brings back the first one; when its file changes later, it is swapped again and never overwritten. An item made by hand that points at that script (an ObjectValue) points at the first one still. Code: `src/Reconciler/takeOver.lua`, `swapForCopy.lua` and `removeTracked.lua`.
 
 ## Projects hosted on another machine (`deviceHost.js`)
 

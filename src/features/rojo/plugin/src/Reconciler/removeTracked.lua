@@ -9,20 +9,8 @@ local Log = require(Packages.Log)
 
 local nameList = require(script.Parent.nameList)
 
--- Whether an instance is part of what the project dropped: wherever it is now, its place in the project was under droppedId.
-local function isDropped(instanceMap, instance, droppedId)
-	if not instanceMap:tracks(instance) then
-		return false
-	end
-	local id = instanceMap.fromInstances[instance]
-	while id ~= nil do
-		if id == droppedId then
-			return true
-		end
-		id = instanceMap.parentIds[id]
-	end
-	return false
-end
+-- Studio makes these itself, once, and nothing else can. Services are the same.
+local BUILT_IN = { Terrain = true, StarterPlayerScripts = true, StarterCharacterScripts = true }
 
 -- What is never saved is nobody's work, like the Rojo session lock value.
 local function isSaved(instance)
@@ -36,14 +24,16 @@ end
 	Notes in `dropped` what goes under `instance`, and in `staying` what doesn't: items made by hand, items the project
 	still has that somebody moved here, and whatever holds one of these. Answers whether `instance` holds any.
 ]]
-local function look(instanceMap, droppedId, instance, dropped, staying, kept, inKept)
+local function look(instanceMap, droppedIds, instance, dropped, staying, kept, inKept)
 	local holds = false
 	for _, child in instance:GetChildren() do
-		local goes = isDropped(instanceMap, child, droppedId)
+		local goes = instanceMap:tracks(child)
+			and droppedIds[instanceMap.fromInstances[child]] == true
+			and not instanceMap.swappedScripts[child]
 		if goes then
 			dropped[child] = true
 		end
-		local childHolds = look(instanceMap, droppedId, child, dropped, staying, kept, inKept or not goes)
+		local childHolds = look(instanceMap, droppedIds, child, dropped, staying, kept, inKept or not goes)
 		if childHolds or (not goes and isSaved(child)) then
 			holds = true
 			staying[child] = true
@@ -63,22 +53,34 @@ local function removeTracked(instanceMap, id)
 		return
 	end
 
-	-- A service can't be removed. As on connecting, what is in it stays, and a mapping that comes back finds it.
-	if instance.Parent == game then
-		local name = instance:GetFullName()
-		for _, descendant in instance:GetDescendants() do
-			if isDropped(instanceMap, descendant, id) then
-				instanceMap:removeInstance(descendant)
-			end
+	-- All that was under it in the project, also what somebody moved out of it.
+	local droppedIds = instanceMap:idsUnder(id)
+	local function forget()
+		for droppedId in droppedIds do
+			instanceMap:removeId(droppedId)
 		end
-		instanceMap:removeInstance(instance)
-		Log.warn("The project dropped {}. It is a service, so it stays with all that is in it, and no longer follows the project.", name)
+	end
+
+	-- As on connecting, what is in it stays, and a mapping that comes back finds it.
+	if instance.Parent == game or BUILT_IN[instance.ClassName] then
+		forget()
+		Log.warn(
+			"The project dropped {}. Studio needs it, so it stays with all that is in it, and no longer follows the project.",
+			instance:GetFullName()
+		)
+		return
+	end
+
+	-- Undo brought back a script made by hand, and that is what the ID has now.
+	if instanceMap.swappedScripts[instance] then
+		forget()
 		return
 	end
 
 	local dropped, staying, kept = {}, {}, {}
-	if not look(instanceMap, id, instance, dropped, staying, kept, false) then
+	if not look(instanceMap, droppedIds, instance, dropped, staying, kept, false) then
 		instanceMap:destroyId(id)
+		forget()
 		return
 	end
 
@@ -102,6 +104,7 @@ local function removeTracked(instanceMap, id)
 	instanceMap:removeInstance(instance)
 	table.insert(instanceMap.left, instance)
 	prune(instance)
+	forget()
 
 	Log.warn("The project dropped {}, but not everything in it was the project's. Kept: {}", name, nameList(kept))
 end
@@ -136,8 +139,21 @@ local function settle(instanceMap, added)
 		table.insert(ids, id)
 	end
 
+	-- Outer ones first: what is in them is looked for where it is after they moved.
+	local depths = {}
+	for _, instance in instanceMap.left do
+		local depth, parent = 0, instance.Parent
+		while parent ~= nil do
+			depth += 1
+			parent = parent.Parent
+		end
+		depths[instance] = depth
+	end
+	table.sort(instanceMap.left, function(a, b)
+		return depths[a] < depths[b]
+	end)
+
 	local stillLeft = {}
-	-- Outer ones come first: what is in them is looked for where it is after they moved.
 	for _, instance in instanceMap.left do
 		local parent = instance.Parent
 		if parent == nil or instanceMap:tracks(instance) then
