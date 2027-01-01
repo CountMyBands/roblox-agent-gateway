@@ -74,9 +74,9 @@ const ASKS = new Set(['format', 'code', 'name', 'project', 'inRepo', 'change', '
 export function createCodeHost({ dataDir, files, share = null, log = () => {}, git = runGit, holdMs = DEVICES_FILES_ANSWER_HOLD_MS, chunkBytes = DEVICES_LINK_CHUNK_BYTES, now = Date.now }) {
   const rules = createRegistry();
   const activity = new Activity(rules);
-  const closedPlaces = () => { if (!share) throw new Error(DEVICES_SHARE_NO_LIST_TEXT); return share.closed(); };
+  const closedPlaces = (/** @type {string} */ from) => { if (!share) throw new Error(DEVICES_SHARE_NO_LIST_TEXT); return share.closed({ from }); };
   const sources = createSources({
-    rules, activity, dataDir, git, closed: dataDir, closedPlaces: () => closedPlaces(),
+    rules, activity, dataDir, git, closed: dataDir, closedPlaces,
     readModelFile: (file) => { try { return readInsertFile(file, { rules, activity, tool: 'run_playtest' }); } catch (e) { if (e instanceof RuleRefusal) return { error: e.message }; throw e; } },
   });
   /** @type {Map<string, Code>} */
@@ -140,7 +140,7 @@ export function createCodeHost({ dataDir, files, share = null, log = () => {}, g
     await files.touch(path.dirname(project));
     const place = p.place === true ? await placeOf(project) : null;
     if (place && 'error' in place) throw Object.assign(new Error(place.error), { fault: 'yours' });
-    if (place && p.from) closedPlaces().check(await fs.promises.realpath(place.file));
+    if (place && p.from) closedPlaces(String(p.from)).check(await fs.promises.realpath(place.file));
     halt();
     tell(c, { began: true });
     /** @type {() => void} */

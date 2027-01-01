@@ -5,6 +5,7 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Worker } from 'node:worker_threads';
 import { createShareHost } from '../src/devices/shareHost.js';
 import { tmpDir } from './helpers.mjs';
 import { writePlace } from './placeFixture.mjs';
@@ -68,13 +69,42 @@ test('refused without a word of what was found: closed names and places, sign-in
   assert.ok((await ask(h, 'open', { path: place })).file, "a game's own code is not looked through");
 });
 
+test('a folder nobody may look into: the answer is the same whether or not something is there, without the words of the system', async (t) => {
+  const worker = new Worker(`
+    const fs = require('node:fs');
+    const native = fs.realpathSync.native;
+    fs.realpathSync.native = (at) => { if (String(at).includes('kept')) throw Object.assign(new Error('EPERM: operation not permitted, realpath ' + at), { code: 'EPERM' }); return native(at); };
+    import(${JSON.stringify(new URL('../src/devices/filesWorker.js', import.meta.url).href)});
+  `, { eval: true });
+  t.after(() => worker.terminate());
+  const list = { off: [], readAnyway: [], closedFolders: [], closedNames: [], projects: [] };
+  for (const work of ['shareStat', 'shareList', 'shareOpen']) {
+    const at = path.join(art, 'kept', 'a.txt');
+    const answer = await new Promise((resolve, reject) => { worker.once('message', resolve); worker.once('error', reject); worker.postMessage({ work, params: { path: at, kinds: null, deep: false, most: null, within: null, places: { list, dataDir: path.join(art, 'data') } } }); });
+    assert.match(answer.error, /can't be used from another PC/, work);
+    assert.doesNotMatch(answer.error, /EPERM/);
+    assert.equal(answer.code, null);
+  }
+});
+
+test('a whole folder is listed until the first closed entry, or past as many files as its asker can take', async () => {
+  const h = await ready();
+  for (const n of ['a.txt', 'b/.env', 'b/c.txt', 'd.txt', 'e.txt']) put(`many/${n}`, 'x');
+  const names = async (/** @type {*} */ p) => (await ask(h, 'list', { path: path.join(art, 'many'), ...p })).entries.map((/** @type {*} */ e) => `${e.name}${e.kind === 'closed' ? ' closed' : ''}`);
+  assert.deepEqual(await names({ deep: true }), ['a.txt', 'b', 'b/.env closed']);
+  assert.deepEqual(await names({}), ['a.txt', 'b', 'd.txt', 'e.txt']);
+  fs.rmSync(path.join(art, 'many', 'b', '.env'));
+  assert.deepEqual(await names({ deep: true, most: 2 }), ['a.txt', 'b', 'b/c.txt', 'd.txt']);
+  assert.equal((await names({ deep: true, most: 4 })).length, 5);
+});
+
 test('a link leads to what it leads to', async (t) => {
-  const h = await ready({ closedFolders: [path.join(art, 'inner')] });
-  put('inner/a.txt', 'a');
-  const link = path.join(art, 'way');
-  try { fs.symlinkSync(path.join(art, 'inner'), link, 'junction'); } catch { t.skip('no links here'); return; }
+  const h = await ready({ closedFolders: [path.join(art, 'links', 'inner')] });
+  put('links/inner/a.txt', 'a');
+  const link = path.join(art, 'links', 'way');
+  try { fs.symlinkSync(path.join(art, 'links', 'inner'), link, 'junction'); } catch { t.skip('no links here'); return; }
   await assert.rejects(ask(h, 'open', { path: path.join(link, 'a.txt') }), /the user closed that folder/);
-  const { entries } = await ask(h, 'list', { path: art, deep: true });
+  const { entries } = await ask(h, 'list', { path: path.join(art, 'links'), deep: false });
   assert.ok(!entries.some((/** @type {*} */ e) => e.name.startsWith('way')));
   assert.deepEqual(entries.filter((/** @type {*} */ e) => e.name.startsWith('inner')), [{ name: 'inner', kind: 'closed', size: 0, modifiedAt: 0 }]);
 });

@@ -380,7 +380,8 @@ requests (`src/devices/shareHost.js`), and the paths of every other PC open with
 - `share.stat`, `.list`, `.open`, `.read`, `.search`, `.take`, `.piece`, `.close`. `share.open` checks a file, looks through it and keeps
   it open, and the pieces come from that same open file. The hub reads its own disk with the same code.
 - `share.rules`: what the hub says of that machine's files: which PCs may not read there, its settings above, and the folders of the
-  projects registered on it. It goes out when the app connects and on every change. An app keeps it in memory for that link
+  projects registered on it. It goes out when the app connects, when a setting changes, and before an agent on another PC gets a
+  project's code from there, if it isn't what the app heard last. An app keeps it in memory for that link
   only, and opens nothing before it came: a list that is missing is not an empty one.
 - The hub checks the pair on every request, each piece included, and so does the app. An app that doesn't offer `share.open` has no
   checks, so the hub asks it for no file.

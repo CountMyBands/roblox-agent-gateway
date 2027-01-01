@@ -45,8 +45,11 @@ function checked(v, machine) {
   return v;
 }
 
-/** @param {{rules: import('../../rules/registry.js').Registry, devices: Pick<import('../../machines/deviceLink.js').DeviceLink, 'call'|'offers'>, now?: () => number}} o */
-export function createCodeThere({ rules, devices, now = Date.now }) {
+/**
+ * @param {{rules: import('../../rules/registry.js').Registry, devices: Pick<import('../../machines/deviceLink.js').DeviceLink, 'call'|'offers'>, now?: () => number, tellFiles?: (machine: string) => Promise<void>}} o
+ *   tellFiles: its app has the newest of what other PCs may have of its files, or it throws (core/callerFiles.js told)
+ */
+export function createCodeThere({ rules, devices, now = Date.now, tellFiles = async () => {} }) {
   /** An app that is away says so itself when it is called. @param {string} machine */
   const needApp = (machine) => { const has = devices.offers(machine, 'code.start'); if (!has.ok && has.connected) throw sourceError(fill(DEVICES_CODE_APP_TOO_OLD_TEXT, { machine }), 'user'); };
   /** @param {string} machine @param {string} method @param {*} params @returns {Promise<*>} */
@@ -60,6 +63,7 @@ export function createCodeThere({ rules, devices, now = Date.now }) {
    */
   async function freeze({ machine, id, ask, halt, say, line, began }) {
     needApp(machine);
+    if (ask.from) try { await tellFiles(machine); } catch (e) { throw sourceError(codeProblem(machine, errorText(e)), 'gateway'); }
     // Another name each time: after a crash, its app may still have what this run froze before.
     const code = `${id}_${crypto.randomUUID().slice(0, 8)}`; // not-a-rule: a short random name
     const drop = async () => { await devices.call(machine, 'code.drop', { code }, { quiet: true }).catch(() => {}); }; // its app gives it up by itself

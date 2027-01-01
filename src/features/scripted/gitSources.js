@@ -31,7 +31,7 @@ import { STUDIO_HOST_INPUT_CHUNK_BYTES, STUDIO_HOST_STDERR_KEEP_CHARS } from '..
 import { runOffThread } from '../../core/offThreadExec.js';
 import { errorText, fill } from '../../core/text.js';
 import { createGitRefs } from './gitRefs.js';
-import { diskLayer, each, isIn, sourceError } from './layers.js';
+import { diskLayer, each, isIn, isNetwork, sourceError } from './layers.js';
 import { namesText } from './scriptList.js';
 
 /**
@@ -357,6 +357,8 @@ export function createGitSources({ rules, dataDir, sleep, now, run: start = runG
         const to = targets.get(entry.sha) ?? '';
         const at = path.resolve(path.dirname(path.join(root, entry.rel)), to);
         if (hops > PLAYTESTS_SCRIPTED_LINK_HOPS) return null;
+        // Whoever pushed it need not be anyone here: this PC goes to no other computer for it.
+        if (isNetwork(to) && !isIn(root, at)) throw sourceError(`${entry.rel} is a link to another computer (${to}), and a run follows none`, 'yours');
         return path.isAbsolute(to) && !isIn(root, at) ? others?.look(at, hops + 1) ?? disk.look(at) : look(at, hops + 1);
       }
       if (entry?.mode === SUBMODULE_MODE) {

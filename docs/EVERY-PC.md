@@ -124,8 +124,12 @@ One of these is enough to refuse, and the refusal names the file and the reason,
    files. What can't be looked through is refused.
 
 Checks 3 and 4 count inside what check 2 lets through. What is compared is the path the system really opens, without upper and lower case
-on Windows and a Mac; network paths, device paths and a stream name after a file name are refused. Checks 2 and 3 also count for a
-project's code that is frozen for an agent on another PC, and for writing, where nothing is let through by a setting.
+on Windows and a Mac; network paths, device paths and a stream name after a file name are refused.
+
+**A project's code** for an agent on another PC comes only from the project's checkout and the repos that the project on that disk links
+to already, whatever a branch or a `staged_dir` maps (`src/features/scripted/reach.js`), and checks 2 and 3 count for it. **Can't read files
+on** counts for it too: with the pair off, such a run is refused. It does not count for `open_test_copy` and `sync_test_copy` without `ref`,
+which sync a project into the copy as its live Rojo server has it, and not for the tests that `harness: true` writes in. Checks 2 and 3 also count for writing, where nothing is let through by a setting.
 
 It stops mistakes and the usual places. It can't catch:
 

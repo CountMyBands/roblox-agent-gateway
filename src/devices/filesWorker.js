@@ -26,6 +26,11 @@ function allowed(given, { named, dataDir, results }) {
   return at;
 }
 
+/** The real path of one that another PC's agent names. What the system says about a folder nobody may look into would tell what is there. @param {string} given */
+function sharedPath(given) {
+  try { return realOf(given); } catch (e) { throw /** @type {*} */ (e)?.code ? closedError('place', given) : e; }
+}
+
 /** @param {fs.Stats} s */
 const facts = (s) => ({ kind: s.isFile() ? 'file' : s.isDirectory() ? 'folder' : 'other', size: s.size, modifiedAt: s.mtimeMs });
 
@@ -126,26 +131,32 @@ const WORK = {
 
   // For agents on other PCs (shareHost.js). places: what createClosedPlaces takes. What is closed is refused before anything is said of it.
   shareStat({ path: given, within: folders, places }) {
-    const at = realOf(given);
+    const at = sharedPath(given);
     createClosedPlaces(places).check(at, given);
     const s = fs.statSync(at, { throwIfNoEntry: false });
     return { path: at, ...(s ? facts(s) : { kind: 'none' }), ...(folders ? { inside: inOneOf(folders, at) } : {}) };
   },
-  // A closed entry is listed as that, and a closed folder is not looked into.
-  shareList({ path: given, deep, places }) {
-    const top = realOf(given);
+  // A closed entry is listed as that, and a closed folder is not looked into. Whoever asks for a whole folder gets none with a
+  // closed entry in it, so that list ends there.
+  shareList({ path: given, deep, most, places }) {
+    const top = sharedPath(given);
     const closed = createClosedPlaces(places);
     closed.check(top, given);
     /** @type {{name: string, kind: string, size: number, modifiedAt: number}[]} */
     const entries = [];
+    let files = 0;
+    let over = false;
     const walk = (/** @type {string} */ dir, /** @type {string} */ under) => {
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (over) return;
         if (!(e.isFile() || e.isDirectory())) continue; // a link may lead out of the folder that was named
         const at = path.join(dir, e.name);
-        if (closed.why(at)) { entries.push({ name: under + e.name, kind: 'closed', size: 0, modifiedAt: 0 }); continue; }
+        if (closed.why(at)) { entries.push({ name: under + e.name, kind: 'closed', size: 0, modifiedAt: 0 }); over = deep; continue; }
         const s = fs.statSync(at, { throwIfNoEntry: false });
         if (!s) continue;
         entries.push({ name: under + e.name, ...facts(s) });
+        if (e.isFile()) files += 1;
+        over = most !== null && files > most;
         if (deep && e.isDirectory()) walk(at, `${under}${e.name}/`);
       }
     };
@@ -154,7 +165,7 @@ const WORK = {
   },
   // The file stays open (fd) until shareHost.js closes it: what was looked through here is what is sent.
   shareOpen({ path: given, kinds, places }) {
-    const at = realOf(given);
+    const at = sharedPath(given);
     createClosedPlaces(places).check(at, given);
     const ext = path.extname(at).toLowerCase();
     if (kinds && !kinds.includes(ext)) throw new Error(fill(DEVICES_SHARE_KIND_TEXT, { path: given, kinds: kinds.join(', ') }));

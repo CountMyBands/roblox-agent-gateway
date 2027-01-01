@@ -98,13 +98,13 @@ export function createCallerFiles({ rules, activity, router, devices, dataDir, i
   });
   /** The hub's own disk for agents on other PCs. */
   const hubDisk = createShareHost({ dataDir, results: results.map((r) => path.join(dataDir, ...r.folder.split('/'))), list: () => listFor(router.hub()), chunkBytes });
-  /** What each app has heard, and the telling at work. @type {Map<string, {said: string, work: Promise<void>}>} */
+  /** What each app has heard, and the telling at work; problem: why it didn't hear the newest. @type {Map<string, {said: string, work: Promise<void>, problem: string}>} */
   const heard = new Map();
 
   /** Tells an app what of its files other PCs may have, when that is not what it heard last. One after another, so the newest is the last. @param {string} machine */
   function tell(machine) {
     if (!devices.offers(machine, 'share.rules').ok) return;
-    const h = heard.get(machine) ?? { said: '', work: Promise.resolve() };
+    const h = heard.get(machine) ?? { said: '', work: Promise.resolve(), problem: '' };
     heard.set(machine, h);
     h.work = h.work.then(async () => {
       const list = listFor(machine);
@@ -113,9 +113,22 @@ export function createCallerFiles({ rules, activity, router, devices, dataDir, i
       h.said = '';
       await devices.call(machine, 'share.rules', list, { quiet: true });
       h.said = text;
-    }).catch((e) => { activity.event({ type: 'files', machine, message: `'${machine}' did not hear which PCs may read its files: ${errorText(e)}` }); });
+      h.problem = '';
+    }).catch((e) => { h.problem = errorText(e); activity.event({ type: 'files', machine, message: `'${machine}' did not hear which PCs may read its files: ${errorText(e)}` }); });
+  }
+  /** The same, for a request that counts on it: a project that was added or taken away since, and a telling that failed. @param {string} machine */
+  async function told(machine) {
+    tell(machine);
+    const h = heard.get(machine);
+    await h?.work;
+    if (h?.problem) throw new Error(h.problem);
   }
   const tellAll = () => { for (const b of router.enabled()) if (b.remote) tell(b.id); };
+  /** Stops here when the user turned reading off for the agent's PC and the one that has the file. @param {string} from @param {string} machine @param {string} at @param {string} what */
+  function mayRead(from, machine, at, what) {
+    const rule = 'devices.files.noReading';
+    if (/** @type {string[]} */ (rules.get(rule, { machine: from })).includes(machine)) throw new RuleRefusal(activity.decide({ rule, action: 'refuse', machine: from, summary: `Refused ${what} from '${from}': ${at} is on '${machine}'`, detail: { device: from, machine, path: at, tool: what } }));
+  }
   /** @type {() => void} */
   let unsubscribe = () => {};
 
@@ -197,13 +210,8 @@ export function createCallerFiles({ rules, activity, router, devices, dataDir, i
       }
     }
 
-    /** Stops here when the user turned reading off for this PC and that one. @param {string} machine @param {string} at */
-    function mayRead(machine, at) {
-      const rule = 'devices.files.noReading';
-      if (/** @type {string[]} */ (rules.get(rule, { machine: here })).includes(machine)) throw new RuleRefusal(activity.decide({ rule, action: 'refuse', machine: here, summary: `Refused ${tool} from '${here}': ${at} is on '${machine}'`, detail: { device: here, machine, path: at, tool } }));
-    }
     /** Every request about another PC's file: looked at anew each time, so turning a pair off stops a file on its way. @param {Where} at @param {string} method @param {*} params */
-    const askOther = (at, method, params) => { mayRead(/** @type {string} */ (at.machine), at.path); return ask(method, { ...params, from: here }, /** @type {string} */ (at.machine)); };
+    const askOther = (at, method, params) => { mayRead(here, /** @type {string} */ (at.machine), at.path, tool); return ask(method, { ...params, from: here }, /** @type {string} */ (at.machine)); };
 
     /** Uses of other PCs' files that are in the Activity already. @type {Set<string>} */
     const noted = new Set();
@@ -216,7 +224,7 @@ export function createCallerFiles({ rules, activity, router, devices, dataDir, i
 
     /** A path on the hub that a tool opens there itself, for an agent on another PC: a folder of code, or a file it writes. @param {string} at @param {boolean} write */
     function onHubDisk(at, write) {
-      if (!write) mayRead(/** @type {string} */ (hub), at);
+      if (!write) mayRead(here, /** @type {string} */ (hub), at, tool);
       else if (rules.get('devices.canWriteOtherFiles', { machine: here }) !== true) throw new RuleRefusal(activity.decide({ rule: 'devices.canWriteOtherFiles', action: 'refuse', machine: here, summary: `Refused ${tool} from '${here}': ${at} is on '${hub}'`, detail: { device: here, machine: hub, path: at, tool } }));
       try {
         const [full, real] = [plain(at), realOf(at)];
@@ -242,7 +250,7 @@ export function createCallerFiles({ rules, activity, router, devices, dataDir, i
         return { machine: device, path: rest };
       }
       if (machine === hub && (!device || write || inPlace)) return { machine: null, path: !device ? rest : onHubDisk(rest, write) };
-      if (machine === hub) { mayRead(machine, rest); return { machine, path: rest }; }
+      if (machine === hub) { mayRead(here, machine, rest, tool); return { machine, path: rest }; }
       if (!router.backends.has(machine)) throw new FileProblem(`There is no machine '${machine}'. The machines are ${[...router.backends.keys()].join(', ')}.`);
       throw new FileProblem(fill(DEVICES_FILES_OTHER_PC_TEXT, { path: rest, machine, here: device ?? hub }));
     }
@@ -335,9 +343,9 @@ export function createCallerFiles({ rules, activity, router, devices, dataDir, i
 
     /**
      * A copy on the hub of a file on the caller's PC or another, or of a folder with what the tool takes from it.
-     * @param {Where} at @param {(size: number, machine: string|null) => void} take @param {readonly string[]|null} [kinds] the only kinds of file it may be @returns {Promise<string>}
+     * @param {Where} at @param {(size: number, machine: string|null) => void} take @param {readonly string[]|null} [kinds] the only kinds of file it may be @param {number} [most] more files than that are too many @param {string|null} [one] the argument, when it takes one file and no folder @returns {Promise<string>}
      */
-    async function fetch(at, take, kinds = null) {
+    async function fetch(at, take, kinds = null, most = Infinity, one = null) {
       /** The path as the caller writes it. */
       const shown = at.machine === device ? at.path : `${at.machine}:${at.path}`;
       const known = fetched.get(shown);
@@ -346,10 +354,11 @@ export function createCallerFiles({ rules, activity, router, devices, dataDir, i
       const name = at.path.split(/[\\/]+/).filter(Boolean).at(-1) ?? '';
       /** @type {{name: string, size: number, modifiedAt: number}[]} */
       let files = [{ name: '', size: s.size, modifiedAt: s.modifiedAt }];
+      if (one && s.kind === 'folder') throw new FileProblem(`'${at.path}' on '${at.machine}' is a folder, and ${one} takes one file.`);
       if (s.kind === 'folder') {
         const only = uploads.extensionsOf(tool);
         const list = { path: at.path, deep: !only };
-        const { entries } = await (at.machine === device ? ask('files.list', list) : askOther(at, 'share.list', list));
+        const { entries } = await (at.machine === device ? ask('files.list', list) : askOther(at, 'share.list', { ...list, ...(!only && most < Infinity ? { most } : {}) }));
         files = entries.filter((/** @type {*} */ e) => (e.kind === 'file' || e.kind === 'closed') && (!only || only.includes(path.extname(e.name).toLowerCase())));
         const closed = files.find((/** @type {*} */ e) => e.kind === 'closed');
         if (closed) throw new FileProblem(fill(DEVICES_SHARE_IN_FOLDER_TEXT, { name: closed.name, path: at.path, machine: at.machine }));
@@ -387,7 +396,7 @@ export function createCallerFiles({ rules, activity, router, devices, dataDir, i
       const take = room();
       for (const p of spec.copied) {
         const kinds = p.endsWith('.icon') ? UPLOADS_LIMITS_IMAGE_EXTENSIONS : /** @type {Record<string, readonly string[]>} */ (DEVICES_SHARE_KINDS)[p] ?? uploads.extensionsOf(tool);
-        await eachPath(args, p, async (v) => { const at = where(v); return at.machine ? fetch(at, take, kinds) : at.path; });
+        await eachPath(args, p, async (v) => { const at = where(v); return at.machine ? fetch(at, take, kinds, tool.endsWith('_blender') ? BLENDER_FILES_MAX_COUNT : Infinity, /(_file|\.icon)$/.test(p) ? p.split('.').at(-1) : null) : at.path; });
       }
       return args;
     }
@@ -529,8 +538,11 @@ export function createCallerFiles({ rules, activity, router, devices, dataDir, i
     name: 'files', forCall, sweep,
     /** An app connected: it hears everything again, as it kept nothing. @param {string} machine */
     connected(machine) { heard.delete(machine); tell(machine); },
-    /** What of the hub's disk is closed to agents on other PCs. */
-    closedPlaces: () => hubDisk.closed(),
+    /** What of the hub's disk is closed to an agent on another PC, for the code of a run. @param {string} from */
+    closedPlaces: (from) => hubDisk.closed({ from }),
+    /** For the code of a run; on: null is the hub. @param {string} from @param {string|null} on @param {string} at */
+    mayRead: (from, on, at) => mayRead(from, on ?? router.hub(), at, 'a test run'),
+    told,
     start() {
       if (timer) return;
       unsubscribe = rules.onValues?.(tellAll) ?? (() => {});

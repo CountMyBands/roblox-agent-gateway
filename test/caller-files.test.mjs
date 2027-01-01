@@ -187,7 +187,18 @@ test('the app hears what of its files other PCs may have when it connects and on
     set('data.recordings.keepDays', 9, '');
     await new Promise((r) => { setTimeout(r, 50); });
     assert.equal(said.length, 2, 'only what changed for it');
-  } finally { gw.devices.call = real; set('devices.files.readAnyway', [], 'imac'); set('devices.files.noReading', [], 'win'); set('data.recordings.keepDays', 7, ''); }
+    // A telling that failed: whoever counts on it hears so, and the next one tells it again.
+    const heard = gw.devices.call;
+    gw.devices.call = async () => { throw new Error('the link dropped'); };
+    set('devices.files.closedNames', ['*.secret'], 'imac');
+    await assert.rejects(gw.features.files.told('imac'), /the link dropped/);
+    gw.devices.call = heard;
+    await gw.features.files.told('imac');
+    assert.deepEqual(said.at(-1)[1].closedNames, ['*.secret']);
+    const before = said.length;
+    await gw.features.files.told('imac');
+    assert.equal(said.length, before);
+  } finally { gw.devices.call = real; set('devices.files.readAnyway', [], 'imac'); set('devices.files.closedNames', [], 'imac'); set('devices.files.noReading', [], 'win'); set('data.recordings.keepDays', 7, ''); }
   for (const rule of ['devices.files.noReading', 'devices.files.readAnyway', 'devices.files.closedFolders', 'devices.files.closedNames']) {
     assert.ok((await ask('hub', 'settings_update', { rule, scope: 'machine', target: 'imac', value: [], reason: 'x' })).isError, rule);
   }
@@ -217,6 +228,12 @@ test('a project is added on the PC of the agent that names it, its name means th
   assert.deepEqual([hosts[added.hub.project.id], hosts[added.paired.project.id]], [null, 'imac']);
   assert.match((await ask('paired', 'rojo_project', { action: 'add', project_path: path.join(art, 'gone.project.json') })).text, /on 'imac'/);
   assert.match((await ask('paired', 'rojo_project', { action: 'add', project_path: `win:${at}` })).text, /may not write files on 'win'/);
+
+  const real = gw.devices.call;
+  /** @type {*[]} */ const said = [];
+  gw.devices.call = (/** @type {string} */ m, /** @type {string} */ method, /** @type {*} */ p, /** @type {*} */ o) => { if (method === 'share.rules') said.push(p); return real(m, method, p, o); };
+  try { await gw.features.files.told('imac'); } finally { gw.devices.call = real; }
+  assert.deepEqual(said.at(-1)?.projects, [path.dirname(at)], 'its app hears of a new project before a run counts on it');
 
   // The same name on two PCs is the caller's own; gone there, it is the other PC's.
   instead('open_test_copy');
@@ -342,6 +359,9 @@ test("run_playtest's place_file is the caller's, as open_test_copy's is: a copy 
   assert.deepEqual([r.from, r.holds, r.files_on], [place, true, 'imac']);
   assert.notEqual(given.place_file, place);
   assert.equal(path.basename(given.place_file), path.basename(place));
+  assert.deepEqual(copies(), []);
+  const folder = await ask('paired', 'run_playtest', { project: 'x', place_file: path.dirname(place) });
+  assert.match(JSON.stringify(folder), /is a folder, and place_file takes one file/);
   assert.deepEqual(copies(), []);
   const before = gw.features.scripted.readsFrom;
   gw.features.scripted.readsFrom = () => true;

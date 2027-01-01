@@ -5,7 +5,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createClosedPlaces, signInIn } from '../src/devices/closedPlaces.js';
+import { Worker } from 'node:worker_threads';
+import { createClosedPlaces, signInIn, thisSystem } from '../src/devices/closedPlaces.js';
 import { real } from '../src/devices/realPath.js';
 import { tmpDir } from './helpers.mjs';
 
@@ -45,13 +46,38 @@ test('the gateway\'s own data is closed, but for its results', () => {
 
 test('by name, wherever it is; a script or a picture is not what its name says', () => {
   const p = places({ closedNames: ['*.secret', 'private'] });
-  for (const n of ['.env', '.env.local', 'prod.env', 'id_rsa', 'id_ed25519.pub', 'server.pem', 'Server.KEY', '.netrc', '.npmrc', '.git-credentials', 'credentials', 'credentials.json', '.credentials.json', 'auth.json', 'cookies.sqlite', 'secrets.toml', 'team.secret']) {
+  for (const n of ['.env', '.env.local', 'prod.env', 'id_rsa', 'id_ed25519.pub', 'server.pem', 'Server.KEY', '.netrc', '.npmrc', '.git-credentials', 'credentials', 'credentials.json', '.credentials.json', 'auth.json', 'Cookies', 'cookies.sqlite', 'cookies.sqlite-wal', 'cookies (1).txt', 'secrets.toml', 'team.secret']) {
     assert.equal(p.why(path.join(top, 'Art', n)), 'name', n);
   }
   for (const n of ['.git/config', '.ssh/known_hosts', 'private/a.png', '.aws/config']) assert.equal(p.why(path.join(top, 'Art', ...n.split('/'))), 'name', n);
-  for (const n of ['Credentials.lua', 'cookies.png', 'environment.txt', 'keys.txt', 'keyboard.json', 'git/config.txt']) assert.equal(p.why(path.join(top, 'Art', ...n.split('/'))), null, n);
+  for (const n of ['Credentials.lua', 'cookies.png', 'environment.txt', 'keys.txt', 'keyboard.json', 'git/config.txt', 'CookiesShop.json', 'Secrets.model.json', 'init.meta.json']) assert.equal(p.why(path.join(top, 'Art', ...n.split('/'))), null, n);
   const onWindows = places({}, { system: system('win32') });
   for (const n of ['server.pem.', 'server.pem. .', '.ssh./x.txt']) assert.equal(onWindows.why([top, 'Art', ...n.split('/')].join(path.sep)), 'name', `${n}: Windows drops the end`);
+});
+
+test('a folder the user closed is closed however it was written, and while its disk is not there', () => {
+  const at = path.join(home, 'Documents', 'private', 'a.txt');
+  const s = path.sep;
+  for (const f of [`${home}${s}Documents${s}a${s}..${s}private`, `${home}${s}Documents${s}private${s}`, ` ${home}${s}Documents${s}private `]) assert.equal(places({ closedFolders: [f] }).why(at), 'folder', f);
+  assert.equal(places({ closedFolders: [path.join(home, 'Documents')] }).why(at), 'folder');
+  const native = fs.realpathSync.native;
+  const asked = [];
+  fs.realpathSync.native = (at) => { asked.push(String(at)); return native(at); };
+  try { places({ closedFolders: ['\\\\nas.invalid\\art'] }); } finally { fs.realpathSync.native = native; }
+  if (process.platform === 'win32') assert.deepEqual(asked.filter((p) => p.includes('nas.invalid')), [], 'no other computer is asked where it is');
+  const gone = process.platform === 'win32' ? 'Q:\\gone\\private' : '/gone/private';
+  assert.equal(places({ closedFolders: [gone] }).why(path.join(gone, 'a.txt')), 'folder');
+});
+
+test('on Windows: a thread finds the system\'s folders however their variables are written, and a file nobody may look at is only refused', { skip: process.platform !== 'win32' }, async () => {
+  const env = Object.fromEntries(Object.entries(process.env).map(([k, v]) => [/^(systemroot|programdata)$/i.test(k) ? k.toUpperCase() : k, v]));
+  const module = new URL('../src/devices/closedPlaces.js', import.meta.url).href;
+  const ask = (/** @type {*} */ e) => new Promise((resolve, reject) => { const w = new Worker(`import(${JSON.stringify(module)}).then((m) => require('node:worker_threads').parentPort.postMessage(m.thisSystem().systemFolders))`, { eval: true, env: e }); w.once('message', resolve); w.once('error', reject); });
+  assert.deepEqual(await ask(env), thisSystem().systemFolders);
+  assert.equal(thisSystem().systemFolders.length, 2);
+  const { PROGRAMDATA: _, ...without } = env;
+  await assert.rejects(ask(without), /nothing can be read for another PC/);
+  assert.equal(createClosedPlaces({ list: { ...EMPTY, projects: [top] }, dataDir: top }).why(path.join(String(process.env.SystemRoot), 'System32', 'config', 'SAM')), 'place');
 });
 
 test('let through inside a closed place: the temp folder, what a setting names, and checkouts of registered projects', () => {

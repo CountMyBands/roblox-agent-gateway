@@ -17,9 +17,12 @@ export function within(base, child) {
   return rel === '' || (!/^\.\.([\\/]|$)/.test(rel) && !path.isAbsolute(rel));
 }
 
+/** @param {string} given */
+export const atHome = (given) => (given === '~' || /^~[\\/]/.test(given) ? path.join(os.homedir(), given.slice(1)) : given);
+
 /** A path as an agent writes it, '~' expanded; throws when it is not a plain full path here. @param {string} given */
 export function plain(given) {
-  const s = given === '~' || /^~[\\/]/.test(given) ? path.join(os.homedir(), given.slice(1)) : given;
+  const s = atHome(given);
   if (/^[\\/]{2}/.test(s)) throw new Error(fill(DEVICES_FILES_NETWORK_TEXT, { path: given }));
   const full = WINDOWS ? /^[a-z]:[\\/]/i.test(s) : s.startsWith('/');
   // A colon past the drive names a hidden part of a file on Windows.

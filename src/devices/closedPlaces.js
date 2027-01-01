@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fill } from '../core/text.js';
-import { fold, real, realOf, within } from './realPath.js';
+import { atHome, fold, real, realOf, within } from './realPath.js';
 import {
   DEVICES_SHARE_CLOSED_FOLDER_NAMES, DEVICES_SHARE_CLOSED_NAMES, DEVICES_SHARE_HOME_DATA, DEVICES_SHARE_ORDINARY_EXTENSIONS, DEVICES_SHARE_REFUSED_TEXT,
   DEVICES_SHARE_SIGN_IN_FORMS, DEVICES_SHARE_SYSTEM_FOLDERS, DEVICES_SHARE_WHY_TEXT,
@@ -32,17 +32,28 @@ import {
  * @typedef {{platform: string, home: string, temp: string[], systemFolders: string[]}} System
  */
 
+/** A variable of the system. A thread has a copy of them, in which upper and lower case differ on Windows too. @param {string} name @returns {string} */
+function variable(name) {
+  const value = Object.entries(process.env).find(([n]) => n.toLowerCase() === name.toLowerCase())?.[1];
+  if (!value) throw new Error(`This PC does not say where its folder ${name} is, so nothing can be read for another PC.`);
+  return value;
+}
+
 /** @returns {System} */
 export function thisSystem() {
   const { platform } = process;
-  const named = (/** @type {readonly string[]} */ all) => all.map((f) => (f.startsWith('%') ? process.env[f.slice(1)] ?? '' : f)).filter(Boolean);
+  const named = (/** @type {readonly string[]} */ all) => all.map((f) => (f.startsWith('%') ? variable(f.slice(1)) : f));
   const folders = /** @type {Record<string, readonly string[]>} */ (DEVICES_SHARE_SYSTEM_FOLDERS);
   return { platform, home: os.homedir(), temp: [os.tmpdir(), ...(platform === 'win32' ? [] : ['/tmp'])], systemFolders: named(folders[platform] ?? folders.other) };
 }
 
-/** A path as the disk has it, or as it is written where the disk can't say. @param {string} p */
-const realOr = (p) => { try { return real(path.normalize(p)); } catch { return path.normalize(p); } };
-/** A setting's folders as they are here; one that is none here (another system's) is left out. @param {string[]} given */
+/** A path as the disk has it, or as it is written where the disk can't say. One on another computer stays as written: nothing there is opened, and asking takes long. @param {string} p */
+function realOr(p) {
+  const at = path.normalize(p);
+  if (at.startsWith('\\\\')) return at;
+  try { return real(at); } catch { return at; }
+}
+/** Folders that let something through, as they are here; one that is none here (another system's) is left out. @param {string[]} given */
 const foldersOf = (given) => given.flatMap((f) => { try { return [realOf(f)]; } catch { return []; } });
 
 /** A name or a pattern with * for anything. @param {string} pattern */
@@ -50,11 +61,14 @@ const matcher = (pattern) => new RegExp(`^${pattern.trim().replace(/[.+?^${}()|[
 const FOLDER_NAMES = DEVICES_SHARE_CLOSED_FOLDER_NAMES.map(matcher);
 const FILE_NAMES = DEVICES_SHARE_CLOSED_NAMES.map(matcher);
 
+/** What is at a path, null when this PC won't say. @param {string} at */
+const statOf = (at) => { try { return fs.statSync(at, { throwIfNoEntry: false }) ?? null; } catch { return null; } };
+
 /** The checkout a folder is in: its top folder, and the .git folder that all its worktrees share. @param {string} dir @returns {{top: string, common: string}|null} */
 function checkoutOf(dir) {
   for (let top = dir; ; top = path.dirname(top)) {
     const git = path.join(top, '.git');
-    const s = fs.statSync(git, { throwIfNoEntry: false });
+    const s = statOf(git);
     if (s?.isDirectory()) return { top, common: real(git) };
     if (s?.isFile()) {
       try {
@@ -77,7 +91,8 @@ export function createClosedPlaces({ list, dataDir, results = [], writing = fals
   const own = realOr(dataDir);
   const open = results.map(realOr);
   const readAnyway = writing ? [] : foldersOf(list.readAnyway);
-  const closed = foldersOf(list.closedFolders);
+  // However it was written, and also while its disk is not there: a folder the user closed is never left out.
+  const closed = list.closedFolders.map((f) => realOr(path.resolve(atHome(f.trim()))));
   const names = list.closedNames.filter((n) => n.trim()).map(matcher);
   const temp = system.temp.map(realOr);
   const users = path.dirname(realOr(system.home));
@@ -114,7 +129,7 @@ export function createClosedPlaces({ list, dataDir, results = [], writing = fals
     if (temp.some(below)) return true;
     registered ??= foldersOf(list.projects).map((f) => ({ folder: f, common: checkoutAt(f)?.common ?? null }));
     if (registered.some((r) => r.common === null && below(r.folder))) return true;
-    const isFolder = fs.statSync(at, { throwIfNoEntry: false })?.isDirectory() === true;
+    const isFolder = statOf(at)?.isDirectory() === true;
     const mine = checkoutAt(isFolder ? at : path.dirname(at));
     return mine !== null && below(mine.top) && registered.some((r) => r.common !== null && fold(r.common) === fold(mine.common));
   }
@@ -128,7 +143,7 @@ export function createClosedPlaces({ list, dataDir, results = [], writing = fals
       // Windows drops dots and spaces at the end of a name it creates.
       const parts = at.split(path.sep).map((p) => (windows ? p.replace(/[. ]+$/, '') : p)).filter(Boolean);
       const last = parts.at(-1) ?? '';
-      const ordinary = DEVICES_SHARE_ORDINARY_EXTENSIONS.includes(path.extname(last).toLowerCase());
+      const ordinary = DEVICES_SHARE_ORDINARY_EXTENSIONS.some((e) => last.toLowerCase().endsWith(e));
       if (parts.some((p) => FOLDER_NAMES.some((n) => n.test(p)) || names.some((n) => n.test(p))) || (!ordinary && FILE_NAMES.some((n) => n.test(last)))) return 'name';
       if (result) return null;
       const folder = dataFolderOf(at);

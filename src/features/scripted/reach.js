@@ -7,12 +7,14 @@
 //   a link     in another git checkout that the folders on this disk lead to already. What a branch or the base branch adds
 //              to that is not enough: whoever pushed it need not be anyone on this PC
 //
-// The hub reads its own projects without this, as its live Rojo servers do.
+// The hub reads its own projects by the same rules for an agent on another PC, and without them for its own agents, as its live
+// Rojo servers do.
 import fs from 'node:fs';
 import path from 'node:path';
-import { DEVICES_CODE_OUTSIDE_TEXT, DEVICES_FILES_OWN_DATA_TEXT } from '../../constants/devices.js';
+import { DEVICES_CODE_OUTSIDE_TEXT, DEVICES_FILES_NETWORK_TEXT, DEVICES_FILES_OWN_DATA_TEXT } from '../../constants/devices.js';
 import { fill } from '../../core/text.js';
-import { diskLayer, isIn, sourceError } from './layers.js';
+import { closedError } from '../../devices/closedPlaces.js';
+import { diskLayer, isIn, isNetwork, sourceError } from './layers.js';
 
 /** @typedef {import('./layers.js').Layer} Layer */
 /** @typedef {import('./layers.js').Node} Node */
@@ -26,6 +28,9 @@ async function realOf(at) {
   }
 }
 
+/** A project file may name any path: one on another computer is refused before this PC goes there. @param {string} at */
+function onThisPc(at) { if (isNetwork(at)) throw sourceError(fill(DEVICES_FILES_NETWORK_TEXT, { path: at }), 'yours'); }
+
 /**
  * The code for an agent on another PC: a file that has sign-ins by its place or name stops the run, which names it.
  * @param {Layer} layer @param {ReturnType<typeof import('../../devices/closedPlaces.js').createClosedPlaces>} places @param {string|null} own a folder that is the agent's own
@@ -33,18 +38,30 @@ async function realOf(at) {
  */
 export const withoutSignIns = (layer, places, own) => ({
   ...layer,
+  // A closed place is refused whether or not something is there: the answer must not tell.
+  async look(at, hops) {
+    onThisPc(at);
+    /** @type {string|null} */
+    let real = null;
+    try { real = await realOf(at); } catch { /* this PC won't say where it is */ }
+    const why = real === null ? 'place' : own && isIn(own, real) ? null : places.why(real);
+    // A name counts once the file is read: a folder may be called Credentials.
+    if (why && why !== 'name') throw closedError(why, at);
+    return layer.look(at, hops);
+  },
   async read(files, take) { for (const { real } of files) if (!own || !isIn(own, real)) places.check(real); return layer.read(files, take); },
 });
 
 /**
- * @param {{closed: string, projectFile: string, sourceDir?: string|null, stagedDir?: string|null, asOnDisk: boolean, planOf: (layer: Layer, projectFile: string) => Promise<unknown>}} o
- *   closed: a folder never read, whatever links to it (the app's own data); asOnDisk: the run takes the project folder as it is, so
+ * @param {{closed: string, projectFile: string, sourceDir?: string|null, stagedDir?: string|null, copied?: string|null, asOnDisk: boolean, planOf: (layer: Layer, projectFile: string) => Promise<unknown>}} o
+ *   closed: a folder never read, whatever links to it (the app's own data), but for copied: a staged_dir the hub brought there from the agent's own PC; asOnDisk: the run takes the project folder as it is, so
  *   what it leads to is what this disk leads to; planOf: sources.js's
  * @returns {Promise<(layer: Layer) => Layer>} the layer, which refuses to open anything else
  */
-export async function createReach({ closed, projectFile, sourceDir = null, stagedDir = null, asOnDisk, planOf }) {
+export async function createReach({ closed, projectFile, sourceDir = null, stagedDir = null, copied = null, asOnDisk, planOf }) {
   // An app that has kept nothing yet has no data folder: nothing is in it then.
   const data = await realOf(closed);
+  const brought = copied ? await realOf(copied) : null;
   /** @type {Map<string, string|null>} */
   const tops = new Map();
   /** The checkout a folder is in, null: none. @param {string} dir @returns {string|null} */
@@ -70,7 +87,7 @@ export async function createReach({ closed, projectFile, sourceDir = null, stage
     /** @type {Layer} */
     const noted = {
       ...disk,
-      async look(at, hops) { const node = await disk.look(at, hops); note(node); return node; },
+      async look(at, hops) { onThisPc(at); const node = await disk.look(at, hops); note(node); return node; },
       async list(dir) { const all = await disk.list(dir); for (const { node } of all) note(node); return all; },
     };
     const inSource = sourceDir ? path.join(own[1], path.relative(own[0], await realOf(projectFile))) : null;
@@ -86,6 +103,7 @@ export async function createReach({ closed, projectFile, sourceDir = null, stage
   /** @param {string} dir */
   async function mayRead(dir) {
     const real = await realOf(dir);
+    if (brought && isIn(brought, real)) return true;
     if (isIn(data, real)) return false;
     if (own.some((top) => isIn(top, real))) return true;
     const top = topOf(real);
@@ -102,6 +120,7 @@ export async function createReach({ closed, projectFile, sourceDir = null, stage
   }
   return (layer) => ({
     ...layer,
+    async look(at, hops) { onThisPc(at); return layer.look(at, hops); },
     async list(dir) { await check(dir); return layer.list(dir); },
     async read(files, take) { for (const file of files) await check(file); return layer.read(files, take); },
   });

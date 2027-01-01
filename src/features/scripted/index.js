@@ -143,7 +143,7 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {(ms: number) => Promise<void>} [sleep]
  * @property {(fn: () => void, ms: number) => *} [every]  a repeating timer (tests' clock); default setInterval, unref'd
  * @property {() => string} [randomId]
- * @property {() => ReturnType<typeof import('../../devices/closedPlaces.js').createClosedPlaces>} [closedPlaces]  what of the hub's disk is closed to agents on other PCs
+ * @property {{closedPlaces: (from: string) => ReturnType<typeof import('../../devices/closedPlaces.js').createClosedPlaces>, mayRead: (from: string, on: string|null, path: string) => void, told: (machine: string) => Promise<void>}} [otherPcs]  what of each PC's disk agents on other PCs may have (core/callerFiles.js)
  * @property {() => boolean} [updatePending]  an update waits to stop the app (the router's updateHold): runs still waiting for their first copy take none, and go on in the next gateway (PLAYTESTS_SCRIPTED_KEPT_FORMAT)
  * @property {(machine: string) => {host?: *, problem?: *}} [hostFor]  a machine's OS side (its Studio settings file: network)
  * @property {<T>(machine: string, task: () => Promise<T>, label?: string, o?: {starts?: boolean}) => Promise<T>} [quietWindow]  runs task while no
@@ -399,10 +399,10 @@ export function createFeature(ctx) {
   // The code each run tests, frozen once (sources.js). A gateway without a data folder (tests) keeps it in a temp folder.
   /** @type {ReturnType<typeof createSources>|null} */
   let madeSources = null;
-  const there = deps.devices ? createCodeThere({ rules: ctx.rules, devices: deps.devices, now }) : null;
+  const there = deps.devices ? createCodeThere({ rules: ctx.rules, devices: deps.devices, now, ...(deps.otherPcs ? { tellFiles: deps.otherPcs.told } : {}) }) : null;
   /** The PC of the agent that asks for code, when the code is on another one (null: the hub's own). @param {string|null} on @param {string|null} [device] */
   const elsewhere = (on, device = callerDevice()) => { const at = device ?? router?.hub?.() ?? null; return at === (on ?? router?.hub?.() ?? null) ? null : at; };
-  const sources = () => (madeSources ??= createSources({ rules: ctx.rules, activity, there, ...(deps.closedPlaces ? { closedPlaces: deps.closedPlaces } : {}), dataDir: ctx.dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-')), now, sleep, ...(deps.git ? { git: deps.git } : {}), ...(deps.models ? { readModelFile: (/** @type {string} */ file, /** @type {boolean|undefined} */ inside) => /** @type {NonNullable<Deps['models']>} */ (deps.models).readModelFile(file, inside) } : {}) }));
+  const sources = () => (madeSources ??= createSources({ rules: ctx.rules, activity, there, ...(deps.otherPcs ? { closedPlaces: deps.otherPcs.closedPlaces, mayRead: deps.otherPcs.mayRead } : {}), dataDir: ctx.dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-')), now, sleep, ...(deps.git ? { git: deps.git } : {}), ...(deps.models ? { readModelFile: (/** @type {string} */ file, /** @type {boolean|undefined} */ inside) => /** @type {NonNullable<Deps['models']>} */ (deps.models).readModelFile(file, inside) } : {}) }));
   const codeCheck = createCodeCheck({
     luau, callFault, activity, now, sleep, listStudios: () => deps.studios?.list,
     lostError: (r) => (COPY_LOST.test(r.text) ? copyLostError(`the copy stopped answering the code check: ${r.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, [], [], callFault(r)) : null),

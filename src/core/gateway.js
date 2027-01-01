@@ -565,8 +565,11 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       exports: rojo.exports,
       // Code on a paired PC, frozen by its app.
       devices,
-      // What of the hub's disk a run for an agent on another PC leaves out.
-      closedPlaces: () => callerFiles.closedPlaces(),
+      // What of a PC's disk a run for an agent on another one may have.
+      otherPcs: {
+        closedPlaces: (/** @type {string} */ from) => callerFiles.closedPlaces(from), mayRead: (/** @type {string} */ from, /** @type {string|null} */ on, /** @type {string} */ at) => callerFiles.mayRead(from, on, at),
+        told: (/** @type {string} */ machine) => callerFiles.told(machine),
+      },
       // staged_dir's models: read as insert_instance reads a file, and brought into a run's copies as it does.
       models: transfer,
       ...(deps.sleep ? { sleep: deps.sleep } : {}),

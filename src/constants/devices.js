@@ -1382,7 +1382,7 @@ export const DEVICES_SHARE_HOME_DATA = Object.freeze({ win32: Object.freeze(['Ap
  */
 export const DEVICES_SHARE_SYSTEM_FOLDERS = Object.freeze({
   win32: Object.freeze(['%ProgramData', '%SystemRoot']),
-  darwin: Object.freeze(['/Library', '/System', '/private', '/usr', '/bin', '/sbin', '/opt', '/cores', '/dev']),
+  darwin: Object.freeze(['/Library', '/System', '/.vol', '/private', '/usr', '/bin', '/sbin', '/opt', '/cores', '/dev']),
   other: Object.freeze(['/etc', '/var', '/usr', '/bin', '/sbin', '/opt', '/root', '/proc', '/sys', '/dev', '/run', '/boot']),
 });
 
@@ -1404,17 +1404,18 @@ export const DEVICES_SHARE_CLOSED_FOLDER_NAMES = Object.freeze(['.git', '.ssh', 
  */
 export const DEVICES_SHARE_CLOSED_NAMES = Object.freeze([
   '.env', '.env.*', '*.env', 'id_rsa*', 'id_dsa*', 'id_ecdsa*', 'id_ed25519*', '*.pem', '*.key', '*.ppk', '*.pfx', '*.p12', '*.jks', '*.keystore', '*.kdbx',
-  '.netrc', '_netrc', '.npmrc', '.pypirc', '.pgpass', '.htpasswd', '.git-credentials', 'credentials*', '.credentials*', 'client_secret*', 'auth.json', 'cookies*', 'login data*', 'secrets.*',
+  '.netrc', '_netrc', '.npmrc', '.pypirc', '.pgpass', '.htpasswd', '.git-credentials', 'credentials*', '.credentials*', 'client_secret*', 'auth.json', 'cookies', 'cookies.*', 'cookies*.txt', 'cookies-journal', 'login data*', 'secrets.*',
 ]);
 
 /**
- * Files that DEVICES_SHARE_CLOSED_NAMES does not count for.
+ * Ends of names that DEVICES_SHARE_CLOSED_NAMES does not count for.
  *
- * Why: A game's Credentials.lua is a script, and cookies.png is a picture of cookies.
+ * Why: A game's Credentials.lua is a script, cookies.png is a picture of cookies, and Secrets.model.json is one of Rojo's files.
  * Applies to: DEVICES_SHARE_CLOSED_NAMES
  */
 export const DEVICES_SHARE_ORDINARY_EXTENSIONS = Object.freeze([
   '.lua', '.luau', '.rbxl', '.rbxlx', '.rbxm', '.rbxmx', '.blend', '.fbx', '.gltf', '.glb', '.obj', '.png', '.jpg', '.jpeg', '.bmp', '.tga', '.mp3', '.ogg', '.wav', '.flac',
+  '.meta.json', '.model.json', '.project.json',
 ]);
 
 /**
@@ -1463,7 +1464,7 @@ export const DEVICES_SHARE_KIND_TEXT = "'{path}' is not a file that can be used 
 export const DEVICES_SHARE_NO_LIST_TEXT = 'This PC has not heard from the hub yet which PCs may read its files. Try again.';
 
 /** What an agent is told when the user turned reading off for its PC and the one that has the file. Applies to: share.* */
-export const DEVICES_SHARE_OFF_TEXT = "Agents on '{from}' may not read files on this PC.";
+export const DEVICES_SHARE_OFF_TEXT = "Agents on '{from}' may not read files on this PC: the user turned that off on the hub.";
 
 /** What an agent is told about a folder it named that has a closed file in it. Applies to: gateway tools with a folder on another PC */
 export const DEVICES_SHARE_IN_FOLDER_TEXT = "'{name}' in '{path}' on '{machine}' can't be used from another PC: files of that name or in that place hold sign-ins. Name the files you need instead of the whole folder.";

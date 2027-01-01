@@ -996,10 +996,10 @@ export function createFeature(ctx) {
     projects: {
       /**
        * host: the machine the project's files are on, null for the hub; placeIds: the places it serves (servePlaceIds), or
-       * null when none are known. A project on another machine has its projectPath there, never on the hub's disk.
-       * @returns {{id: string, name: string, host: string|null, placeIds: number[]|null}[]}
+       * null when none are known. A project on another machine has its folderPath and projectPath there, never on the hub's disk.
+       * @returns {{id: string, name: string, host: string|null, folderPath: string, placeIds: number[]|null}[]}
        */
-      list: () => projects.list().map((/** @type {*} */ p) => ({ id: p.id, name: p.name, host: hostedOn(p.id), placeIds: p.placeIds })),
+      list: () => projects.list().map((/** @type {*} */ p) => ({ id: p.id, name: p.name, host: hostedOn(p.id), folderPath: p.folderPath, placeIds: p.placeIds })),
       /** @param {*} query @param {string|null} [near] the PC its caller runs on (null: the hub) */
       find(query, near) {
         const found = projects.find(query, near);

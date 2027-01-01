@@ -3,9 +3,11 @@
 // own disk, so both go by the same rules (closedPlaces.js). Nothing here writes.
 //
 //   share.rules {off, readAnyway, closedFolders, closedNames, projects}   {}: what the hub says about this PC's files, on connecting
-//                                      and on every change. Kept in memory only, and nothing is opened before it came
+//                                      and on every change, and before a run's code that another PC's agent asks for. Kept in
+//                                      memory only, and nothing is opened before it came
 //   share.stat {from, path, within}    {path, kind: file|folder|other|none, size, modifiedAt, inside}; from: the PC of the agent
-//   share.list {from, path, deep}      {path, entries: [{name, kind, size, modifiedAt}]}; kind closed: not for other PCs
+//   share.list {from, path, deep, most}   {path, entries: [{name, kind, size, modifiedAt}]}; kind closed: not for other PCs. A deep
+//                                      list ends at the first closed one, and past `most` files
 //   share.open {from, path, kinds}     {file, path, size, modifiedAt}: checked, looked through and kept open; kinds: endings it may have
 //   share.read {from, file, offset}    {data}: one piece (base64) of that same open file
 //   share.search {from, file, query}   {found, total, saved}: what is in that place or model file (src/places)
@@ -68,7 +70,7 @@ export function createShareHost({ dataDir, results = [], list = null, threads = 
     if (!now) throw new Error(DEVICES_SHARE_NO_LIST_TEXT);
     const from = String(p.from ?? '');
     if (!from) throw new Error('whose agent asks was not said');
-    if (now.off.includes(from)) throw new Error(fill(DEVICES_SHARE_OFF_TEXT, { from }));
+    if (now.off.includes(from)) throw Object.assign(new Error(fill(DEVICES_SHARE_OFF_TEXT, { from })), { fault: 'user' });
     return { from, places: { list: now, dataDir, results } };
   }
   const allow = { named: [], dataDir, results: '' };
@@ -92,7 +94,7 @@ export function createShareHost({ dataDir, results = [], list = null, threads = 
     methods: {
       ...(list ? {} : { async 'share.rules'(p) { told = sharedList(p); return {}; } }),
       'share.stat': held(async (p) => threads.work('shareStat', { path: String(p.path ?? ''), within: texts(p.within), places: may(p).places }, allow)),
-      'share.list': held(async (p) => threads.work('shareList', { path: String(p.path ?? ''), deep: p.deep === true, places: may(p).places }, allow)),
+      'share.list': held(async (p) => threads.work('shareList', { path: String(p.path ?? ''), deep: p.deep === true, most: p.most === undefined ? null : int(p.most, 'a number of files'), places: may(p).places }, allow)),
       'share.open': held(async (p) => {
         const { from, places } = may(p);
         const { fd, ...about } = await threads.work('shareOpen', { path: String(p.path ?? ''), kinds: texts(p.kinds), places }, allow);
@@ -127,8 +129,8 @@ export function createShareHost({ dataDir, results = [], list = null, threads = 
       },
       async 'share.close'(p) { if (p.piece !== undefined) pieces.delete(String(p.piece)); else giveUp(String(p.file ?? '')); return {}; },
     },
-    /** What is closed to agents on other PCs, for the code of a run (codeHost.js) and for writing (callerFiles.js). @param {{writing?: boolean}} [o] */
-    closed({ writing = false } = {}) { const now = list ? list() : told; if (!now) throw new Error(DEVICES_SHARE_NO_LIST_TEXT); return createClosedPlaces({ list: now, dataDir, results: writing ? [] : results, writing }); },
+    /** What is closed to agents on other PCs, for the code of a run (codeHost.js) and for writing (callerFiles.js). from: the PC of the agent that reads; throws when it may not. @param {{writing?: boolean, from?: string|null}} [o] */
+    closed({ writing = false, from = null } = {}) { const now = from ? may({ from }).places.list : list ? list() : told; if (!now) throw new Error(DEVICES_SHARE_NO_LIST_TEXT); return createClosedPlaces({ list: now, dataDir, results: writing ? [] : results, writing }); },
     /** The link to the hub is gone: the hub says everything again when it is back. */
     forget() { told = null; for (const id of [...files.keys()]) giveUp(id); pieces.clear(); },
     /** How many files are open now (tests). */
