@@ -7,7 +7,7 @@
 
 /**
  * @typedef {{timeoutMs: number, stallMs: number, outputMaxBytes: number, stderrKeepChars: number, inputChunkBytes: number}} ChildLimits
- * @typedef {{input?: Buffer|null, timeoutMs?: number, stallMs?: number, binary?: boolean, detached?: boolean, env?: Record<string, string>}} ChildOptions  env: added to this process's own
+ * @typedef {{input?: Buffer|null, timeoutMs?: number, stallMs?: number, binary?: boolean, detached?: boolean, whileSilent?: boolean, env?: Record<string, string>}} ChildOptions  env: added to this process's own; whileSilent: the time limit counts from the last output, not from the start
  * @typedef {{code: number|null, stdout: string|Buffer, stderr: string, problem?: string, pid?: number}} ChildResult
  */
 
@@ -19,7 +19,7 @@
  * @returns {Promise<ChildResult>}
  */
 export function runChild(spawn, limits, command, args, o = {}) {
-  const { input = null, timeoutMs = limits.timeoutMs, stallMs = limits.stallMs, binary = false, detached = false, env } = o;
+  const { input = null, timeoutMs = limits.timeoutMs, stallMs = limits.stallMs, binary = false, detached = false, whileSilent = false, env } = o;
   if (detached) {
     return new Promise((resolve, reject) => {
       // Its own process group, outside the gateway's job object: a gateway restart or update cannot take it down.
@@ -42,7 +42,13 @@ export function runChild(spawn, limits, command, args, o = {}) {
     const progress = () => (input ? ` (${sent} of ${total} bytes sent)` : '');
     /** @param {string} message */
     const stop = (message) => { if (!problem) { problem = message; child.kill(); } };
-    const timer = setTimeout(() => stop(`timed out after ${Math.round(timeoutMs / 1000)}s${progress()}`), timeoutMs);
+    const expired = () => stop(`timed out after ${Math.round(timeoutMs / 1000)}s${progress()}`);
+    // A thread that was held past the limit finds its timer due before it has read what the process printed meanwhile: that is read first.
+    const timer = setTimeout(() => {
+      if (!whileSilent) { expired(); return; }
+      const had = chunks.length;
+      setImmediate(() => { if (chunks.length === had && child.exitCode === null) expired(); });
+    }, timeoutMs);
     const watchdog = input ? setInterval(() => {
       if (sent < total && Date.now() - lastProgress > stallMs) stop(`the transfer stalled: ${sent} of ${total} bytes sent, nothing more taken for ${Math.round(stallMs / 1000)}s`);
     }, Math.min(1000, stallMs)) : null; // not-a-rule: the watchdog looks once a second, or at the stall limit when shorter
@@ -52,6 +58,7 @@ export function runChild(spawn, limits, command, args, o = {}) {
       if (!binary && size + chunk.length > limits.outputMaxBytes) { stop(`printed more than ${limits.outputMaxBytes} bytes`); return; }
       chunks.push(chunk);
       size += chunk.length;
+      if (whileSilent) timer.refresh();
     });
     child.stderr?.on('data', (/** @type {Buffer} */ chunk) => { stderr = (stderr + chunk).slice(-limits.stderrKeepChars); });
     child.once('error', (/** @type {Error} */ error) => { done(); reject(error); });

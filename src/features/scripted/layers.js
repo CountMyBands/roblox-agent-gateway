@@ -7,7 +7,7 @@ import path from 'node:path';
 import { PLAYTESTS_SCRIPTED_EXPORT_PARALLEL_FILES } from '../../constants/playtests.js';
 
 /**
- * @typedef {{kind: 'file', real: string, size: number, stamp: string, blob?: string}} FileNode  real: where it really is; stamp: changes
+ * @typedef {{kind: 'file', real: string, size?: number, stamp: string, blob?: string}} FileNode  real: where it really is; stamp: changes
  *   when the file may have; blob: its git object when it comes from a commit
  * @typedef {{kind: 'dir', real: string, tree?: string}} DirNode  tree: its path in the commit it comes from
  * @typedef {FileNode|DirNode} Node

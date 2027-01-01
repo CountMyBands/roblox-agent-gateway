@@ -214,7 +214,8 @@ export async function planOf(layer, projectFile) {
     plan.files.set(at, node);
     let value;
     try { value = parseJsonc(await read(node)); } catch (e) {
-      if (/** @type {*} */ (e)?.code) throw e;
+      // It could not be read: that says nothing about what is in it.
+      if (/** @type {*} */ (e)?.code || /** @type {*} */ (e)?.fault) throw e;
       if (!root) return;
       throw sourceError(`${path.basename(at)} is not valid JSON: ${errorText(e)}`, 'yours');
     }

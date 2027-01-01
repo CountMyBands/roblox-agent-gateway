@@ -507,6 +507,18 @@ test("run_playtest: a place file for a project on a paired PC is the one the cal
   assert.equal(opened.length, before, 'nothing opened');
 });
 
+test("run_playtest: a suite of another project's place is sent to that project on the same paired PC, not to the hub's of that place", async (t) => {
+  const g = gateway(t, { host: 'den_pc', caller: 'den_pc' });
+  const dir = path.dirname(g.project.projectPath);
+  put(dir, { 'playtest.json': JSON.stringify({ settings: 'ReplicatedStorage.Settings', place: { set: 'Places.StandIn', row: 'Places.Here', name: 'Places.Here.Name' } }) });
+  fs.writeFileSync(path.join(g.repo.server, 'Suites', 'Pick.lua'), '-- place = 222\nreturn function(t) end');
+  const others = [{ id: 'hub2', host: null }, { id: 'p2', host: 'den_pc' }].map((p) => ({ ...p, name: 'Orchard', projectPath: path.join(dir, 'orchard.project.json'), placeIds: [222] }));
+  const { find } = g.projects;
+  Object.assign(g.projects, { find: (q) => { const project = others.find((p) => p.id === q); return project ? { project } : find(q); }, list: () => [{ id: 'p1' }, ...others.map(({ id }) => ({ id }))] });
+  const { value } = await g.ask({ suites: ['Pick'] });
+  assert.deepEqual([value.verdict, value.run_in], ['untested', [{ project: 'p2', name: 'Orchard', suites: ['Pick'] }]], value.error);
+});
+
 test('run_playtest: two calls with one idempotency_key start one run, also while another PC is asked about the project', async (t) => {
   const g = gateway(t, { host: 'den_pc', caller: 'den_pc' });
   const both = await Promise.all([g.ask({ idempotency_key: 'k' }), g.ask({ idempotency_key: 'k' })]);
