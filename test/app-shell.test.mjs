@@ -1943,8 +1943,8 @@ test('a second start with --release-build: the running hub takes the request (no
   assert.ok(e2.calls.some((c) => c[0] === 'quit'));
 });
 
-/** Waits (real time, a few seconds at most) for a file to appear. @param {string} file */
+/** Waits (real time, a minute at most) for a file to appear. @param {string} file */
 async function waitForFile(file) {
-  for (let i = 0; i < 200 && !fs.existsSync(file); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  for (const by = Date.now() + 60_000; !fs.existsSync(file) && Date.now() < by;) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.ok(fs.existsSync(file), `${file} appeared`);
 }

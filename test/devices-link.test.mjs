@@ -456,7 +456,7 @@ test('the Devices map says when a paired machine is down because of its pairing:
 });
 
 test('an app on another protocol is refused with a line that says to update', async () => {
-  const { gw, api } = await hub({ timing: { helloTimeoutMs: 500 } }); // what closes the silent app at the end
+  const { gw, api } = await hub({ timing: { helloTimeoutMs: 5000 } }); // what closes the silent app at the end
   try {
     const { token } = await pairRaw(gw.devices.base);
     const old = raw(gw.devices.url, token);

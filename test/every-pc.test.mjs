@@ -6,7 +6,6 @@ import './temp.mjs';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createGateway } from '../src/core/gateway.js';
 import { startDevice } from '../src/devices/index.js';
@@ -14,7 +13,7 @@ import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import { TOOLS_PLAIN_NAMES } from '../src/constants/tools.js';
-import { MOCK, mockMachine, testDeps, textOf, tmpDir, waitFor } from './helpers.mjs';
+import { MOCK, mcpClient, mockMachine, testDeps, textOf, tmpDir, waitFor } from './helpers.mjs';
 
 const CODE = '424242';
 const HUB_STUDIO = 'win:alpha';
@@ -39,7 +38,7 @@ const SAME = [
 
 /** @param {string} url */
 async function agentAt(url) {
-  const client = new Client({ name: 'claude-code', version: '1.0.0' });
+  const client = mcpClient({ name: 'claude-code', version: '1.0.0' });
   await client.connect(new StreamableHTTPClientTransport(new URL(url)));
   return client;
 }

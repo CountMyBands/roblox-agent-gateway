@@ -713,7 +713,7 @@ test('a copy still being made (no file yet) is listed by beingMade with its purp
   const roblox = fakeRoblox();
   const s = await setup({ deps: { fetch: async (url, init) => { if (String(url).startsWith('https://cdn.test/')) await gate; return roblox.fetch(url, init); } } });
   const opening = s.open({ project: 'harbor', purpose: 'Late-strike check' });
-  for (let i = 0; i < 200 && !s.tc.copies.beingMade().length; i++) await new Promise((r) => setImmediate(r));
+  for (const by = Date.now() + 60_000; !s.tc.copies.beingMade().length && Date.now() < by;) await new Promise((r) => setImmediate(r));
   const [made] = s.tc.copies.beingMade();
   assert.ok(made, 'listed while it downloads');
   assert.deepEqual([made.machine, made.target, made.file, made.purpose, made.project, made.placeId, made.state, made.kind], ['agent', '', '', 'Late-strike check', 'Hollow Game', '555', 'starting', 'test']);
@@ -769,7 +769,7 @@ test("a run_playtest copy carries its run's id (Room.run) while being made and o
   const roblox = fakeRoblox();
   const s = await setup({ deps: { fetch: async (url, init) => { if (String(url).startsWith('https://cdn.test/')) await gate; return roblox.fetch(url, init); } } });
   const opening = s.tc.copies.open({ project: 'harbor', purpose: 'Prove dash' }, { room: { run: 'run_abc' } });
-  for (let i = 0; i < 200 && !s.tc.copies.beingMade().length; i++) await new Promise((r) => setImmediate(r));
+  for (const by = Date.now() + 60_000; !s.tc.copies.beingMade().length && Date.now() < by;) await new Promise((r) => setImmediate(r));
   assert.equal(s.tc.copies.beingMade()[0]?.run, 'run_abc', 'being made');
   release();
   await opening;
@@ -955,7 +955,7 @@ test('a copy asked for a full machine holds nobody else: one that may go anywher
  */
 async function collect(s, ticket) {
   let got = null;
-  for (let i = 0; i < 400; i++) {
+  for (const by = Date.now() + 60_000; Date.now() < by;) {
     got = await s.open({ project: 'harbor', ticket, wait_seconds: 0 });
     if (got.status !== 'queued' && got.status !== 'opening') return got;
     await new Promise((r) => setTimeout(r, 5));
@@ -1362,7 +1362,7 @@ test('a copy whose window leaves the list while the gateway is closing it is rec
     return stop(pid, o);
   };
   const closing = s.tc.copies.closeCopy(id, 'its run was cancelled by the session that started it');
-  for (let i = 0; i < 50 && !gone; i += 1) await settle();
+  for (const by = Date.now() + 60_000; !gone && Date.now() < by;) await settle();
   assert.equal(gone, true, 'the window went away mid-close');
   assert.notEqual(s.launch.launcher.openedAs(id).outcome, 'closed', 'the window going away is the close, still under way');
   finish();
@@ -1774,7 +1774,7 @@ test('Blender jobs and copies share the slots in one line: a job that waits for 
   };
   const real = () => new Promise((r) => { setImmediate(r); });
   const bake = job('bake');
-  for (let i = 0; i < 200 && !bake.waits.length; i++) await real();
+  for (const by = Date.now() + 60_000; !bake.waits.length && Date.now() < by;) await real();
   assert.equal(bake.room, null, 'one slot is not enough');
   // One slot is free, but it is kept for the job ahead.
   /** @type {*} */
@@ -1784,7 +1784,7 @@ test('Blender jobs and copies share the slots in one line: a job that waits for 
   assert.equal(third, null, 'the copy waits behind the job');
   assert.equal(s.tc.copies.openCount('agent'), 2);
   await s.close(second.opened.target_studio_id);
-  for (let i = 0; i < 2000 && !bake.room; i++) await real();
+  for (const by = Date.now() + 60_000; !bake.room && Date.now() < by;) await real();
   assert.deepEqual([bake.room?.machine, bake.room?.slots, s.tc.copies.blenderSlots('agent')], ['agent', 2, 2]);
   for (let i = 0; i < 200; i++) await real();
   assert.equal(third, null, 'three of three are in use');

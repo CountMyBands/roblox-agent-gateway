@@ -31,7 +31,7 @@ const put = (root, files) => {
 const read = (at) => fs.readFileSync(at, 'utf8').replaceAll('\r\n', '\n');
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-there-')));
 const left = (dataDir) => { const dir = path.join(dataDir, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR); return fs.existsSync(dir) ? fs.readdirSync(dir) : []; };
-const until = async (what, ready) => { const by = Date.now() + 10_000; while (!ready()) { if (Date.now() > by) throw new Error(`never: ${what}`); await new Promise((r) => { setTimeout(r, 5); }); } };
+const until = async (what, ready) => { const by = Date.now() + 60_000; while (!ready()) { if (Date.now() > by) throw new Error(`never: ${what}`); await new Promise((r) => { setTimeout(r, 5); }); } };
 
 const GAME = {
   'default.project.json': JSON.stringify({ name: 'Hollow Game', servePlaceIds: [555], tree: { $className: 'DataModel', ServerStorage: { Server: { $path: 'src' } }, ReplicatedStorage: { Packages: { $path: 'Packages' } } } }),

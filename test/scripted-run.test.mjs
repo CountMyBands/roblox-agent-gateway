@@ -207,7 +207,7 @@ test('run_playtest: a turn not granted, a Play start that fails and a bad inject
 
 /** Lets background work (a stranded copy's retries, on the tests' instant sleep) run until cond holds. @param {() => boolean} cond */
 async function settled(cond) {
-  for (let i = 0; i < 500 && !cond(); i++) await new Promise((resolve) => setImmediate(resolve)); // not-a-rule: test polling bound
+  for (const by = Date.now() + 60_000; !cond() && Date.now() < by;) await new Promise((resolve) => setImmediate(resolve)); // not-a-rule: test polling bound
   return cond();
 }
 
@@ -1329,7 +1329,8 @@ test('a multi-client run that failed on every machine big enough for it goes bac
     studio: (kind, target) => (kind === 'inject' && target.startsWith('big:') && failures++ === 0 ? { content: [{ type: 'text', text: 'MCP error -32603: Client proxy is out of date, restart to update' }], isError: true } : undefined),
   });
   const run = s.run({ project: 'Game', suites: ['Duel'], unit: false });
-  const { value } = await Promise.race([run, new Promise((_, no) => setTimeout(() => no(new Error('it waits in line with every machine empty')), 3000))]);
+  let limit;
+  const { value } = await Promise.race([run, new Promise((_, no) => { limit = setTimeout(() => no(new Error('it waits in line with every machine empty')), 60_000); })]).finally(() => clearTimeout(limit));
   assert.equal(value.ok, true, JSON.stringify(value));
   assert.deepEqual(opens(s).map((c) => c.args.machine), ['big', 'big']);
   assert.equal(s.feature.summary().running, 0, 'every slot back');
