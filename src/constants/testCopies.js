@@ -127,7 +127,7 @@ export const TEST_COPIES_PLACE_ID_FROM_PROJECT = true;
  * What agents are told when TEST_COPIES_PLACE_ID_FROM_PROJECT acts; {placeholders} are filled in at runtime.
  * Was the agentText of the fixed rule testCopies.placeIdFromProject.
  */
-export const TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT = 'Which place? {project} has no single servePlaceIds entry to take it from; pass place_id (the published place) or place_file (a .rbxl on the hub PC).';
+export const TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT = 'Which place? {project} has no single servePlaceIds entry to take it from; pass place_id (the published place) or place_file (a .rbxl on the PC you run on).';
 
 /**
  * A test copy is built only from one of its project's own places (servePlaceIds), never another game's.

@@ -30,6 +30,7 @@ import { refusalFault } from '../../core/fault.js';
 import { baseName, isPlaceFile, isTestCopyFile, processesShown, sameFile, withLogPlaces } from '../../machines/placeHost.js';
 import { bannedPlace, hubFolder, isOwnPlaceFile, placeFileMismatch, placeFileName, projectPlaceId, servedPlaceIds } from './project.js';
 import { signedOutMessage } from '../signIn/scan.js';
+import { isInside } from '../transfer/insert.js';
 import {
   TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE, TEST_COPIES_DELETE_ON_CLOSE, TEST_COPIES_DOWNLOAD_ERROR_CHARS, TEST_COPIES_DOWNLOAD_MIN_BYTES,
   TEST_COPIES_DOWNLOAD_SHARE_CONCURRENT, TEST_COPIES_DOWNLOAD_TIMEOUT_MS, TEST_COPIES_DOWNLOAD_URL_COOKIE, TEST_COPIES_DOWNLOAD_URL_OPEN_CLOUD,
@@ -2216,6 +2217,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   }
 
   return {
+    /** Whether a copy still to be made starts from a place file in this folder. @param {string} folder */
+    readsFrom: (folder) => [...tickets.values()].some((t) => t.state !== 'done' && !t.launched && isInside(folder, path.resolve(String(t.args.place_file ?? '')))),
     open, openForAgent, carryOnTickets, stopTickets, saveFirst, build, testCopyOf, syncCopy, closeCopy,
     /** How long a machine's last test copies took from being made to their window connecting, newest first; connected: false: it had not after that long. @param {string} machine */
     recentOpenings: (machine) => (openings.get(machine) ?? []).map((o) => ({ ...o })),

@@ -899,7 +899,7 @@ export function createFeature(ctx) {
         properties: {
           action: { type: 'string', enum: ['add', 'remove', 'start', 'stop', 'restart'] },
           project: PROJECT_ARG,
-          project_path: { type: 'string', description: 'For add: absolute .project.json(c) path on the hub PC.' },
+          project_path: { type: 'string', description: 'For add: absolute .project.json(c) path, on the hub PC only.' },
           start: { type: 'boolean', description: 'For add: start it too.' },
           wait_seconds: { type: 'number', description: `For start, restart or add with start: seconds to wait for the server to answer, 0-${ROJO_START_WAIT_MAX_SECONDS}. Default ${ROJO_CONNECT_START_WAIT_SECONDS}.` },
         },

@@ -33,6 +33,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fill, textOf, errorText } from '../../core/text.js';
+import { made } from '../../core/callAtWork.js';
 import { faultFromText, faultOf, isFault } from '../../core/fault.js';
 import { readStore } from '../../core/files.js';
 import {
@@ -3335,7 +3336,7 @@ export function createFeature(ctx) {
    */
   const finishedAnswer = (run, value) => {
     const file = fullAnswerPath(run.id);
-    const compact = compactAnswer(value, { run: run.id, budget: answerChars(), verbose: value.verbose === true, fullAnswer: file && fs.existsSync(file) ? file : null });
+    const compact = compactAnswer(value, { run: run.id, budget: answerChars(), verbose: value.verbose === true, fullAnswer: file && fs.existsSync(file) ? made(file) : null });
     return { value: { ...compact, ...notSaved(run) }, isError: verdictIsError(compact.verdict) };
   };
   let cutOff = false;
@@ -3977,8 +3978,8 @@ export function createFeature(ctx) {
         copies: { type: 'integer', minimum: 1, description: `Copies to spread suites over at once, at most the Copies per run setting; fewer while others wait in line, each share still in its own Play session. Default ${PLAYTESTS_SCRIPTED_DEFAULT_COPIES}.` },
         clients: { type: 'integer', minimum: 1, description: `Play every suite asked with a server and this many clients (at most the Players in a multiplayer test setting), each suite in its own test. A suite can ask itself with a '-- clients = N' line, and for its clients' network KB/s per phase with '-- wire = true'.` },
         change: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'The files this run is about, as paths in the project folder: it then tests the newest main plus only these, leaving out everything else unfinished there. List every file you added, edited or deleted. Default: the whole project folder as it is now.' },
-        source_dir: { type: 'string', description: "Only when your task tells you to test a git worktree: its folder on the hub. The run tests that worktree's files as they are (commits, uncommitted edits and new files) merged with the newest main; a conflict ends it before anything opens, naming the files. A linked repo beside the worktree is used in place of the project folder's. Your worktree is not changed. Default: the registered project folder." },
-        staged_dir: { type: 'string', description: `A folder on the hub with work that is not in the project folder yet: the run tests the newest main plus its code and its Roblox model files, in its own copies only. Its ${PLAYTESTS_SCRIPTED_STAGED_LIST} says what to take: {"code": "src" (the folder in it whose files lie by their path in the repo), "gone": [repo files to leave out], "models": [{"file", "parent": "ReplicatedStorage.Assets", "roots": [names of its top instances], "instances": how many it holds with them, "replace": true to take out what has those names there}]}. Models go in in that order and hold no scripts. Anything that is not as the list says leaves the run untested. With change: each file in one of the two.` },
+        source_dir: { type: 'string', description: "Only when your task tells you to test a git worktree: its folder, on the hub only (from another PC: ref). The run tests that worktree's files as they are (commits, uncommitted edits and new files) merged with the newest main; a conflict ends it before anything opens, naming the files. A linked repo beside the worktree is used in place of the project folder's. Your worktree is not changed. Default: the registered project folder." },
+        staged_dir: { type: 'string', description: `A folder, on the hub only (from another PC: ref), with work that is not in the project folder yet: the run tests the newest main plus its code and its Roblox model files, in its own copies only. Its ${PLAYTESTS_SCRIPTED_STAGED_LIST} says what to take: {"code": "src" (the folder in it whose files lie by their path in the repo), "gone": [repo files to leave out], "models": [{"file", "parent": "ReplicatedStorage.Assets", "roots": [names of its top instances], "instances": how many it holds with them, "replace": true to take out what has those names there}]}. Models go in in that order and hold no scripts. Anything that is not as the list says leaves the run untested. With change: each file in one of the two.` },
         ...refSchema('Test a branch, pull request or commit instead of the project folder.'),
         device: { type: 'string', description: 'Emulated device during Play, as set_emulated_device.' },
         orientation: { type: 'string', enum: ['portrait', 'landscape'] },

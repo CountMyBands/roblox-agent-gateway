@@ -260,19 +260,6 @@ export const BLENDER_NO_MACHINE_TEXT = 'No machine can take a Blender job now: {
 /** Why a waiting job ends when an update starts (APP_UPDATE_WAITS_FOR_PLAYTESTS). */
 export const BLENDER_WAITING_ENDS_ON_UPDATE_TEXT = 'The gateway is updating, so this Blender job, still waiting for room, was not started. Run it again in a few minutes.';
 
-/** What an agent on a paired device is told when it names files: paths are the hub's (BLENDER_DEVICE_AGENTS_SEND_TEXT_ONLY). */
-export const BLENDER_DEVICE_AGENTS_SEND_TEXT_ONLY_TEXT = "script_file, blend_file and files are paths on the hub's disk, so only agents on the hub may use them. Send the script's text in script.";
-
-/**
- * An agent on a paired device may send a job only a script's text, never the hub's files.
- *
- * Why: paths are read on the hub, and an agent on somebody else's machine must not read the hub's disk through a job.
- * v2: none: new in v3
- * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
- * Applies to: run_blender
- */
-export const BLENDER_DEVICE_AGENTS_SEND_TEXT_ONLY = true;
-
 /**
  * The device-link methods a machine's app must offer for its Install Blender button (src/devices/blenderInstall.js).
  *
@@ -475,9 +462,9 @@ export const BLENDER_UPDATE_TEXT = 'closed for an update';
  */
 export const BLENDER_CLOSED_SCENE = 'closed-scene.blend';
 
-/** What is said of that file; {file} is where it is. Agents of a paired device can't name a file on the hub, so they hear only this. */
+/** What is said of that file; {file} is where it is. */
 export const BLENDER_SCENE_SAVED_TEXT = 'its scene is saved as {file}';
-/** The second part, for an agent of the hub's own. */
+/** The second part: it can be opened again. */
 export const BLENDER_SCENE_REOPEN_TEXT = '; open_blender with it as blend_file goes on from there';
 
 /** What is said when it could not be saved; {why}. */

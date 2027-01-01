@@ -11,13 +11,13 @@ import { createInstalls } from './installs.js';
 import { filesOf } from './files.js';
 import { adviceFor } from './advice.js';
 import { errorText, fill } from '../../core/text.js';
-import { refusalFault } from '../../core/fault.js';
+import { made } from '../../core/callAtWork.js';
 import { HEALTH_STATUS_CHECK_EVERY_MS } from '../../constants/health.js';
 import { TEST_COPIES_PURPOSE_MAX_CHARS } from '../../constants/testCopies.js';
 import { purposeFrom } from '../../core/testCopy.js';
 import { sleep } from '../../core/sleep.js';
 import {
-  BLENDER_ANSWER_FILES, BLENDER_ANSWER_LOOK_MS, BLENDER_CLOSING_TEXT, BLENDER_NOT_OPEN_TEXT, BLENDER_UPDATE_TEXT, BLENDER_PICTURE_NAME, BLENDER_SCREEN_NEEDS_MACHINE_TEXT, BLENDER_SCREEN_NO_FILE_TEXT, BLENDER_STEP_RUNS_TEXT, BLENDER_DEVICE_AGENTS_SEND_TEXT_ONLY, BLENDER_DEVICE_AGENTS_SEND_TEXT_ONLY_TEXT, BLENDER_OUT_ENV, BLENDER_OUT_FOLDER, BLENDER_WAIT_MAX_SECONDS, BLENDER_WAIT_SECONDS,
+  BLENDER_ANSWER_FILES, BLENDER_ANSWER_LOOK_MS, BLENDER_CLOSING_TEXT, BLENDER_NOT_OPEN_TEXT, BLENDER_UPDATE_TEXT, BLENDER_PICTURE_NAME, BLENDER_SCREEN_NEEDS_MACHINE_TEXT, BLENDER_SCREEN_NO_FILE_TEXT, BLENDER_STEP_RUNS_TEXT, BLENDER_OUT_ENV, BLENDER_OUT_FOLDER, BLENDER_WAIT_MAX_SECONDS, BLENDER_WAIT_SECONDS,
 } from '../../constants/blender.js';
 
 const SECOND = 1000;
@@ -67,7 +67,7 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
   /** What a job says to its agent. @param {Job} job */
   function answer(job) {
     const ended = ENDED.includes(job.state);
-    const out = path.join(jobs.folderOf(job.id), BLENDER_OUT_FOLDER);
+    const out = made(path.join(jobs.folderOf(job.id), BLENDER_OUT_FOLDER));
     const failed = job.state === 'failed';
     return json({
       ok: !failed, job: job.id, state: job.state, machine: job.machine, ...(job.startedAt ? { blender: job.version } : {}),
@@ -79,7 +79,7 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
         folder: out, files: job.outputs.slice(0, BLENDER_ANSWER_FILES).map((f) => ({ path: path.join(out, ...f.name.split('/')), bytes: f.size })),
         ...(job.outputs.length > BLENDER_ANSWER_FILES ? { more_files: job.outputs.length - BLENDER_ANSWER_FILES } : {}),
       } : {}),
-      ...(job.startedAt ? { log: jobs.logTail(job.id), log_file: jobs.logFileOf(job.id) } : {}), ...(job.advice ? { advice: job.advice } : {}),
+      ...(job.startedAt ? { log: jobs.logTail(job.id), log_file: made(jobs.logFileOf(job.id)) } : {}), ...(job.advice ? { advice: job.advice } : {}),
       ...(ended ? {} : { next: job.kept ? `It stays open for you: use_blender { job: "${job.id}", code } runs a step in it, and close: true closes it.` : `It goes on by itself: blender_result { job: "${job.id}" } waits for it.` }),
       // A script that threw is its agent's; a job that never ran, or was cut off, is what stopped it.
       ...(failed ? { fault: job.fault ?? (job.exitCode ? 'yours' : 'gateway') } : {}),
@@ -109,15 +109,6 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
   /** wait_seconds, or the default. @param {*} given */
   const waitSeconds = (given) => Math.min(BLENDER_WAIT_MAX_SECONDS, Math.max(0, given == null || !Number.isFinite(Number(given)) ? BLENDER_WAIT_SECONDS : Number(given)));
 
-  /** An agent on a paired device names files on the hub: refused. @param {Record<string, *>} args @param {string|null} via */
-  function hubFiles(args, via) {
-    if (via && BLENDER_DEVICE_AGENTS_SEND_TEXT_ONLY && (args.script_file || args.blend_file || args.files?.length)) {
-      const d = activity.decide({ constant: 'blender.BLENDER_DEVICE_AGENTS_SEND_TEXT_ONLY', action: 'refuse', machine: via, summary: `Refused a Blender job from an agent on '${via}': it named files on the hub`, agentText: BLENDER_DEVICE_AGENTS_SEND_TEXT_ONLY_TEXT });
-      return refused(d.forAgent(), refusalFault(d, d.forAgent()));
-    }
-    return null;
-  }
-
   /** A job's script as text, '' for one without. @param {ReturnType<typeof filesOf>} files */
   function textOf({ files, script }) {
     const f = files.find((one) => one.name === script);
@@ -144,8 +135,6 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
 
   /** @param {Record<string, *>} args @param {CallCtx} callCtx */
   async function run(args, callCtx) {
-    const no = hubFiles(args, router.clients.deviceOf(callCtx.session));
-    if (no) return no;
     /** @type {ReturnType<typeof filesOf>} */
     let files;
     try { files = filesOf(args); } catch (e) { return refused(errorText(e)); }
@@ -164,7 +153,7 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
     if (!a) return json({ ok: true, ...where, state: 'running', ...(job.waitingFor ? { waiting_for: job.waitingFor } : {}), next: `The step still runs: use_blender { job: "${job.id}" } without code waits for it.` });
     const said = json({
       ok: a.ok, ...where, state: 'open', ...(a.error ? { error: a.error } : {}), result: a.result, ...(a.printed ? { printed: a.printed } : {}), ...(a.renderedOn.length ? { cycles_rendered_on: a.renderedOn } : {}),
-      ...(step.files.length ? { files: step.files.slice(0, BLENDER_ANSWER_FILES).map((f) => ({ path: path.join(out, ...f.name.split('/')), bytes: f.size })) } : {}),
+      ...(step.files.length ? { files: step.files.slice(0, BLENDER_ANSWER_FILES).map((f) => ({ path: made(path.join(out, ...f.name.split('/'))), bytes: f.size })) } : {}),
       ...(step.files.length > BLENDER_ANSWER_FILES ? { more_files: step.files.length - BLENDER_ANSWER_FILES } : {}),
       ...(a.ok ? {} : { fault: step.broke ? 'gateway' : 'yours' }),
     }, !a.ok);
@@ -176,8 +165,6 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
   /** @param {Record<string, *>} args @param {CallCtx} callCtx */
   async function open(args, callCtx) {
     const onScreen = args.on_screen === true;
-    const no = hubFiles(args, router.clients.deviceOf(callCtx.session));
-    if (no) return no;
     if (onScreen && !String(args.machine ?? '').trim()) return refused(BLENDER_SCREEN_NEEDS_MACHINE_TEXT);
     if (onScreen && (args.blend_file || args.version)) return refused(BLENDER_SCREEN_NO_FILE_TEXT);
     /** @type {ReturnType<typeof filesOf>} */
@@ -201,7 +188,7 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
   async function running(l) { while (!['running', ...ENDED].includes(l.job.state)) await sleep(BLENDER_ANSWER_LOOK_MS); }
 
   /** What an agent hears of its Blender that is closed. @param {Job} job */
-  const notOpen = (job) => refused(fill(BLENDER_NOT_OPEN_TEXT, { job: job.id, why: job.note ?? job.error ?? 'closed' }), job.state === 'failed' || job.note?.startsWith(BLENDER_UPDATE_TEXT) ? 'gateway' : 'yours');
+  const notOpen = (job) => (made(path.join(jobs.folderOf(job.id), BLENDER_OUT_FOLDER)), refused(fill(BLENDER_NOT_OPEN_TEXT, { job: job.id, why: job.note ?? job.error ?? 'closed' }), job.state === 'failed' || job.note?.startsWith(BLENDER_UPDATE_TEXT) ? 'gateway' : 'yours'));
   /** What it hears while the gateway closes it, else null. @param {Live} l */
   const leaving = (l) => { const why = l.leaving?.why ?? l.closing; return why ? refused(fill(BLENDER_CLOSING_TEXT, { why }), 'gateway') : null; };
   /** Once it is closed, or stays open after all. @param {Live} l */
@@ -218,8 +205,6 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
     if (!l) return notOpen(job);
     const taken = notYours(id, callCtx);
     if (taken) return taken;
-    const no = hubFiles(args, via);
-    if (no) return no;
     const code = typeof args.code === 'string' && args.code.trim() ? args.code : null;
     const seconds = waitSeconds(args.wait_seconds);
     // One the gateway is closing says where its scene is; one that could not be saved goes on.
@@ -299,14 +284,14 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
     name: 'blender',
     tools: [{
       name: 'run_blender',
-      description: `Run a Blender Python script (an export, a render, a bake, a mesh fix) on a machine that may open Blender and has room, and bring its results back to the hub. Use it instead of starting Blender yourself: a job takes test slots there, so Blender and playtests never overfill a machine. Blender runs in the background with factory settings and no window; Cycles renders and bakes on the machine's graphics card unless the script sets cycles.device = 'CPU' or its own devices, and the answer says what it rendered on (cycles_rendered_on). The script, blend_file and files all land in one folder, which is Blender's working folder: open them by plain name. Write results into the folder '${BLENDER_OUT_FOLDER}' there (its full path is in the environment variable ${BLENDER_OUT_ENV}); only that folder comes back, and the answer lists each file's path on the hub with the end of the log. A full machine queues the job. A longer job goes on by itself: collect it with blender_result.`,
+      description: `Run a Blender Python script (an export, a render, a bake, a mesh fix) on a machine that may open Blender and has room, and bring its results back to the PC you run on. Use it instead of starting Blender yourself: a job takes test slots there, so Blender and playtests never overfill a machine. Blender runs in the background with factory settings and no window; Cycles renders and bakes on the machine's graphics card unless the script sets cycles.device = 'CPU' or its own devices, and the answer says what it rendered on (cycles_rendered_on). The script, blend_file and files all land in one folder, which is Blender's working folder: open them by plain name. Write results into the folder '${BLENDER_OUT_FOLDER}' there (its full path is in the environment variable ${BLENDER_OUT_ENV}); only that folder comes back, and the answer lists each file's path on the hub with the end of the log. A full machine queues the job. A longer job goes on by itself: collect it with blender_result.`,
       inputSchema: {
         type: 'object',
         properties: {
           script: { type: 'string', description: 'The Python script itself. Or script_file.' },
-          script_file: { type: 'string', description: 'Full path of the script on the hub. Or script.' },
-          blend_file: { type: 'string', description: 'Full path on the hub of a .blend to open before the script runs.' },
-          files: { type: 'array', items: { type: 'string' }, description: 'Full paths on the hub of what else the script needs (models, textures, its own modules); a folder is sent with everything in it.' },
+          script_file: { type: 'string', description: 'Full path of the script on the PC you run on. Or script.' },
+          blend_file: { type: 'string', description: 'Full path on the PC you run on of a .blend to open before the script runs.' },
+          files: { type: 'array', items: { type: 'string' }, description: 'Full paths on the PC you run on of what else the script needs (models, textures, its own modules); a folder is sent with everything in it.' },
           args: { type: 'array', items: { type: 'string' }, description: "The script's arguments: sys.argv after '--'." },
           purpose: { type: 'string', description: 'What the job is for, in a few words; names it for the user. Default: your intent.' },
           machine: { type: 'string', description: 'Machine to run it on. Leave it out: the gateway picks one with room that nobody is using.' },
@@ -321,7 +306,7 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
       handler: (args, callCtx) => run(args ?? {}, callCtx ?? {}),
     }, {
       name: 'blender_result',
-      description: "A run_blender job's answer (or an open_blender one's): waits for it to end (up to wait_seconds), then gives its files on the hub and the end of its log, or how it goes. cancel: true ends your job. Never poll it in a loop.",
+      description: "A run_blender job's answer (or an open_blender one's): waits for it to end (up to wait_seconds), then gives its files and the end of its log, or how it goes. cancel: true ends your job. Never poll it in a loop.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -341,8 +326,8 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
       inputSchema: {
         type: 'object',
         properties: {
-          blend_file: { type: 'string', description: 'Full path on the hub of a .blend to open.' },
-          files: { type: 'array', items: { type: 'string' }, description: "Full paths on the hub of what your steps need; a folder is sent with everything in it. They land in Blender's working folder: open them by plain name." },
+          blend_file: { type: 'string', description: 'Full path on the PC you run on of a .blend to open.' },
+          files: { type: 'array', items: { type: 'string' }, description: "Full paths on the PC you run on of what your steps need; a folder is sent with everything in it. They land in Blender's working folder: open them by plain name." },
           purpose: { type: 'string', description: 'What it is for, in a few words; names it for the user. Default: your intent.' },
           machine: { type: 'string', description: 'Machine to open it on. Leave it out: the gateway picks one with room. Needed with on_screen.' },
           version: { type: 'string', description: "Blender version, e.g. '5.2'. Default: the newest there." },
@@ -362,7 +347,7 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
         properties: {
           job: { type: 'string', description: 'The job id open_blender answered.' },
           code: { type: 'string', description: 'The Python to run.' },
-          files: { type: 'array', items: { type: 'string' }, description: "Full paths on the hub to send into Blender's working folder first." },
+          files: { type: 'array', items: { type: 'string' }, description: "Full paths on the PC you run on to send into Blender's working folder first." },
           picture: { type: 'boolean', description: 'Bring back a picture of how it looks after the step.' },
           wait_seconds: { ...wait, description: `Seconds to wait for the step to end before answering that it still runs. Default ${BLENDER_WAIT_SECONDS}.` },
           close: { type: 'boolean', description: 'Close this Blender (after the step, if there is one).' },
@@ -375,6 +360,8 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
       handler: (args, callCtx) => use(args ?? {}, callCtx ?? {}),
     }],
     jobs, installs,
+    /** Whether a job or a step that goes on sends files from this folder. @param {string} folder */
+    readsFrom: (folder) => jobs.readsFrom(folder),
     /** The Blenders a machine has, newest first; null while it has not said. @param {string} machine */
     versionsOn: (machine) => jobs.versionsOn(machine),
     /** What Devices and list_devices say of Blender on a machine. @param {string} machine */

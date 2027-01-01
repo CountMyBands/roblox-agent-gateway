@@ -153,7 +153,7 @@ export const TOOLS_SCREEN_CAPTURE_DESCRIPTION_SUFFIX = 'It leaves out BillboardG
  * Applies to: video_capture
  * Was the fixed rule tools.videoCapture.descriptionSuffix.
  */
-export const TOOLS_VIDEO_CAPTURE_DESCRIPTION_SUFFIX = "Through the gateway: the stop's artifact paths are on the hub PC (the gateway copies the files there from the Studio's machine; machine_artifacts has the originals), and stopping play with start_stop_play stops a running recording first and keeps its result for your stop call.";
+export const TOOLS_VIDEO_CAPTURE_DESCRIPTION_SUFFIX = "Through the gateway: the stop's artifact paths are on the PC you run on (the gateway copies the files there from the Studio's machine; machine_artifacts has the originals), and stopping play with start_stop_play stops a running recording first and keeps its result for your stop call.";
 
 /**
  * Machine-name example in gateway_restart.

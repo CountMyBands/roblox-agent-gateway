@@ -253,7 +253,7 @@ export const AGENT_TEXT_INSTRUCTIONS_SAME_LINE = Object.freeze(['openPlaceWhere'
  * Applies to: MCP instructions
  * Was the fixed rule agentText.instructions.useGatewayTools.
  */
-export const AGENT_TEXT_INSTRUCTIONS_USE_GATEWAY_TOOLS = "Use the gateway's tools instead of hand-rolled execute_luau for moving instances (copy_instance/paste_instance), loading .rbxm/.rbxmx files from the hub's disk (insert_instance), Rojo syncs (rojo_connect) and animation uploads (upload_animations).";
+export const AGENT_TEXT_INSTRUCTIONS_USE_GATEWAY_TOOLS = "Use the gateway's tools instead of hand-rolled execute_luau for moving instances (copy_instance/paste_instance), loading .rbxm/.rbxmx files from disk (insert_instance), Rojo syncs (rojo_connect) and animation uploads (upload_animations).";
 
 /**
  * Blender runs through run_blender.
@@ -298,7 +298,7 @@ export const AGENT_TEXT_INSTRUCTIONS_CANCEL_NOT_DECLINE = 'To withdraw a pending
  * Applies to: MCP instructions
  * Was the fixed rule agentText.instructions.imagesSavedOnHub.
  */
-export const AGENT_TEXT_INSTRUCTIONS_IMAGES_SAVED_ON_HUB = 'Every image a tool returns is also saved on the hub and the result says where.';
+export const AGENT_TEXT_INSTRUCTIONS_IMAGES_SAVED_ON_HUB = 'A path you give a tool is on the PC you run on, and so are the paths in its answer unless it says otherwise. Every image a tool returns is also saved there and the result says where.';
 
 /**
  * Copy images with save_image, never a shell.

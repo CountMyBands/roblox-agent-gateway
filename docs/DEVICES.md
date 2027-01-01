@@ -129,6 +129,8 @@ each is off until it does. A refusal is 403 with the switch as its `reason`, and
 | **Can approve uploads** (`devices.canApprove`) | approve, decline and screen again every upload, not only those of its own agents |
 | **Can review declined uploads** (`devices.canReviewDeclined`) | reopen an upload the screening declined; approving it also takes Can approve uploads |
 | **Can control Studio windows** (`devices.canControlStudios`) | save, restart and close Studio windows on every machine. On its own machine it always can |
+| **Can read files on other machines** (`devices.canReadOtherFiles`) | its agents may use files on the hub's disk, by its name before the path. Files on its own need no switch |
+| **Can write files on other machines** (`devices.canWriteOtherFiles`) | its agents may save pictures on the hub's disk the same way |
 | **Can publish games** (`devices.canPublish`) | publish an open window to its live game, with the hub's key |
 | **Can run Blender on other machines** (`devices.canRunBlender`) | its agents' Blender jobs may run on any machine that can open Blender. Off: only on itself |
 | **Can manage Rojo projects** (`devices.canManageRojo`) | add, start, stop, open, sync and remove projects, and install the plugin; its Studio plugin's panel can too |
@@ -319,8 +321,27 @@ with the parked copies (`TRANSFER_RELAY_TTL_HOURS`). No path on the hub is taken
 
 ### Files
 
-A paired machine's app opens files there for the calls of its own agents (`src/devices/filesHost.js`): the first part of making a
-path in a tool mean the PC of the agent that wrote it ([EVERY-PC.md](EVERY-PC.md)). No tool uses it yet.
+A path in a tool call is on the PC of the agent that wrote it ([EVERY-PC.md](EVERY-PC.md)). `src/core/callerFiles.js` on the hub
+decides whose disk a path is on, for every gateway tool, from the MCP session, never from an argument. A paired machine's app
+opens the files there (`src/devices/filesHost.js`).
+
+| An agent on a paired PC writes | It means |
+|---|---|
+| `/art/sign.png`, `C:\art\sign.png`, `studio_mac:/art/sign.png` (its own machine) | the file on its own PC. Needs no switch |
+| `studio_pc:C:\art\sign.png` (the hub) | the hub's file: reading needs **Can read files on other machines**, writing (`save_image`) **Can write files on other machines**. Each use is in the Activity. The hub's own data folder stays closed, except its results |
+| `den_pc:/art/sign.png` (a third machine) | refused for now |
+| a folder for `source_dir`, `staged_dir` or `project_path` | refused: projects are on the hub. `ref` tests a pushed branch from any PC |
+
+For an agent on the hub nothing changes. An app from before this can't open files: a path is then refused with "update the app
+on that PC", never looked up on the hub, and results stay on the hub and say so.
+
+- **Files in** (`DEVICES_FILES_ARGUMENTS`): the tool works on a copy in the hub's `<data>/from-machines/<machine>`. It goes when the call
+  ends, or once the Blender job or waiting test copy it was for has read it (looked at every `DEVICES_FILES_SWEEP_MS`).
+  `insert_instance` and `search_place_file` make no copy: only the model, the piece or the answer crosses.
+- **Results out.** Pictures, clips, Blender's files, a run's whole answer and `save_instances`' files are sent to `<data>/results` of the
+  caller's app, and the answer names them there, with `files_on`. Only what the gateway itself saved for that call is sent: a path that a
+  script printed is text. The hub keeps its copy too, and both go at the same age (`data.images.keepDays`, `data.recordings.keepDays`,
+  `data.blender.keepDays`; `save_instances`' files after `TRANSFER_RELAY_TTL_HOURS` on the hub and a day there).
 
 - **What it opens.** A path that a running call of an agent on that machine names, or that lies in a folder the call names.
   The app passes the call on, so it knows its arguments itself. When the call ends, the path is closed again and an
@@ -343,7 +364,8 @@ path in a tool mean the PC of the agent that wrote it ([EVERY-PC.md](EVERY-PC.md
 ### Blender jobs
 
 An agent runs Blender with `run_blender`: a Python script, a `.blend` to open and any files it needs go in, and what the
-script writes into the folder `out` comes back to the hub (`<data>/blender/<job>/`, kept `data.blender.keepDays` days).
+script writes into the folder `out` comes back to the hub (`<data>/blender/<job>/`, kept `data.blender.keepDays` days), and from
+there to the PC of the agent (Files, above).
 `blender_result` waits for a longer job, reads it again or ends it.
 
 - **Which machines**: those with **Can open Blender** on (`blender.allowed`, off everywhere until the user or the person

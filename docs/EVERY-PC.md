@@ -12,12 +12,11 @@ not on the list.
 An agent on a paired PC calls `http://127.0.0.1:4747/mcp` there. Its app passes each call over the device link, and the hub
 runs it. So every tool answers, but:
 
-1. **A path is on the hub's disk.** The caller's own files cannot be named. An agent on another PC that gives a path reads or
-   writes the hub's disk, within the same folder settings as the hub's agents. Only the Blender tools refuse it.
-2. **Results land on the hub:** images, clips, reports, Blender's files. Their paths mean nothing on the caller's PC.
-3. **Permissions cover the dashboard, not agents.** The switches on a machine's Settings page (`DEVICES_PERMISSIONS`) decide
+1. **A path is the caller's** (`src/core/callerFiles.js`, step 1): files of the PC the agent runs on, and results land there. Only
+   projects and worktrees are still the hub's.
+2. **Permissions cover the dashboard, not agents.** The switches on a machine's Settings page (`DEVICES_PERMISSIONS`) decide
    what its dashboard may do. Of the agents' tools only the Blender ones look at them.
-4. **Nothing works without the hub,** not even on the caller's own PC.
+3. **Nothing works without the hub,** not even on the caller's own PC.
 
 ## The list
 
@@ -34,22 +33,22 @@ the hub on purpose. Everything needs step 3 to work while the hub is away.
 | `search_asset`, `insert_asset`, `get_permissions`, `request_permission_change`, `asset_context`, `asset_request_status`, `cancel_asset_request` | Same | |
 | `copy_instance`, `paste_instance` | Same | |
 | `open_place` | Same: `file` is on the machine named | Files: a file on the caller's PC may open on another one |
-| `capture_plugin_gui`, `screen_capture`, `machine_screenshot`, `video_capture` | The picture comes back, its saved file is on the hub | Files: the saved file is on the caller's PC |
-| `save_image` | Writes to the hub's disk | Files |
+| `capture_plugin_gui`, `screen_capture`, `machine_screenshot`, `video_capture` | Same: the saved file is on the caller's PC | |
+| `save_image` | Same | |
 | `store_image`, `generate_animation_from_video`, `open_cloud_invoke` | The path is read on the target Studio's machine | Files: the caller's file is sent there first |
-| `insert_instance`, `search_place_file` | Reads the hub's disk | Files |
-| `upload_images`, `upload_audios`, `upload_meshes`, `upload_game_passes`, `upload_products`, `update_game_passes`, `update_products`, `upload_badges`, `update_badges` | Reads the hub's disk | Files. Every upload still waits for approval |
+| `insert_instance`, `search_place_file` | Same | |
+| `upload_images`, `upload_audios`, `upload_meshes`, `upload_game_passes`, `upload_products`, `update_game_passes`, `update_products`, `upload_badges`, `update_badges` | Same. Every upload still waits for approval | |
 | `upload_animations` | Same: taken from a Studio | |
-| `open_test_copy` | `place_file` is on the hub; `project` is the hub's | Files, then Projects |
+| `open_test_copy` | `place_file`: same; `project` is the hub's | Projects |
 | `sync_test_copy` | The hub's project folder | Projects |
-| `run_playtest`, `playtest_result` | `source_dir`, `staged_dir` and the project folder are on the hub; so are reports and clips | Files, then Projects |
-| `run_blender`, `blender_result`, `open_blender`, `use_blender` | Files refused, only a script's text; results on the hub | Files |
+| `run_playtest`, `playtest_result` | Reports and clips: same. `source_dir`, `staged_dir` and the project folder are on the hub: refused from another PC, which tests a pushed `ref` | Projects |
+| `run_blender`, `blender_result`, `open_blender`, `use_blender` | Same | |
 | `rojo_projects`, `rojo_connect` | Same: lists and syncs every machine's projects | |
-| `rojo_project` | `add` takes a path on the hub only | Projects |
+| `rojo_project` | `add` takes a path on the hub only, and is refused from another PC | Projects |
 | `list_devices`, `gateway_status`, `report_gateway_problem` | Same | |
-| `save_instances` | On another PC the answer is a command that downloads the files | Files: written straight to the folder named |
+| `save_instances` | Same: the folder is on the caller's PC | |
 | `generate_animation`, `generate_avatar`, `generate_material`, `generate_mesh`, `generate_procedural_model`, `generate_scene`, `generate_texture`, `auto_setup_avatar`, `segment_mesh`, `subagent` | Same (off unless the user turns them on) | |
-| `upload_models`, `upload_videos` | Reads the hub's disk (off unless the user turns them on) | Files |
+| `upload_models`, `upload_videos` | Same (off unless the user turns them on) | |
 | `gateway_restart` | Restarts any machine's link, whatever the caller's permissions | Permissions |
 | `agent_access`, `machine_check`, `machine_fix`, `machine_command`, `machine_restart` | Same: a person gives each agent its powers and machines on the hub's dashboard, apart from the device switches | |
 | `settings_list`, `settings_get` | Same | |
@@ -61,8 +60,8 @@ the hub on purpose. Everything needs step 3 to work while the hub is away.
 
 - `C:/art/shop.png` is on the PC of the agent that wrote it. `studio_mac:/art/shop.png` is on that machine, in the same
   form as a Studio id. The hub's agents see no change.
-- The hub asks the caller's app for the file over the device link (`files.stat`, `files.list`, `files.read`, `files.write`),
-  in pieces, checked by hash. Big files take the transfer relay, as instances do.
+- The hub asks the caller's app for the file over the device link (`files.*`, `docs/DEVICES.md`), in pieces. What is written
+  there is checked by hash before it takes its name.
 - Every result says which PC each path is on. A path that used to mean the hub's disk never quietly opens another file with the
   same name on the caller's PC: the answer, or the refusal, names the PC that was looked at.
 - Who the caller is comes from its link, never from an argument.
@@ -105,8 +104,8 @@ the hub on purpose. Everything needs step 3 to work while the hub is away.
   reaches the hub.
 - Agents' calls are checked by the same switches as that PC's dashboard. A refusal names the switch and says it is changed on the
   hub. This is its own change, and goes live only after the user has seen which tools each PC's agents would lose.
-- New switch: **Can use files on other machines**, off at first. Files on the caller's own PC work without it. It also covers the hub's disk, which agents on other PCs
-  reach today without asking.
+- Two switches, off at first: **Can read files on other machines** and **Can write files on other machines**. Files on the caller's
+  own PC work without them. The hub's disk counts as another machine's.
 
 ### While the hub is away
 

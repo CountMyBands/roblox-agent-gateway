@@ -959,6 +959,20 @@ test('TEST_COPIES_TICKET_AFTER_ROOM_WAIT: an open_test_copy behind others answer
   assert.match(again.error, /is not known/);
 });
 
+test('a place file of a ticket is needed until its copy is made, also after a restart (core/callerFiles.js keeps the copy of it)', async () => {
+  const s = await setup(CAP(1));
+  s.hosts.get('agent').addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.v3.rbxl' }, 60);
+  const dir = fs.mkdtempSync(path.join(s.dataDir, 'art-'));
+  const file = path.join(dir, 'harbor.rbxl');
+  fs.writeFileSync(file, 'x');
+  assert.equal(s.tc.copies.readsFrom(dir), false);
+  const t = await s.open({ place_file: file });
+  assert.equal(t.status, 'queued', JSON.stringify(t));
+  assert.deepEqual([s.tc.copies.readsFrom(dir), s.tc.copies.readsFrom(s.dataDir + 'x')], [true, false]);
+  await s.open({ ticket: t.ticket, release: true });
+  assert.equal(s.tc.copies.readsFrom(dir), false);
+});
+
 test('a ticket whose copy already has room is not released: it is collected and closed', async () => {
   const s = await setup(CAP(1));
   const host = s.hosts.get('agent');

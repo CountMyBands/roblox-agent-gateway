@@ -350,6 +350,8 @@ export const DEVICES_PERMISSIONS = Object.freeze([
   'devices.canChangeOtherModes',
   'devices.canChangeSettings',
   'devices.canManageMachines',
+  'devices.canReadOtherFiles',
+  'devices.canWriteOtherFiles',
 ]);
 
 /**
@@ -1343,3 +1345,96 @@ export const DEVICES_FILES_OWN_DATA_TEXT = "'{path}' is in the gateway app's own
  * Applies to: files.*
  */
 export const DEVICES_FILES_NETWORK_TEXT = "'{path}' is on another computer. Copy it to a disk of this PC first.";
+
+// ------------------------------------------------- whose disk a path is on (core/callerFiles.js)
+
+/**
+ * The gateway tools' arguments that are paths, per tool: copied (read: an agent on a paired PC names its own file, and the
+ * hub works on a copy of it) and projects (the hub's own folders only, until paired PCs have projects of their own).
+ * 'list[]' is each entry that is text, 'list[].key' that key of each entry.
+ *
+ * Why: One list says what a path in a call means, so no tool can forget it. insert_instance, search_place_file and save_image
+ * read and write on the caller's PC themselves and are not listed.
+ * Applies to: every tool named
+ */
+export const DEVICES_FILES_ARGUMENTS = Object.freeze({
+  upload_images: { copied: ['images[]', 'images[].file', 'folder'] },
+  upload_audios: { copied: ['audios[]', 'audios[].file', 'folder'] },
+  upload_models: { copied: ['models[]', 'models[].file', 'folder'] },
+  upload_meshes: { copied: ['meshes[]', 'meshes[].file', 'folder'] },
+  upload_game_passes: { copied: ['game_passes[].icon'] },
+  upload_products: { copied: ['products[].icon'] },
+  upload_badges: { copied: ['badges[].icon'] },
+  update_game_passes: { copied: ['game_passes[].icon'] },
+  update_products: { copied: ['products[].icon'] },
+  open_test_copy: { copied: ['place_file'] },
+  run_blender: { copied: ['script_file', 'blend_file', 'files[]'] },
+  open_blender: { copied: ['blend_file', 'files[]'] },
+  use_blender: { copied: ['files[]'] },
+  run_playtest: { projects: ['source_dir', 'staged_dir'] },
+  rojo_project: { projects: ['project_path'] },
+});
+
+/**
+ * The hub's folder for copies of files that agents on paired PCs name, one folder per machine and call.
+ *
+ * Why: The tools work on files on the hub's disk. A copy goes as soon as the call, and what the call started, no longer needs it.
+ * Applies to: DEVICES_FILES_ARGUMENTS
+ */
+export const DEVICES_FILES_COPIES_FOLDER = 'from-machines';
+
+/**
+ * How often (ms) the hub looks for copies nothing needs any more, and has every paired PC delete results past their keeping time.
+ *
+ * Why: The same pace as the sweeps of the hub's own results. The keeping times are the settings for the hub's results.
+ * Applies to: DEVICES_FILES_COPIES_FOLDER, files.tidy
+ */
+export const DEVICES_FILES_SWEEP_MS = 3_600_000;
+
+/**
+ * What an agent is told after "there is no such file", or a path that is none on its PC.
+ *
+ * Why: A path that used to mean the hub's disk must not fail without a word on whose disk was looked at.
+ * Applies to: every path an agent on a paired PC gives
+ */
+export const DEVICES_FILES_WHOSE_TEXT = "A path means '{machine}', the PC this agent runs on. A file on the hub is '{hub}:' and its path there.";
+
+/**
+ * What an agent is told when a path names a third PC.
+ *
+ * Why: Files from PC to PC come with the last step of docs/EVERY-PC.md.
+ * Applies to: every path
+ */
+export const DEVICES_FILES_OTHER_PC_TEXT = "'{path}' is on '{machine}', and files there can't be used from '{here}' yet.";
+
+/**
+ * What an agent is told when the app on its PC is from before files.*.
+ *
+ * Why: Its path is on that PC, which the hub cannot read then. Reading the hub's disk instead would be another file.
+ * Applies to: every path an agent on a paired PC gives
+ */
+export const DEVICES_FILES_APP_TOO_OLD_TEXT = "'{path}' is on '{machine}', the PC this agent runs on, and the Roblox Agent Gateway app there is too old to read it. Update the app on that PC.";
+
+/**
+ * What an agent on a paired PC is told when it names a folder of a project.
+ *
+ * Why: Projects and checkouts on paired PCs come with the next step of docs/EVERY-PC.md. A pushed branch already works from every PC.
+ * Applies to: run_playtest (source_dir, staged_dir), rojo_project (project_path)
+ */
+export const DEVICES_FILES_PROJECTS_ON_HUB_TEXT = "{argument} takes a folder on the hub only, and '{path}' is on '{machine}', the PC this agent runs on. To test work from there, push it and give run_playtest its branch, commit or pull request as ref.";
+
+/**
+ * What an agent on a paired PC is told about the hub's own data folder.
+ *
+ * Why: The hub's settings, history and pairings are kept there.
+ * Applies to: every path with the hub's name before it
+ */
+export const DEVICES_FILES_HUB_DATA_TEXT = "'{path}' is in the gateway's own data folder on '{machine}', which it never opens for another PC.";
+
+/**
+ * What a result says when its files could not be brought to the caller's PC.
+ *
+ * Why: The path in it is then one on the hub, which must not be taken for one on the caller's PC.
+ * Applies to: every result with files, for an agent on a paired PC
+ */
+export const DEVICES_FILES_LEFT_ON_HUB_TEXT = "These files are on the hub, '{hub}', not on '{machine}': {why}";
