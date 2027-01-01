@@ -1,5 +1,6 @@
 // The sign-in watch (src/features/signIn): Studio's own log lines say whether
 // a machine is signed in; the state persists and a restart checks it again.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

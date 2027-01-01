@@ -3,6 +3,7 @@
 // folder is a temp folder. Covers the hub and device start, the doorway and
 // its watchdog alert, the quit order, Start at login and the approval
 // notification.
+import './temp.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -18,9 +19,9 @@ import { DATA_FOLDER_NAME, DATA_MACHINES_FILE } from '../src/constants/data.js';
 import { APP_ID, APP_STARTUP_GATEWAY_WAIT_MS, APP_MAIN_STALL_CHECK_MS, APP_MAIN_STALL_LOG_MS, APP_MAIN_STALL_STEP_MIN_MS, APP_RUN_RECORD_ALIVE_MS, APP_RUN_RECORD_FILE } from '../src/constants/app.js';
 import { createStallWatch } from '../app/stallWatch.js';
 import { timed } from '../src/core/blockingSteps.js';
-import { APP_DESKTOP_LOG_FILE, APP_DESKTOP_LOG_KEEP, APP_DESKTOP_LOG_MAX_MB, APP_ERRORS_TO_ACTIVITY_PER_MINUTE, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE } from '../src/constants/app.js';
+import { APP_DESKTOP_LOG_FILE, APP_DESKTOP_LOG_KEEP, APP_DESKTOP_LOG_MAX_MB, APP_ERRORS_TO_ACTIVITY_PER_MINUTE, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE, APP_WINDOW_RELOAD_AFTER_FAIL_MS } from '../src/constants/app.js';
 import { NETWORK_GATEWAY_DRAIN_MS } from '../src/constants/network.js';
-import { DEVICES_APP_REPICK_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
+import { DEVICES_APP_RELOAD_AFTER_FAIL_MS, DEVICES_APP_REPICK_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
 
 /** The words of a page the app draws itself (a data: URL), or '' for any other address. @param {string} url */
 const pageText = (url) => (String(url).startsWith('data:text/html') ? decodeURIComponent(String(url).slice(String(url).indexOf(',') + 1)).replace(/<[^>]*>/g, ' ') : '');
@@ -1396,6 +1397,163 @@ test("the device window never opens on a second address: while the link can't re
   started[0].onState({ state: 'connected', route: 'lan', machine: 'laptop', origin: 'http://lan.test:4760' });
   await tick(); await tick();
   assert.equal(win.urls.at(-1), `http://lan.test:4760/#device=${encodeURIComponent(pairing.token)}`);
+  await shell.quit('quit');
+});
+
+/**
+ * A window whose pages load as Electron loads them: an HTTP error page counts as loaded (did-navigate names its status,
+ * then did-finish-load), and the page tells which of its own files it did not get (app/pageFiles.js).
+ * @param {*} e @param {{status: number, missing?: {file: string, status: number}[]}} hub what the hub answers now
+ */
+function windowThatLoads(e, hub) {
+  e.electron.BrowserWindow = class extends e.electron.BrowserWindow {
+    constructor(options) { super(options); this.webContents.getURL = () => this.urls.at(-1) ?? ''; this.webContents.executeJavaScript = async () => hub.missing ?? []; }
+    loadURL(url) {
+      this.urls.push(url);
+      const status = url.startsWith('data:') ? 200 : hub.status;
+      setImmediate(() => {
+        if (this.urls.at(-1) !== url) return;
+        this.webContents.emit('did-navigate', {}, url, status, '');
+        // Electron says this of the error page too, though the app asked for another page meanwhile.
+        this.webContents.emit('did-finish-load');
+      });
+      return Promise.resolve();
+    }
+  };
+}
+const settle = async () => { for (let i = 0; i < 8; i++) await tick(); };
+const WAITING = /The dashboard isn't opening yet\.\s+Trying again…/;
+
+/** A paired device with its link up, its window loading what `hub` answers. */
+async function deviceWindow(hub) {
+  const e = fakeElectron();
+  windowThatLoads(e, hub);
+  const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [] };
+  const { deps, started } = followDeps(pairing);
+  const asked = [];
+  deps.fetch = async (url) => {
+    if (String(url).includes('/api/')) return { ok: false, status: 401 };
+    asked.push(String(url));
+    if (hub.gone) throw new TypeError('fetch failed', { cause: Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }) });
+    const file = (hub.missing ?? []).find((m) => String(url).endsWith(m.file));
+    return { status: file ? file.status : hub.status };
+  };
+  const timers = heldTimers();
+  const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'darwin', assetsDir: '/a', version: '3.0.0-test', timers });
+  shell.prepare();
+  await shell.start();
+  started[0].onState({ state: 'connected', route: 'lan', machine: 'laptop', origin: 'http://lan.test:4760' });
+  await settle();
+  /** The wait ends: the newest retry runs. */
+  const retry = async () => { const t = timers.timeouts.pop(); assert.ok(t, 'a retry is waiting'); assert.equal(t.ms, DEVICES_APP_RELOAD_AFTER_FAIL_MS); await t.fn(); await settle(); };
+  return { e, shell, timers, asked, retry, win: e.windows[0], onState: started[0].onState, page: `http://lan.test:4760/#device=${pairing.token}` };
+}
+
+test('a window the hub answered with an error page (2027-01-01: a device stayed blank after a 404) says it is trying again and opens the dashboard by itself once the hub serves it', async () => {
+  const hub = { status: 404 };
+  const { e, shell, timers, retry, win, page } = await deviceWindow(hub);
+  assert.ok(logOf(e).includes("window: the dashboard at http://lan.test:4760 didn't load: it answered HTTP 404; trying again in 5 s"), logOf(e));
+  assert.ok(!logOf(e).includes('showing the dashboard'), 'an error page is never logged as the dashboard');
+  assert.match(pageText(win.urls.at(-1)), WAITING);
+
+  // Still failing: the page the person reads stays as it is, and the log does not repeat itself.
+  const loads = win.urls.length;
+  await retry(); await retry();
+  assert.equal(win.urls.length, loads, 'no page load while the hub still answers with an error');
+  assert.equal(logOf(e).split('HTTP 404').length - 1, 1, 'one line for the same reason');
+  hub.status = 500;
+  await retry();
+  assert.match(logOf(e), /still doesn't load: it answered HTTP 500/, 'another reason is another line');
+
+  hub.status = 200;
+  await retry();
+  assert.equal(win.urls.length, loads + 1);
+  assert.equal(win.urls.at(-1), page);
+  assert.ok(logOf(e).includes('window: showing the dashboard at http://lan.test:4760'));
+  assert.equal(timers.timeouts.length, 0, 'nothing left waiting');
+  assert.ok(!logOf(e).includes('fake-device-token'));
+  await shell.quit('quit');
+});
+
+test("the hub's own window recovers from an error page the same way, after its own wait", async () => {
+  const hub = { status: 404 };
+  const e = fakeElectron();
+  windowThatLoads(e, hub);
+  const { deps } = hubDeps({ gw: fakeGateway(), doorway: fakeDoorway() });
+  deps.fetch = async () => ({ status: hub.status });
+  const timers = heldTimers();
+  const shell = createShell({ electron: e.electron, deps, argv: asHub([]), platform: 'win32', assetsDir: '/a', version: '3.0.0-test', env: {}, timers });
+  shell.prepare();
+  await shell.start();
+  await settle();
+  const win = e.windows[0];
+  assert.match(pageText(win.urls.at(-1)), WAITING);
+  hub.status = 200;
+  const retry = timers.timeouts.find((t) => t.ms === APP_WINDOW_RELOAD_AFTER_FAIL_MS);
+  assert.ok(retry, 'the wait it already had');
+  await retry.fn();
+  await settle();
+  assert.ok(win.urls.at(-1).includes('/#admin='));
+  assert.match(logOf(e), /didn't load: it answered HTTP 404; trying again in 1 s/);
+  await shell.quit('quit');
+});
+
+test('a window closed while it waits loads nothing and asks nothing more; one that opened the dashboard meanwhile is not loaded a second time', async () => {
+  const closed = await deviceWindow({ status: 404 });
+  const loads = closed.win.urls.length;
+  closed.win.close();
+  await closed.retry();
+  assert.equal(closed.win.urls.length, loads);
+  assert.equal(closed.asked.length, 0, 'the hub is not asked either');
+  assert.equal(closed.timers.timeouts.length, 0, 'and the tries end');
+  assert.equal(closed.e.windows.length, 1, 'no window comes back');
+  await closed.shell.quit('quit');
+
+  // The link moved meanwhile and the window opened there: the old wait must not reload it.
+  const hub = { status: 404 };
+  const moved = await deviceWindow(hub);
+  hub.status = 200;
+  moved.onState({ state: 'connected', route: 'tailscale', machine: 'laptop', origin: 'http://hub.tail0a1b2c.ts.net:4760' });
+  await settle();
+  const now = moved.win.urls.length;
+  assert.ok(moved.win.urls.at(-1).startsWith('http://hub.tail0a1b2c.ts.net:4760/#device='));
+  await moved.retry();
+  assert.equal(moved.win.urls.length, now, 'the dashboard the person is using is left alone');
+  await moved.shell.quit('quit');
+});
+
+test('a dashboard whose own script or stylesheet got an error is tried again too, and only once those files load', async () => {
+  const hub = { status: 200, missing: [{ file: '/app.js', status: 404 }, { file: '/theme.css', status: 0 }] };
+  const { e, shell, asked, retry, win, page } = await deviceWindow(hub);
+  assert.match(logOf(e), /didn't load: \/app\.js answered HTTP 404, \/theme\.css didn't arrive; trying again in 5 s/);
+  assert.ok(!logOf(e).includes('showing the dashboard'));
+  assert.match(pageText(win.urls.at(-1)), WAITING);
+  const loads = win.urls.length;
+  await retry();
+  assert.equal(win.urls.length, loads, 'the page itself loads, its script still does not: no blank page in between');
+  assert.ok(asked.some((u) => u.endsWith('/app.js')));
+  hub.missing = [];
+  await retry();
+  assert.equal(win.urls.at(-1), page);
+  assert.match(logOf(e), /window: showing the dashboard at/);
+  await shell.quit('quit');
+});
+
+test('a hub that does not answer at all leaves the same page up, and the window opens once it answers', async () => {
+  const hub = { status: 200 };
+  const { e, shell, retry, win, page } = await deviceWindow(hub);
+  assert.equal(win.urls.at(-1), page);
+  hub.gone = true;
+  win.webContents.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', page, true);
+  await settle();
+  assert.match(pageText(win.urls.at(-1)), WAITING);
+  const loads = win.urls.length;
+  await retry(); await retry();
+  assert.equal(win.urls.length, loads);
+  assert.match(logOf(e), /still doesn't load: no answer \(ECONNREFUSED\)/);
+  hub.gone = false;
+  await retry();
+  assert.equal(win.urls.at(-1), page);
   await shell.quit('quit');
 });
 

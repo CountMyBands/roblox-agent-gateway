@@ -6,7 +6,10 @@
 // user saw the gateway lag). The priority is set on this process before node --test starts, so node --test and every
 // test file's own process inherit it; the app always wins the CPU over a check.
 //
+// The run's temp files live in one folder of its own, removed when the run ends (test/temp.mjs).
+//
 //   node scripts/run-tests.mjs [node --test args…]     (default: test/*.test.mjs)
+import '../test/temp.mjs';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
 
@@ -28,6 +31,8 @@ const child = spawn(process.execPath, ['--test', `--test-concurrency=${CONCURREN
   stdio: 'inherit',
   windowsHide: true,
 });
+// Stopped: node --test and its test files end first, so the temp folder is free to remove.
+for (const signal of /** @type {NodeJS.Signals[]} */ (['SIGINT', 'SIGTERM', 'SIGHUP'])) process.on(signal, () => child.kill(signal));
 child.on('exit', (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
 child.on('error', (e) => {
   console.error(`[test] could not start node --test: ${e.message}`);

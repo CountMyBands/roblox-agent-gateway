@@ -1,5 +1,6 @@
 // Saved History (src/core/history.js): agent calls survive a restart, only
 // agent calls are saved, text is clipped, and the file is rotated when big.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

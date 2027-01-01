@@ -5,6 +5,7 @@
 // opened, the user moves it anywhere from the picker, and the Devices map
 // gets each project's host, port and holder. Machines, Studios and the plugin
 // are fakes (src/features/rojo/fakes.js).
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';

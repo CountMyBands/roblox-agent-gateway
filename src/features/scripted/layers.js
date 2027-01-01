@@ -13,7 +13,7 @@ import { PLAYTESTS_SCRIPTED_EXPORT_PARALLEL_FILES } from '../../constants/playte
  * @typedef {FileNode|DirNode} Node
  *
  * @typedef {object} Layer  where a run's files are read from
- * @property {(at: string) => Promise<Node|null>} look  what is at an absolute path, links followed (null: nothing)
+ * @property {(at: string, hops?: number) => Promise<Node|null>} look  what is at an absolute path, links followed (null: nothing); hops: links followed on the way here
  * @property {(dir: DirNode) => Promise<{name: string, node: Node|null, to?: string}[]>} list  a folder's entries (node null: a link to nothing; to: where it points)
  * @property {(files: FileNode[], take: (file: FileNode, bytes: Buffer) => Promise<void>) => Promise<void>} read  every file's bytes, in any order, only until take is done; one gone since the look is left out
  */

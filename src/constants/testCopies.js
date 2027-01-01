@@ -726,6 +726,14 @@ export const TEST_COPIES_ROJO_SYNC_ONCE = true;
 export const TEST_COPIES_ROJO_SYNC_FAILED_TEXT = 'Its one-time Rojo sync of {project} did not finish ({why}), so its code is what was last saved on Roblox and may be old; it may also be partly synced.';
 
 /**
+ * open_test_copy with ref and place_file, or open: false.
+ *
+ * Why: a ref's code goes into the open copy of a published place, as the code of any copy does (TEST_COPIES_ROJO_SYNC).
+ * Applies to: open_test_copy
+ */
+export const TEST_COPIES_REF_NEEDS_OPEN_PLACE_TEXT = "ref is synced into an open copy of the project's published place: leave out place_file and open.";
+
+/**
  * Which hub Studios the pre-copy save asks: only those the status reports idle or busy.
  *
  * Why: A save waits up to TEST_COPIES_HUB_SAVE_TIMEOUT_MS; asking a quarantined or unresponsive Studio held every open_test_copy (and run_playtest) for minutes per window and nearly always failed anyway. Those are skipped, so the copy comes from Roblox's last save and TEST_COPIES_SAVE_HUB_STUDIOS_FIRST_TEXT warns when none was saved. A window the status has not listed yet ('gone' there) was just listed by the save's own list, so it counts as idle.

@@ -1,6 +1,7 @@
 // The real Windows place host (src/machines/hosts/windows.js), on this PC,
 // against a fake runner: every command and PowerShell script must be exactly
 // what v2's lib/place-hosts.js ran locally. Nothing here starts a process.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

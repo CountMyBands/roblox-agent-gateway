@@ -34,7 +34,7 @@ import {
   TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE, TEST_COPIES_DELETE_ON_CLOSE, TEST_COPIES_DOWNLOAD_ERROR_CHARS, TEST_COPIES_DOWNLOAD_MIN_BYTES,
   TEST_COPIES_DOWNLOAD_SHARE_CONCURRENT, TEST_COPIES_DOWNLOAD_TIMEOUT_MS, TEST_COPIES_DOWNLOAD_URL_COOKIE, TEST_COPIES_DOWNLOAD_URL_OPEN_CLOUD,
   TEST_COPIES_DOWNLOAD_VIA, TEST_COPIES_DOWNLOAD_VIA_TEXT, TEST_COPIES_FILE_ENDING, TEST_COPIES_FILE_SLUG_MAX_CHARS, TEST_COPIES_GIT_STATE_TIMEOUT_MS, TEST_COPIES_WARN_STALE_CODE, TEST_COPIES_STALE_SOURCE_TEXT,
-  TEST_COPIES_ROJO_SYNC, TEST_COPIES_ROJO_SYNC_EVERY_COPY, TEST_COPIES_ROJO_SYNC_FAILED_TEXT, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS,
+  TEST_COPIES_ROJO_SYNC, TEST_COPIES_ROJO_SYNC_EVERY_COPY, TEST_COPIES_REF_NEEDS_OPEN_PLACE_TEXT, TEST_COPIES_ROJO_SYNC_FAILED_TEXT, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS,
   TEST_COPIES_HUB_SAVE_TIMEOUT_MS, TEST_COPIES_KEEP_ON_HUB, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS,
   TEST_COPIES_NAME_RESERVE_MS, TEST_COPIES_NEVER_CLOSE_ACTIVE, TEST_COPIES_NEXT_STEP_TEXT, TEST_COPIES_OPEN_FAILED_PLAIN, TEST_COPIES_OPEN_FAILED_TEXT, TEST_COPIES_PLACE_FILE_HUB_ONLY,
   TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES, TEST_COPIES_KEEP_RUNNING_UNLISTED, TEST_COPIES_COUNT_UNTRACKED_PROCESSES,
@@ -48,6 +48,7 @@ import {
   TEST_COPIES_RECENT_OPENINGS, TEST_COPIES_TOOLS_LISTED_POLL_MS, TEST_COPIES_TOOLS_LISTED_WAIT_MS,
   TEST_COPIES_TRIAL_PLACE,
 } from '../../constants/testCopies.js';
+import { refArgs } from '../scripted/gitRefs.js';
 import { noPipelineLog } from '../../core/pipelineLog.js';
 import { isPlayProcess, launchedProcess, parseProcessRole, playTestsOf } from '../launch/processMatch.js';
 import { STUDIO_LAUNCH_WAIT_MS } from '../../constants/launches.js';
@@ -90,7 +91,8 @@ import { BLENDER_NO_MACHINE_TEXT } from '../../constants/blender.js';
  * @property {(targetStudioId: string) => boolean} [isActive]  a playtest is held or a call is running there (playtests + router)
  * @property {() => {targetStudioId: string, since: string, quarantined: boolean}[]} [unresponsive]  the health feature's quarantined Studios
  * @property {(targetStudioId: string) => string} [studioStatus]  the studios feature's status ('idle', 'busy', 'unresponsive', 'quarantined', 'gone'); only idle or busy hub Studios are saved (TEST_COPIES_SAVE_ONLY_STATUSES)
- * @property {(projectId: string, target: string) => Promise<{ok: boolean, error?: string}>} [injectHarness]  open_test_copy harness: true (the scripted feature's injectHarness)
+ * @property {(projectId: string, target: string, from?: string|null) => Promise<{ok: boolean, error?: string}>} [injectHarness]  open_test_copy harness: true (the scripted feature's injectHarness); from: the folder of a ref's code
+ * @property {(projectId: string, at: {ref: string, linkedRefs: Record<string, string>}) => Promise<CodeAt>} [codeAt]  ref: a project's code at a commit (the scripted feature's codeAt)
  * @property {(projectId: string) => string|null} [syncHolder]  the Studio syncing the project now (its Rojo lease), on any machine: saved before a copy too (testCopies.saveSyncHolder)
  * @property {(projectId: string, windows: string[]) => Promise<string|null>} [syncCheck]  why a copy of the project may have old code (the Rojo feature's sync.codeWarning; TEST_COPIES_WARN_STALE_CODE), or null
  * @property {(projectId: string, target: string, placeId: number, timeoutSeconds: number) => Promise<CopySync>} [copySync]  a copy's sync: as it opens
@@ -110,7 +112,8 @@ import { BLENDER_NO_MACHINE_TEXT } from '../../constants/blender.js';
  * @typedef {import('../../core/testCopy.js').TestCopy & {state: 'built'|'starting'|'open'}} ListedCopy
  * @typedef {{machine: string, file: string, target: string|null, pid: number|null, placeId: string|null, project: string|null, projectId?: string|null, purpose: string|null, openedAt: string, opened: boolean, kind?: 'test'|'reference', reference?: string|null, scripted?: boolean, run?: string, ticket?: string}} CopyRecord  ticket: the open_test_copy ticket it was opened for
  *
- * @typedef {{id: string, ready: () => Promise<unknown>|undefined}} CodeFrom  a run's frozen code: what the Rojo feature serves it as, once ready
+ * @typedef {{id: string, ready: () => Promise<unknown>|undefined, code?: import('../scripted/sources.js').CodeInfo, repoDir?: string}} CodeFrom  a run's frozen code, or a ref's: what the Rojo feature serves it as, once ready; code, repoDir: a ref's, as its answer says it, and its folder
+ * @typedef {CodeFrom & {code: import('../scripted/sources.js').CodeInfo, repoDir: string, close: () => Promise<void>}} CodeAt
  *
  * @typedef {object} Room  how a caller inside the gateway waits for room (run_playtest); open_test_copy uses the defaults
  * @property {number} [waitMs]  how long to wait (default TEST_COPIES_ROOM_WAIT_MS; Infinity: until room frees)
@@ -1095,6 +1098,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    *   codeFrom: a run's frozen code, synced into the copy in place of the project's live one
    */
   async function open(args = {}, callCtx = {}) {
+    if (!callCtx.codeFrom && (args.ref != null || args.linked_refs != null)) return openAtRef(args, callCtx);
     const purpose = purposeFrom({ ...args, intent: callCtx.intent ?? callCtx.rawArgs?.intent ?? args.intent });
     // GATEWAY_MODE: the router refuses open_test_copy first; this covers callers inside the gateway (run_playtest).
     const observing = guard.blocked('open_test_copy', { summary: 'Did not make a test copy: observe mode' });
@@ -1153,6 +1157,28 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       if (barred) return barred;
       throw e;
     }
+  }
+
+  /**
+   * Code at a git ref for one copy, for as long as work runs. A mistake in the ref answers before anything is opened or synced.
+   * @template T @param {string} projectId @param {Record<string, *>} args @param {(at: CodeAt) => Promise<T>} work @returns {Promise<T|{ok: false, stage: 'code', error: string, fault: string}>}
+   */
+  async function withCodeAt(projectId, args, work) {
+    const at = refArgs(args);
+    if (!at || 'error' in at) return { ok: false, stage: 'code', error: at?.error ?? 'no ref', fault: 'yours' };
+    if (!deps.codeAt) return { ok: false, stage: 'code', error: 'This gateway has no run_playtest feature to read a ref with.', fault: 'gateway' };
+    /** @type {CodeAt} */
+    let code;
+    try { code = await deps.codeAt(projectId, at); } catch (e) { return { ok: false, stage: 'code', error: errorText(e), fault: /** @type {*} */ (e)?.fault ?? 'gateway' }; }
+    try { return await work(code); } finally { await code.close(); }
+  }
+
+  /** open_test_copy with ref: the same copy, with the code at that commit in place of the project folder's. @param {Record<string, *>} args @param {*} callCtx */
+  async function openAtRef(args, callCtx) {
+    const found = deps.projects.find(args.project);
+    if ('error' in found) return { ok: false, error: found.error, fault: 'yours' };
+    if (args.open === false || (args.place_file != null && String(args.place_file).trim())) return { ok: false, error: TEST_COPIES_REF_NEEDS_OPEN_PLACE_TEXT, fault: 'yours' };
+    return withCodeAt(found.project.id, args, (codeFrom) => open(args, { ...callCtx, codeFrom }));
   }
 
   /**
@@ -1245,7 +1271,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       if (since !== null) staleCode = `${staleCode} ${fill(TEST_COPIES_STALE_SOURCE_TEXT, { placeId, since: clockTime(since) })}`;
     }
     // A project on another machine has its repo there: its commit is not known here. A reference copy holds no project's code.
-    const folder = reference ? null : hubFolder(project);
+    const folder = reference || codeFrom?.code ? null : hubFolder(project);
     const git = folder ? await gitState(folder) : null;
 
     let file = copy.file;
@@ -1319,7 +1345,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
             .catch((/** @type {*} */ e) => ({ ok: false, error: errorText(e) }));
           if (synced.ok) {
             value.rojo_sync = syncedView(synced);
-            value.code = codeFrom ? "the run's frozen code, synced once into the saved place as the copy opened" : `the project's files as Rojo served them at ${clockTime(now())}${git ? ` (${git.commit})` : ''}, synced once into the saved place as the copy opened`;
+            if (codeFrom?.code) value.code_at = codeFrom.code;
+            value.code = codeFrom?.code ? `${codeFrom.code.what}, synced once into the saved place as the copy opened` : codeFrom ? "the run's frozen code, synced once into the saved place as the copy opened" : `the project's files as Rojo served them at ${clockTime(now())}${git ? ` (${git.commit})` : ''}, synced once into the saved place as the copy opened`;
             // The files are in it now: the stale-code warning no longer applies.
             const rest = warnings.filter((w) => w !== staleWarning);
             if (rest.length) value.warning = rest.join(' ');
@@ -1336,7 +1363,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         // harness: true: the PlayTest harness and tests from disk, for a playtest driven by hand.
         if (args.harness === true) {
           value.harness = deps.injectHarness
-            ? await deps.injectHarness(project.id, opened.target_studio_id).catch((/** @type {*} */ e) => ({ ok: false, error: String(e?.message ?? e) }))
+            ? await deps.injectHarness(project.id, opened.target_studio_id, codeFrom?.repoDir ?? null).catch((/** @type {*} */ e) => ({ ok: false, error: String(e?.message ?? e) }))
             : { ok: false, error: 'This gateway has no run_playtest feature to write the harness with.' };
           if (!value.harness.ok) value.warning = [value.warning, `The PlayTest harness was not written in: ${value.harness.error}`].filter(Boolean).join(' ');
         }
@@ -1608,7 +1635,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * (deps.copySync). Only a gateway test copy (open_test_copy or run_playtest; not a reference copy, never any other
    * window), of its own project and place; the Rojo feature checks the place against the project's servePlaceIds.
    * Answers the repo's commit and uncommitted-file count (read as the sync starts) and the seconds taken.
-   * @param {{target_studio_id?: string}} args
+   * ref: the project's code at that commit instead, as open_test_copy's.
+   * @param {{target_studio_id?: string, ref?: string, linked_refs?: Record<string, string>}} args
    */
   async function syncCopy(args) {
     const started = now();
@@ -1621,15 +1649,29 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     if (!deps.copySync) return { ok: false, target_studio_id: target, error: 'This gateway has no Rojo feature to sync with.' };
     const project = projectOf(record);
     if ('error' in project) return { ok: false, target_studio_id: target, error: project.error };
-    const folder = hubFolder(project);
-    const [git, synced] = await Promise.all([
-      folder ? gitState(folder) : Promise.resolve(null),
-      deps.copySync(project.id, target, Number(copy.placeId), TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS).catch((/** @type {*} */ e) => /** @type {CopySync} */ ({ ok: false, error: errorText(e) })),
-    ]);
+    const { copySync } = deps;
+    const sync = (/** @type {string} */ id) => copySync(id, target, Number(copy.placeId), TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS).catch((/** @type {*} */ e) => /** @type {CopySync} */ ({ ok: false, error: errorText(e) }));
+    /** @type {Record<string, *>} what was synced */
+    let of;
+    /** @type {CopySync} */
+    let synced;
+    if (args.ref != null || args.linked_refs != null) {
+      const got = await withCodeAt(project.id, args, async (at) => {
+        try { await at.ready(); } catch (e) { return { code: at.code, synced: /** @type {CopySync} */ ({ ok: false, error: errorText(e) }) }; }
+        return { code: at.code, synced: await sync(at.id) };
+      });
+      if (!('synced' in got)) return { ...got, target_studio_id: target };
+      synced = got.synced;
+      of = { code: got.code.what, code_at: got.code };
+    } else {
+      const folder = hubFolder(project);
+      const [git, done] = await Promise.all([folder ? gitState(folder) : Promise.resolve(null), sync(project.id)]);
+      synced = done;
+      of = { commit: git?.commit ?? null, uncommitted_files: git?.uncommittedFiles ?? null };
+    }
     lastUsed.set(target, now());
     return {
-      ok: synced.ok, target_studio_id: target, project: project.name,
-      commit: git?.commit ?? null, uncommitted_files: git?.uncommittedFiles ?? null,
+      ok: synced.ok, target_studio_id: target, project: project.name, ...of,
       seconds: Math.round((now() - started) / SECOND * TENTHS) / TENTHS,
       ...(synced.ok ? { rojo_sync: syncedView(synced) } : { error: synced.error ?? 'unknown', ...(synced.skipped ? { skipped: true } : {}), ...(synced.refused ? { refused: true } : {}) }),
     };

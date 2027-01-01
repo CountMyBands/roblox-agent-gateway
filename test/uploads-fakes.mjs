@@ -2,6 +2,7 @@
 // fake screening provider, a fake Studio behind the real Router, and a
 // feature built on them. Nothing here reaches Roblox, OpenAI, a Studio or
 // the network.
+import './temp.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

@@ -9,6 +9,7 @@
 // v2: lib/test-copies.js; server.js:2830-2878, 2896-2933, 3037-3047.
 import { createTestCopies } from './copies.js';
 import { reply } from '../launch/index.js';
+import { refSchema } from '../scripted/gitRefs.js';
 import { createModeGuard } from '../launch/observe.js';
 import { TEST_COPIES_FIRST_SWEEP_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_SWEEP_MS } from '../../constants/testCopies.js';
 
@@ -67,6 +68,7 @@ export function createFeature(ctx) {
           wait_seconds: { type: 'number', description: `Seconds to wait for the window to connect, as open_place. With ticket: seconds to wait for that copy (default ${TEST_COPIES_ROOM_WAIT_MS / SECOND}).` },
           ticket: { type: 'string', description: 'Instead of a new copy: the ticket an earlier call answered while every machine was full. Waits for that copy and answers it, or its place in line.' },
           release: { type: 'boolean', description: 'With ticket: give up its place in line.' },
+          ...refSchema("Put a branch, pull request or commit of the project in the copy instead of the project folder's code."),
           harness: { type: 'boolean', description: "Also write the game's PlayTest harness (Server, Client, Runner) and its units and suites from the repo on disk into the copy, as run_playtest does, for a playtest you drive by hand. Default false." },
         },
         additionalProperties: false,
@@ -81,6 +83,7 @@ export function createFeature(ctx) {
         type: 'object',
         properties: {
           target_studio_id: { type: 'string', description: 'Your test copy: opened.target_studio_id from open_test_copy, or a run_playtest copy.' },
+          ...refSchema('Sync a branch, pull request or commit of the project in instead of the repo files on disk.'),
         },
         required: ['target_studio_id'],
         additionalProperties: false,

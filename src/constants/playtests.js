@@ -2179,6 +2179,27 @@ export const PLAYTESTS_SCRIPTED_SOURCE_UNSETTLED_TEXT = 'nothing was tested: the
 export const PLAYTESTS_SCRIPTED_SOURCE_CONFLICT_TEXT = 'nothing was tested: source_dir has conflicts to resolve first: {names}';
 /** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT. */
 export const PLAYTESTS_SCRIPTED_SOURCE_FETCH_TEXT = 'nothing was tested: could not fetch {branch}: {why}';
+/**
+ * What a ref is, in words, when its code is tested or synced into a copy. {ref} at {commit}; {branch} at {main}: the base
+ * branch a branch or pull request is merged with, when that has anything it does not.
+ *
+ * Why: agents on any PC test what they pushed, and a result is only about the exact commits it names.
+ * Applies to: run_playtest, open_test_copy, sync_test_copy
+ */
+export const PLAYTESTS_SCRIPTED_REF_WHAT_TEXT = Object.freeze({ exact: '{ref} at {commit}', merged: '{ref} at {commit}, merged with {branch} at {main}' });
+/** A ref that is no branch name, pull request or commit. Applies to: run_playtest, open_test_copy, sync_test_copy. See PLAYTESTS_SCRIPTED_REF_WHAT_TEXT. */
+export const PLAYTESTS_SCRIPTED_REF_WRONG_TEXT = "'{ref}' is not a branch name, a pull request ('#12') or a commit";
+/** Applies to: run_playtest, open_test_copy, sync_test_copy. See PLAYTESTS_SCRIPTED_REF_WHAT_TEXT. */
+export const PLAYTESTS_SCRIPTED_REF_NOT_THERE_TEXT = "{repo}'s remote has no {ref}: push it first, and name a branch as the remote does, without origin/";
+/** Applies to: run_playtest, open_test_copy, sync_test_copy. See PLAYTESTS_SCRIPTED_REF_WHAT_TEXT. */
+export const PLAYTESTS_SCRIPTED_REF_SHORT_COMMIT_TEXT = 'the hub does not have a commit {ref}: give the whole commit id, so it can be fetched, or refs/heads/{ref} if it is a branch';
+/** Applies to: run_playtest, open_test_copy, sync_test_copy. See PLAYTESTS_SCRIPTED_REF_WHAT_TEXT. */
+export const PLAYTESTS_SCRIPTED_REF_FETCH_TEXT = 'could not fetch {ref} of {repo}: {why}';
+/** Applies to: run_playtest, open_test_copy, sync_test_copy. See PLAYTESTS_SCRIPTED_REF_WHAT_TEXT. */
+export const PLAYTESTS_SCRIPTED_REF_CONFLICT_TEXT = '{ref} conflicts with {branch} in {names}: merge {branch} into it and push, then ask again';
+/** linked_refs names a repo the project's links do not lead to. Applies to: run_playtest, open_test_copy, sync_test_copy. See PLAYTESTS_SCRIPTED_REF_WHAT_TEXT. */
+export const PLAYTESTS_SCRIPTED_REF_LINKED_UNKNOWN_TEXT = 'linked_refs names {names}, which the project does not use. The repos it uses: {repos}';
+
 /** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT; the limit is playtests.scripted.exportsMaxMb. */
 export const PLAYTESTS_SCRIPTED_EXPORTS_FULL_TEXT = "nothing was tested: the frozen code of the runs going now fills the {max} MB set for it ('Disk for frozen test code'). Run again once another run has ended";
 

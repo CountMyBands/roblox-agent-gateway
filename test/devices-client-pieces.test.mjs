@@ -12,6 +12,7 @@ import { createDeviceClient } from '../src/devices/client.js';
 import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_LINK_PIECES_ABANDONED_MS } from '../src/constants/devices.js';
+import { HEALTH_LINK_LINES_KEPT } from '../src/constants/health.js';
 import { tmpDir, waitFor } from './helpers.mjs';
 
 /** The higher route a pairing names (app()'s better). */
@@ -24,11 +25,14 @@ class FakeHubSocket extends EventEmitter {
   nextId = 1;
   /** @type {Map<number, (m: *) => void>} */
   waiting = new Map();
+  /** What its StudioMCP wrote that the app passed on. @type {string[]} */
+  stderr = [];
   constructor() { super(); setImmediate(() => this.emit('open')); }
   /** @param {string} text */
   send(text) {
     const m = JSON.parse(text);
     if (m.type === 'hello') setImmediate(() => this.emit('message', JSON.stringify({ type: 'welcome', machine: m.machine, heartbeatMs: 60_000 })));
+    if (m.type === 'mcp-stderr') this.stderr.push(m.line);
     if (m.type === 'response') { this.waiting.get(m.id)?.(m); this.waiting.delete(m.id); }
   }
   /** One request from the hub; resolves with its result, rejects with its error. @param {string} method @param {*} [params] */
@@ -57,11 +61,11 @@ class NoRoute extends EventEmitter {
  * A paired app connected to a fake hub; clock moves its now(). better: the pairing also names a higher route, which
  * answers only while better.up.
  */
-async function app(t, { better = null, endLeftovers = null } = /** @type {{better?: {up: boolean}|null, endLeftovers?: import('../src/machines/leftoverStudioMcp.js').EndLeftovers|null}} */ ({})) {
+async function app(t, { better = null, endLeftovers = null, writes = [] } = /** @type {{better?: {up: boolean}|null, endLeftovers?: import('../src/machines/leftoverStudioMcp.js').EndLeftovers|null, writes?: string[]}} */ ({})) {
   const dir = tmpDir();
   const script = path.join(dir, 'studio-mcp.mjs');
   const pids = path.join(dir, 'pids.txt');
-  fs.writeFileSync(script, "import fs from 'node:fs';\nfs.appendFileSync(process.argv[2], `${process.pid}\\n`);\nprocess.stdin.on('end', () => process.exit(0));\nprocess.stdin.resume();\nsetInterval(() => {}, 1 << 30);\n", 'utf8');
+  fs.writeFileSync(script, "import fs from 'node:fs';\nfs.appendFileSync(process.argv[2], `${process.pid}\\n`);\nprocess.stdin.on('end', () => process.exit(0));\nprocess.stdin.resume();\nsetInterval(() => {}, 1 << 30);\n" + `process.stderr.write(${JSON.stringify(writes.map((l) => `${l}\n`).join(''))});\n`, 'utf8');
   const secrets = new MemorySecretStore();
   await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ hubUrl: 'http://127.0.0.1:1', machine: 'mac', token: 'x'.repeat(64), ...(better ? { routes: [{ kind: 'tailscale', url: BETTER }] } : {}) }));
   const host = /** @type {*} */ (new FakePlaceHost({ machine: 'mac', os: 'mac', remote: false, clock: new FakeClock() }));
@@ -80,7 +84,7 @@ async function app(t, { better = null, endLeftovers = null } = /** @type {{bette
       return /** @type {*} */ (hub);
     },
     fetch: /** @type {*} */ (async () => { if (!better?.up) throw new Error('nothing there'); return { ok: true }; }),
-    timing: { betterRouteCheckMs: 25 }, endLeftovers,
+    timing: { betterRouteCheckMs: 25 }, endLeftovers, linkSnapshot: async () => ({ memory: { freeMb: 554, totalMb: 32604 } }),
   });
   client.start();
   await waitFor(() => client.state.state === 'connected', 5000, 'the app to connect');
@@ -117,6 +121,18 @@ test('a better route that answers is moved to only once nothing runs over the li
   // The hub gave up on the call (its time limit): the link is idle, and moves at once.
   process({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 7 } });
   await waitFor(() => a.client.state.state === 'connected' && a.client.state.route === 'tailscale', 5000, 'the move');
+});
+
+test('a StudioMCP that crashed inside: the hub is told the crash and its reason, not the noise, and a snapshot has every line', async (t) => {
+  const crash = ["thread 'tokio-rt-worker' (35144) panicked at tokio/src/runtime/io/driver.rs:207:23:", 'unexpected error when polling the I/O driver: Os { code: 1450, kind: Uncategorized, message: "Insufficient system resources exist to complete the requested service." }', 'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace'];
+  const noise = Array.from({ length: HEALTH_LINK_LINES_KEPT }, (_, i) => `WARN ${i} Timed out waiting for tools to become available`);
+  const a = await app(t, { writes: ['WARN before', ...crash, ...noise.slice(crash.length)] });
+  await a.hub.ask('mcp.open', { channel: 1 });
+  await waitFor(() => a.lines.some((l) => l.endsWith(/** @type {string} */ (noise.at(-1)))), 10000, 'its last line');
+  assert.deepEqual(a.hub.stderr, crash);
+  const said = await a.hub.ask('studioMcp.snapshot');
+  assert.deepEqual(said.memory, { freeMb: 554, totalMb: 32604 });
+  assert.deepEqual(said.lines, [...crash, ...noise.slice(crash.length)], 'the newest, oldest first');
 });
 
 test('a StudioMCP open that waited its turn starts nothing once the app has stopped: no process outlives the app', async (t) => {

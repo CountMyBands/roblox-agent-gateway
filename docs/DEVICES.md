@@ -105,7 +105,10 @@ client checks the ones above every 2 minutes and moves up when one answers. The 
 window does not pick on its own: it opens the dashboard on the route the link is using
 (`src/devices/routes.js` is the one route picker) and follows the link when it moves.
 Until the link is up it has no hub address: it says what the link is doing (connecting,
-or why it can't reach the hub), with no timer and no second address. It moves
+or why it can't reach the hub), with no timer and no second address. When the dashboard doesn't
+load (no answer, an HTTP error, or an error for its script or a stylesheet), the window says it is trying
+again, asks the hub every 5 seconds (the hub's own window: every second) and opens the dashboard once it is
+served; `desktop.log` names the reason. A closed window asks nothing. It moves
 switching address only while the window is hidden or not focused. The device port also serves the whole hub
 (dashboard, API, MCP) to paired devices: every request needs the device's token
 (`Authorization: Bearer`, or a `rag_token` cookie), because requests arrive through
@@ -396,6 +399,34 @@ Messages (`src/devices/blenderHost.js` has their shapes): `blender.find`, `blend
 `blender.status`, `blender.read`, `blender.stop`, `blender.drop`, `blender.open`, `blender.step`, `blender.stepAnswer`, `blender.end`, `blender.others`, `blender.install`,
 `blender.removeOld`, `blender.installStatus`. An app without them is skipped, and says it needs an update.
 
+### Agents that fix machines
+
+Most agents can't look inside a machine or change a protected setting. One whose job that is can be given the power to
+(the user, 2026-12-31), by name, and any number of agents can have some:
+
+1. The agent calls `agent_access` with its name, the powers it needs and why. It gets its key at once, which opens nothing yet.
+2. A person answers on the hub's dashboard, **Settings › Agent access**: a switch per power, the machines they count on, **Allow** or **No**.
+3. From then on each request with that key in the header `x-gateway-agent-key` has those powers. A pause or a removal counts at its next call.
+
+| Power | Opens |
+|---|---|
+| Look | `machine_check`: memory, the biggest programs, each Studio, StudioMCP and Blender, disks, the end of the app's log |
+| Fix | `machine_fix`: end a stuck program (`MACHINES_REPAIR_MAY_END`), restart the gateway app |
+| Settings | `settings_update` and `settings_revert` for safety rails too, except `TOOLS_ACCESS_SETTINGS_NEVER` (uploads, screening, permissions, ports and how devices connect, tools turned off, the hub, places agents keep out of) |
+| Commands | `machine_command`: anything, in PowerShell or sh, as the person signed in |
+| Restart PC | `machine_restart`, Windows only |
+
+- The tools behind a power are listed only for an agent that has it. `gateway_restart` stays open to every agent.
+- **Left alone**, whatever an agent was given: a machine whose **Agents may fix it** is off (`machines.agentsMayFix`, which each
+  device's own dashboard can switch), a Studio window a person opened, a PC or app something is being tested on or (for a PC restart)
+  somebody uses, and the hub, which never restarts this way.
+- The work is done by that machine's own app (`src/machines/repairHost.js`: `repair.look`, `repair.end`, `repair.command`,
+  `repair.restartApp`, `repair.restartPc`), so its app must be new enough. A machine that is not connected can't be reached this way.
+- **Written down**: every use, with who, where, what, why and how it went, in `<data>/logs/agent-access.jsonl`, on the same page, in
+  Activity, and in that machine's own app log.
+- The list of agents is in the secret store with only a hash of each key (`src/core/agentAccess.js`). It is a guard, not a wall: an
+  agent that runs on the hub as the person signed in can read what that person can, another agent's key among it.
+
 ### Load
 
 Every 15 seconds the hub reads how busy each machine is (`load.read`: processor and memory, a Mac's memory as macOS
@@ -417,6 +448,11 @@ machines Playtest order has in the same place. Nothing else is held or refused b
 - Data folder: `%APPDATA%\agent-gateway-v3` on Windows, `~/Library/Application Support/agent-gateway-v3`
   on a Mac (`DATA_FOLDER_NAME`, `DEVICES_MAC_DATA_DIR`). Its log is `desktop.log` there; the device link's
   own lines also reach the hub's Activity and `<data>/logs/devices.jsonl` on the hub.
+- When a machine's Studio MCP server stops working, look in `<data>/logs/studio-link.jsonl` on the hub
+  (`DATA_LOGS_STUDIO_LINK_FILE`). It has every connect, restart and crash line of each machine, and a
+  `kind: "snapshot"` line when a server crashed, before each restart and when test copies stop connecting: how full
+  the memory was and who held it, which process held the Studio MCP port, and the server's last lines
+  (`src/machines/linkSnapshot.js`). Of programs that are not Studio, Blender or the gateway it has only the total.
 - Start at login (`app.launchAtLogin`, on by default) keeps the machine reachable after a restart: the hub
   reaches a machine only while its app runs.
 

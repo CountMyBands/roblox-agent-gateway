@@ -5,6 +5,7 @@
 // with the leases that need it. The device link's tunnels, Rojo, the plugin
 // and Studio are fakes (src/features/rojo/fakes.js): nothing real is started
 // or reached.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

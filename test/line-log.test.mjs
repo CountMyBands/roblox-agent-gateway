@@ -1,5 +1,6 @@
 // core/lineLog.js: the one line-log writer. Its sync mode (the rules history, a Rojo server's text log) and its
 // keep-the-newest-lines cap (the Rojo log, which the server's own output appends to as well). A temp folder only.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

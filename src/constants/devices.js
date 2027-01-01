@@ -373,7 +373,8 @@ export const DEVICES_PERMISSIONS_FROM_HUB_TEXT = 'Only the hub gives permissions
  * The settings a paired device's own dashboard may change, for its own machine only.
  *
  * Why: Whoever is at a machine decides its Mode (machines.mode: Off, Developer, Playtest or Both) and how many test copies
- * it runs at once, and whether agents may open Blender there (blender.allowed) and how many slots it takes. They can
+ * it runs at once, and whether agents may open Blender there (blender.allowed) and how many slots it takes, and whether an
+ * agent the user gave access may look into and fix that machine (machines.agentsMayFix). They can
  * stop its playtests, or lower its copies, without going to the hub. They also pick which
  * notifications its app shows them (app.notify.*). Every other setting, and these settings
  * for any other machine, needs devices.canChangeSettings. These need no permission at all.
@@ -389,6 +390,7 @@ export const DEVICES_OWN_MACHINE_SETTINGS = Object.freeze([
   'blender.allowed',
   'blender.slots',
   'blender.cpuPercent',
+  'machines.agentsMayFix',
   'app.notify.approval',
   'app.notify.signIn',
   'app.notify.updating',
