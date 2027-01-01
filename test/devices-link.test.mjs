@@ -12,8 +12,8 @@ import net from 'node:net';
 import path from 'node:path';
 import WebSocket from 'ws';
 import { createReleases } from '../app/releases.js';
-import { VERSION, createGateway } from '../src/core/gateway.js';
-import { createDeviceClient, hubBase } from '../src/devices/client.js';
+import { VERSION } from '../src/core/gateway.js';
+import { hubBase } from '../src/devices/client.js';
 import { lanAddress, resolveDevicePort } from '../src/machines/deviceLink.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
@@ -25,17 +25,20 @@ import {
 } from '../src/constants/devices.js';
 import { MACHINES_DEVICE_LINK_WAITING_MESSAGE } from '../src/constants/machines.js';
 import { fill } from '../src/core/text.js';
+import { closing, createDeviceClient, createGateway } from './closing.mjs';
 import { MOCK, mockMachine, testDeps, tmpDir, waitFor } from './helpers.mjs';
 
 const CODE = '424242';
 // No infoTimeoutMs: the hub's system-info request keeps its default (DEVICES_INFO_TIMEOUT_MS); the tests wait for its
 // answer, and a 1 s limit in real time gave up on a busy machine before the in-process app could answer.
-const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, requestTimeoutMs: 3000 };
+const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 20_000, requestTimeoutMs: 20_000 };
 // The app waits longer than the hub before it gives up on a silent link, so the hub's heartbeat check is the one that acts here.
-const CLIENT_TIMING = { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 };
+const CLIENT_TIMING = { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 5000, missedHeartbeats: 8 };
 // The link's clock on both sides: heartbeats are judged on it, and it moves only when a test moves it, so a busy
 // machine (a pause longer than the 300 ms the beats allow) never drops a link the test did not cut.
 const LINK_CLOCK = new FakeClock();
+/** A dial into a silenced network ends this soon, so the next one can work. */
+const SHORT_DIAL_MS = 400;
 const RESERVED = new Set([4747, 4748, 4750, 4760, 5747, 5760, 34871]);
 
 /** A TCP proxy in front of the device port; blackhole drops every byte both ways. @param {number} target */
@@ -52,21 +55,21 @@ async function proxy(target) {
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = /** @type {*} */ (server.address()).port;
-  return {
+  return closing({
     state, port, base: `http://127.0.0.1:${port}`,
     close: () => new Promise((resolve) => { for (const s of sockets) s.destroy(); server.close(resolve); }),
-  };
+  });
 }
 
 /**
  * A hub (the full gateway with its device port on a free port) with this PC
  * 'win', and a code waiting. mode: GATEWAY_MODE unless given.
- * @param {{mode?: 'observe'|'full'}} [o]
+ * @param {{mode?: 'observe'|'full', shell?: object, timing?: object}} [o] timing: over HEARTBEAT
  */
-async function hub({ mode = 'full', shell = {} } = {}) {
+async function hub({ mode = 'full', shell = {}, timing = {} } = {}) {
   const gw = await createGateway({
     machines: [mockMachine('win')], dataDir: tmpDir(), port: 0, devicePort: 0, mode,
-    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: HEARTBEAT, now: LINK_CLOCK.now } }),
+    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: { ...HEARTBEAT, ...timing }, now: LINK_CLOCK.now } }),
   }, shell);
   await waitFor(() => gw.backends.get('win')?.state === 'connected', 20000, 'the hub machine');
   const base = gw.url.replace(/\/mcp$/, '');
@@ -84,9 +87,9 @@ async function hub({ mode = 'full', shell = {} } = {}) {
 /**
  * The app on the "device": the real client, the mock Studio MCP, a fake place host.
  * formFactor: its laptop-or-desktop probe (default: answers at once, can't tell).
- * @param {string} name @param {{formFactor?: () => Promise<string|null>}} [o]
+ * @param {string} name @param {{formFactor?: () => Promise<string|null>, timing?: object}} [o] timing: over CLIENT_TIMING
  */
-function device(name = 'macbook', { formFactor = async () => null } = {}) {
+function device(name = 'macbook', { formFactor = async () => null, timing = {} } = {}) {
   const secrets = new MemorySecretStore();
   const host = /** @type {*} */ (new FakePlaceHost({ machine: name, os: 'mac', remote: false, clock: new FakeClock() }));
   host.captures = new Map();
@@ -94,7 +97,7 @@ function device(name = 'macbook', { formFactor = async () => null } = {}) {
   host.addProcess({ placeId: 77, commandLine: 'RobloxStudio -placeId 77' }, 30);
   const lines = [];
   const client = createDeviceClient({
-    secrets, placeHost: host, version: '3.0.0-test', hostname: name, platform: 'darwin', timing: CLIENT_TIMING, now: LINK_CLOCK.now, log: (l) => lines.push(l), formFactor,
+    secrets, placeHost: host, version: '3.0.0-test', hostname: name, platform: 'darwin', timing: { ...CLIENT_TIMING, ...timing }, now: LINK_CLOCK.now, log: (l) => lines.push(l), formFactor,
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: `${name}-studio`, MOCK_STUDIOS: JSON.stringify([{ id: 'harbor', name: 'Hollow Game' }]) } },
   });
   return { client, secrets, host, lines };
@@ -132,7 +135,7 @@ const decisions = (gw, constant) => gw.activity.list().filter((e) => e.kind === 
 test('pair, connect, list its Studios, forward a call, use its place host, lose it, get it back, unpair it', async () => {
   const { gw, api } = await hub();
   const net1 = await proxy(gw.devices.listening.port);
-  const d = device();
+  const d = device('macbook', { timing: { connectTimeoutMs: SHORT_DIAL_MS } });
   try {
     // Pairing: through the device port (the proxy stands for the network); the token goes to the secret store only.
     const paired = await d.client.pair({ hubUrl: net1.base, code: CODE });
@@ -453,7 +456,7 @@ test('the Devices map says when a paired machine is down because of its pairing:
 });
 
 test('an app on another protocol is refused with a line that says to update', async () => {
-  const { gw, api } = await hub();
+  const { gw, api } = await hub({ timing: { helloTimeoutMs: 500 } }); // what closes the silent app at the end
   try {
     const { token } = await pairRaw(gw.devices.base);
     const old = raw(gw.devices.url, token);
@@ -665,7 +668,7 @@ test("the first hello says the machine's type even when the probe answers after 
     const paired = await d.client.pair({ hubUrl: gw.devices.base, code: CODE });
     d.client.start();
     // The probe hasn't answered: the app doesn't dial yet, so it never sends a hello without the type.
-    await new Promise((resolve) => setTimeout(resolve, CLIENT_TIMING.connectTimeoutMs));
+    await new Promise((resolve) => setTimeout(resolve, SHORT_DIAL_MS));
     assert.notEqual(gw.backends.get(paired.machine)?.state, 'connected');
     answer('laptop');
     await waitFor(() => gw.backends.get(paired.machine)?.state === 'connected', 15000, 'the machine to come up');

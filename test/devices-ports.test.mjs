@@ -13,15 +13,14 @@ import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
 import { createRulesApplier } from '../src/core/rulesApplied.js';
 import { createDeviceLink } from '../src/machines/deviceLink.js';
-import { createDeviceClient } from '../src/devices/client.js';
-import { startDevice } from '../src/devices/index.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { makeSelfSignedCert } from '../src/tls/hubCert.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_LINK_PATH, DEVICES_PROTOCOL_VERSION } from '../src/constants/devices.js';
+import { closing, createDeviceClient, startDevice } from './closing.mjs';
 import { MOCK, waitFor } from './helpers.mjs';
 
 const RESERVED = new Set([4747, 4748, 4750, 4760, 5747, 5750, 5760, 5761, 5871, 34871]);
-const CLIENT_TIMING = { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400 };
+const CLIENT_TIMING = { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 5000 };
 const STUDIO_MCP = { kind: 'local', command: process.execPath, args: [MOCK], env: {} };
 
 /** A free loopback port, never one a real gateway uses. @returns {Promise<number>} */
@@ -58,7 +57,7 @@ async function fakeHub(port, fields) {
     hellos.push(m);
     ws.send(JSON.stringify({ type: 'welcome', protocol: DEVICES_PROTOCOL_VERSION, hub: { name: 'fake' }, machine: m.machine, heartbeatMs: 60000, routes: [], agents: true, ...fields }));
   }));
-  return { hellos, close: () => new Promise((resolve) => { for (const c of wss.clients) c.terminate(); wss.close(resolve); }) };
+  return closing({ hellos, close: () => new Promise((resolve) => { for (const c of wss.clients) c.terminate(); wss.close(resolve); }) });
 }
 
 /** A secret store holding a pairing with the hub at port. @param {number} port @param {Record<string, *>} [extra] */

@@ -93,7 +93,7 @@ test('a busy plugin port is retried, as a Decision, and closing stops the retry'
   await w.feature.stop();
 });
 
-test('a probe ends when the body is cut off or keeps trickling past the deadline', { timeout: 5000 }, async (t) => {
+test('a probe ends when the body is cut off or keeps trickling past the deadline', { timeout: 60_000 }, async (t) => {
   let cut = true;
   const server = http.createServer((_req, res) => {
     res.write('{');

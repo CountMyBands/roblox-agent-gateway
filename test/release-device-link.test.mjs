@@ -11,8 +11,6 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createGateway } from '../src/core/gateway.js';
-import { createDeviceClient } from '../src/devices/client.js';
 import { createReleaseHost, runBuild } from '../src/devices/releaseHost.js';
 import { buildOverLink, checkReleaseMachine, readReleaseRequest, releaseRequestsFolder, serveReleaseRequest } from '../src/machines/releaseBuild.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
@@ -20,6 +18,7 @@ import { FakePlaceHost, FakeClock } from '../src/machines/placeHostFake.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import { DEVICES_RELEASE_LOGS_FOLDER, DEVICES_RELEASE_METHODS } from '../src/constants/devices.js';
 import { buildRoute, isDevice, macBuilder, prefixLine } from '../scripts/release-lib.mjs';
+import { createDeviceClient, createGateway } from './closing.mjs';
 import { mockMachine, testDeps, tmpDir, waitFor, MOCK } from './helpers.mjs';
 
 const CODE = '626262';
@@ -74,7 +73,7 @@ async function linked({ platform = 'win32', release = true, fail, gate, badHash 
   const dataDir = tmpDir();
   const gw = await createGateway({
     machines: [mockMachine('win')], dataDir, port: 0, devicePort: 0, mode: 'full',
-    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, requestTimeoutMs: 3000 }, now: LINK_CLOCK.now } }),
+    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 20_000, requestTimeoutMs: 20_000 }, now: LINK_CLOCK.now } }),
   });
   const base = gw.url.replace(/\/mcp$/, '');
   const appData = tmpDir();
@@ -87,7 +86,7 @@ async function linked({ platform = 'win32', release = true, fail, gate, badHash 
   const client = createDeviceClient({
     secrets: new MemorySecretStore(), placeHost: /** @type {*} */ (new FakePlaceHost({ machine: 'laptop', os: platform === 'win32' ? 'windows' : 'mac', remote: false, clock: new FakeClock() })),
     version: '3.0.0-test', hostname: 'laptop', platform, log: (l) => lines.push(l), releaseHost: host,
-    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 3000, missedHeartbeats: 8 }, now: LINK_CLOCK.now, // pairing has this long too: a busy PC needs more than a moment
+    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 5000, missedHeartbeats: 8 }, now: LINK_CLOCK.now,
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'laptop-studio' } },
   });
   const close = async () => { await client.stop(); await gw.close(); };

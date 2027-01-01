@@ -63,9 +63,19 @@ export function endLeftoverChildren(file) {
   return said;
 }
 
-/** @param {() => any} check @param {number} [ms] @param {string} [what] */
-export async function waitFor(check, ms = 15000, what = 'condition') {
-  const end = Date.now() + ms;
+/**
+ * How long a wait for something that should happen soon may take on a busy PC (2027-01-01: a check beside a build and
+ * other agents' work had 0.3 GB free and no processor to spare, and waits of 5 to 20 s ran out). The wait ends as soon
+ * as the thing happens, so a quiet PC loses nothing.
+ */
+export const BUSY_PC_MS = 60_000;
+
+/** fetch for a device client: pairing gets BUSY_PC_MS, not the link's own short dial limit. @type {typeof fetch} */
+export const patientFetch = (url, init) => fetch(url, String(url).endsWith('/api/pair') ? { ...init, signal: AbortSignal.timeout(BUSY_PC_MS) } : init);
+
+/** Waits until check() is true, at least BUSY_PC_MS. @param {() => any} check @param {number} [ms] @param {string} [what] */
+export async function waitFor(check, ms = BUSY_PC_MS, what = 'condition') {
+  const end = Date.now() + Math.max(ms, BUSY_PC_MS);
   for (;;) {
     const v = await check();
     if (v) return v;
@@ -125,10 +135,11 @@ export async function startGateway(machines, { values = [], waitConnected = true
   const gw = await createGateway({ machines, dataDir, port: 0, ...(withApps.length ? { devicePort: 0 } : {}), ...(mode ? { mode } : {}), ...(machinesFile ? { machinesFile } : {}), deps: testDeps(deps) });
   /** @type {ReturnType<typeof createDeviceClient>[]} */
   const apps = [];
+  const client = new Client({ name: 'test-agent', version: '1.0.0' });
   try {
     for (const m of withApps) {
       const { studioMcp, placeHost, rojoHost, repairHost } = /** @type {{studioMcp: *, placeHost: *, rojoHost: *, repairHost: *}} */ (APPS.get(m));
-      const app = createDeviceClient({ secrets: new MemorySecretStore(), version: '3.0.0-test', hostname: m.label, platform: m.os === 'windows' ? 'win32' : 'darwin', studioMcp, placeHost, rojoHost, repairHost });
+      const app = createDeviceClient({ secrets: new MemorySecretStore(), version: '3.0.0-test', hostname: m.label, platform: m.os === 'windows' ? 'win32' : 'darwin', fetch: patientFetch, studioMcp, placeHost, rojoHost, repairHost });
       apps.push(app);
       const res = await fetch(`${gw.url.replace(/\/mcp$/, '')}/api/devices/pairing`, { method: 'POST', headers: { 'content-type': 'application/json', [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() }, body: JSON.stringify({ attach: m.id }) });
       const made = await res.json();
@@ -141,14 +152,13 @@ export async function startGateway(machines, { values = [], waitConnected = true
       const expected = machines.filter((m) => m.enabled !== false && !String(m.transport.command).includes('missing'));
       await waitFor(() => expected.every((m) => gw.backends.get(m.id)?.state === 'connected'), 20000, 'machines to connect');
     }
+    await client.connect(new StreamableHTTPClientTransport(new URL(gw.url)));
   } catch (e) {
     // A bad rule value or a machine that never connects must not leave the gateway (and its timers) running.
     await Promise.all(apps.map((a) => a.stop().catch(() => {})));
     await gw.close().catch(() => {});
     throw e;
   }
-  const client = new Client({ name: 'test-agent', version: '1.0.0' });
-  await client.connect(new StreamableHTTPClientTransport(new URL(gw.url)));
   const base = gw.url.replace(/\/mcp$/, '');
   return {
     gw, client, dataDir, base, apps,

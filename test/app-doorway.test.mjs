@@ -13,12 +13,12 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createDoorway, DRAINING_HEADER, UPDATE_HOLD } from '../app/doorway.js';
 import { createDoorwayControl, doorwayConfig, doorwayPorts, findNode, DOORWAY_SOURCE, NODE_ENV_VAR } from '../app/doorwayControl.js';
-import { createGateway } from '../src/core/gateway.js';
 import {
   NETWORK_DOORWAY_HOLD_MS, NETWORK_DOORWAY_HOLD_MS_TEXT, NETWORK_DOORWAY_NEVER_REPLAY_CHANGES_TEXT, NETWORK_DOORWAY_RETRY_MS, NETWORK_DOORWAY_WARM_MS, NETWORK_V3_DEV_PORT,
   NETWORK_DRAINING_HEADER, NETWORK_DRAINING_UPDATE, NETWORK_DOORWAY_UPDATE_HOLD_TEXT, NETWORK_DOORWAY_UPDATE_RETRY_MS, NETWORK_MCP_KEEPALIVE_MS,
 } from '../src/constants/network.js';
 import { TRANSFER_RELAY_PORT, TRANSFER_RELAY_V3_DEV_PORT } from '../src/constants/transfer.js';
+import { createGateway } from './closing.mjs';
 import { mockMachine, sleep, testDeps, tmpDir, waitFor } from './helpers.mjs';
 import { besideByDefault, besidePort } from '../src/core/beside.js';
 
@@ -507,7 +507,7 @@ test('UPDATE_HOLD and DRAINING_HEADER match src/constants/network.js, and the ap
 
 const CALL = { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'run_playtest', arguments: { intent: 'x' } } };
 
-test('a call the gateway holds for an update is held past holdMs while the gateway says so, then delivered once; a JSON answer goes out as JSON', { timeout: 20_000 }, async () => {
+test('a call the gateway holds for an update is held past holdMs while the gateway says so, then delivered once; a JSON answer goes out as JSON', { timeout: 60_000 }, async () => {
   let holding = true;
   await withDoorway({ holdMs: 300 }, async ({ origin, upstreamPort, lines, doorway }) => {
     const gw = await fakeGateway(upstreamPort, {
@@ -533,7 +533,7 @@ test('a call the gateway holds for an update is held past holdMs while the gatew
   });
 });
 
-test('a held call whose client takes a stream gets one at once that keeps talking, then the answer on it; the unreachable deadline starts at the last update answer', { timeout: 20_000 }, async () => {
+test('a held call whose client takes a stream gets one at once that keeps talking, then the answer on it; the unreachable deadline starts at the last update answer', { timeout: 60_000 }, async () => {
   let phase = 'update';
   /** @type {() => void} */
   let portClosed = () => {};
@@ -581,7 +581,7 @@ test('a held call whose client takes a stream gets one at once that keeps talkin
   });
 });
 
-test('a held call whose gateway never comes back ends with the hold text as an event on its stream', { timeout: 20_000 }, async () => {
+test('a held call whose gateway never comes back ends with the hold text as an event on its stream', { timeout: 60_000 }, async () => {
   let closing = false;
   /** @type {() => void} */
   let portClosed = () => {};
