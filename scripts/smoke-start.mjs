@@ -1,4 +1,4 @@
-// Starts a packed build's gateway beside the live one and asks it for /api/status, so
+// Starts a packed build's gateway beside the live one and asks it for /api/status and the dashboard, so
 // npm run update never swaps in a build that cannot start (2026-12-06: a pack missing
 // most of its modules stopped on an error box at start and the gateway was down 3 minutes).
 //
@@ -15,6 +15,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { dashboardProblem } from './dashboard-check.mjs';
 
 const asar = process.argv[2];
 const liveRules = process.argv[3];
@@ -44,6 +45,8 @@ try {
   if (!res.ok) fail(`/api/status answered ${res.status}`);
   const status = await res.json();
   if (status?.mode !== 'observe') fail(`/api/status gave no gateway status (${JSON.stringify(status).slice(0, 120)})`);
+  const noDashboard = await dashboardProblem(`http://127.0.0.1:${port}`);
+  if (noDashboard) fail(`the dashboard does not load: ${noDashboard}`);
   console.log(`SMOKE OK ${version}`);
 } catch (error) {
   fail(error instanceof Error ? `${error.code ? `${error.code}: ` : ''}${error.message}` : error);
