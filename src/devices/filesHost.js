@@ -9,7 +9,10 @@
 //   files.begin {path | result, size, overwrite, folders}   {upload}; result: a name in this app's results folder instead
 //   files.put {upload, index, data}         one piece, into a file beside the one it will be
 //   files.finish {upload, sha256}           {path, size}: checked, then put in its place
-//   files.drop {upload}                     gives it up
+//   files.drop {upload | piece}             gives it up
+//   files.search {path, query}              {found, total, saved}: what is in a saved place or model file (src/places)
+//   files.take {path, paths}                {piece, size, roots, count, emptied, leftOut, saved}: instances of it as a model
+//   files.piece {piece, offset}             {data}: one piece (base64) of that model, kept until files.drop
 //   files.tidy {folder, days}               {deleted}: saved results older than that
 //
 // The app opens a path only when a call that one of its agents is making right now names it, or a folder above it
@@ -25,6 +28,7 @@ import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { safeRelative } from './blenderHost.js';
 import { errorText } from '../core/text.js';
+import { searchPlace, takeFromPlace } from '../places/index.js';
 import {
   DEVICES_FILES_ANSWER_HOLD_MS, DEVICES_FILES_MAC_WAITS_TEXT, DEVICES_FILES_RESULTS_FOLDER, DEVICES_FILES_WORKER_IDLE_MS, DEVICES_LINK_CHUNK_BYTES,
   DEVICES_LINK_PIECES_ABANDONED_MS,
@@ -92,6 +96,8 @@ export function createFilesHost({ dataDir, threads = createFilesThreads(), platf
   const uploads = new Map();
   /** @type {Map<string, {answer: Promise<*>, at: number}>} requests that were answered "still waiting", by their ask */
   const asks = new Map();
+  /** @type {Map<string, {bytes: Buffer, last: number}>} models taken out of a saved place, until the hub has them */
+  const pieces = new Map();
 
   /** @param {string} work @param {*} params */
   const run = async (work, params) => {
@@ -112,6 +118,7 @@ export function createFilesHost({ dataDir, threads = createFilesThreads(), platf
     const before = now() - DEVICES_LINK_PIECES_ABANDONED_MS;
     for (const [id, u] of uploads) if (u.last < before) void giveUp(id);
     for (const [ask, a] of asks) if (a.at < before) asks.delete(ask);
+    for (const [id, p] of pieces) if (p.last < before) pieces.delete(id);
   }
 
   /**
@@ -180,6 +187,31 @@ export function createFilesHost({ dataDir, threads = createFilesThreads(), platf
     } catch (e) { await giveUp(id); throw e; }
   }
 
+  /** The real path of a file a request names, when the app may open it. @param {*} given */
+  async function placeAt(given) {
+    const { path: at, kind } = await run('stat', { path: String(given ?? '') });
+    if (kind !== 'file') throw new Error(kind === 'none' ? `No file at '${given}'.` : `'${given}' is not a file.`);
+    return at;
+  }
+
+  /** @param {*} p */
+  async function searchIn(p) {
+    const q = p.query ?? {};
+    const text = (/** @type {*} */ v) => (v === undefined || v === null ? undefined : String(v));
+    const out = await searchPlace(await placeAt(p.path), { under: text(q.under), name: text(q.name), className: text(q.className), tag: text(q.tag), limit: int(q.limit, 'a number of rows'), offset: int(q.offset ?? 0, 'an offset') });
+    if (JSON.stringify(out).length > chunkBytes) throw new Error('That is too much for one answer. Ask for fewer rows.');
+    return out;
+  }
+
+  /** @param {*} p */
+  async function take(p) {
+    if (!Array.isArray(p.paths) || !p.paths.length) throw new Error('no instances named');
+    const { bytes, ...about } = await takeFromPlace(await placeAt(p.path), p.paths.map(String));
+    const id = crypto.randomBytes(ID_BYTES).toString('hex');
+    pieces.set(id, { bytes, last: now() });
+    return { piece: id, size: bytes.length, ...about };
+  }
+
   return {
     /** What the hub may ask, by method (client.js METHODS). @type {Record<string, (p: *) => Promise<*>>} */
     methods: {
@@ -189,7 +221,16 @@ export function createFilesHost({ dataDir, threads = createFilesThreads(), platf
       'files.begin': held(begin),
       'files.put': held(put),
       'files.finish': held(finish),
-      'files.drop': async (p) => { await giveUp(String(p.upload ?? '')); return {}; },
+      'files.drop': async (p) => { if (p.piece !== undefined) pieces.delete(String(p.piece)); else await giveUp(String(p.upload ?? '')); return {}; },
+      'files.search': held(searchIn),
+      'files.take': held(take),
+      'files.piece': async (p) => {
+        const piece = pieces.get(String(p.piece ?? ''));
+        if (!piece) throw new Error('no such piece: it was given up');
+        piece.last = now();
+        const at = int(p.offset, 'an offset');
+        return { data: piece.bytes.subarray(at, at + chunkBytes).toString('base64') };
+      },
       'files.tidy': held((p) => run('tidy', { folder: safeRelative(p.folder), days: int(p.days, 'a number of days') })),
     },
     /**
@@ -209,6 +250,7 @@ export function createFilesHost({ dataDir, threads = createFilesThreads(), platf
     close() {
       for (const u of uploads.values()) { try { fs.rmSync(u.partFile, { force: true }); } catch { /* the disk is away */ } }
       uploads.clear();
+      pieces.clear();
       threads.close();
     },
   };

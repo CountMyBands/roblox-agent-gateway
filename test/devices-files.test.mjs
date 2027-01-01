@@ -16,6 +16,8 @@ import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import { createFilesHost, pathsIn } from '../src/devices/filesHost.js';
 import { DEVICES_LINK_PIECES_ABANDONED_MS } from '../src/constants/devices.js';
 import { MOCK, mockMachine, testDeps, textOf, tmpDir, waitFor } from './helpers.mjs';
+import { writePlace } from './placeFixture.mjs';
+import { searchPlace, takeFromPlace } from '../src/places/index.js';
 
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const call = (args) => ({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'save_image', arguments: args } });
@@ -125,6 +127,42 @@ test('results: saved in the app\'s own results folder without a call, opened aga
     await f.m('stat', { path: saved.path });
     await waitFor(() => fs.readdirSync(path.dirname(saved.path)).length === 1, 5000, 'the abandoned part-file to go');
     await assert.rejects(f.m('finish', { upload, sha256: '' }), /no such upload/);
+  } finally { f.host.close(); }
+});
+
+test('a saved place is searched and taken from here: only a file a running call names, and the piece goes over in parts', async () => {
+  let at = 1_000_000;
+  const f = fixture({ chunkBytes: 400, now: () => at });
+  try {
+    const town = path.join(f.art, 'Town.rbxl');
+    fs.writeFileSync(town, writePlace());
+    const ask = (limit) => f.m('search', { path: town, query: { className: 'Part', limit } });
+    await assert.rejects(ask(1), /not in what a running call/);
+    await assert.rejects(f.m('take', { path: town, paths: ['game.Workspace.House'] }), /not in what a running call/);
+    const over = f.host.calling(call({ file_path: town }));
+    assert.deepEqual(await ask(2), await searchPlace(town, { className: 'Part', limit: 2 }));
+    await assert.rejects(f.m('search', { path: town, query: { name: '*', limit: 50 } }), /fewer rows/);
+    await assert.rejects(f.m('search', { path: path.join(f.art, 'Gone.rbxl'), query: { limit: 1 } }), /not in what a running call/);
+    await assert.rejects(f.m('take', { path: town, paths: ['game.Workspace.Nope'] }), /Nope/);
+    const own = await takeFromPlace(town, ['game.Workspace.House']);
+    const { piece, size, ...about } = await f.m('take', { path: town, paths: ['game.Workspace.House'] });
+    const { bytes, ...same } = own;
+    assert.deepEqual(about, same);
+    over();
+    // The piece is in the app now: the call it was for may fetch the rest of it.
+    const parts = [];
+    for (let got = 0; got < size;) { const b = Buffer.from((await f.m('piece', { piece, offset: got })).data, 'base64'); parts.push(b); got += b.length; }
+    assert.ok(parts.length > 1);
+    assert.ok(Buffer.concat(parts).equals(bytes));
+    await f.m('drop', { piece });
+    await assert.rejects(f.m('piece', { piece, offset: 0 }), /given up/);
+    // One the hub never fetched goes when the next request comes.
+    const again = f.host.calling(call({ file_path: town }));
+    const left = await f.m('take', { path: town, paths: ['game.Workspace.House'] });
+    at += DEVICES_LINK_PIECES_ABANDONED_MS + 1;
+    await f.m('stat', { path: town });
+    await assert.rejects(f.m('piece', { piece: left.piece, offset: 0 }), /given up/);
+    again();
   } finally { f.host.close(); }
 });
 
