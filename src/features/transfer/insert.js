@@ -2,7 +2,8 @@
 // insert_instance's file check: a plain absolute path to a .rbxm/.rbxmx file
 // that really starts with <roblox, inside a folder the
 // transfer.insert.allowedFolders rule lists (resolved through links), and no
-// bigger than TRANSFER_INSERT_MAX_MB. Each refusal is a Decision naming its
+// bigger than TRANSFER_INSERT_MAX_MB. A place file that is only looked into (place: true) is checked the same way but
+// not read here: src/places streams it, whatever its size. Each refusal is a Decision naming its
 // rule or constant; a file that is simply missing or unreadable is a plain error.
 // v2: server.js insertInstanceLimits(), readInsertFile().
 import fs from 'node:fs';
@@ -12,7 +13,7 @@ import { RuleRefusal } from '../../rules/decision.js';
 import { errorText } from '../../machines/backend.js';
 import {
   TRANSFER_INSERT_EXAMPLE_PATH, TRANSFER_INSERT_EXTENSIONS, TRANSFER_INSERT_HEAD_BYTES, TRANSFER_INSERT_MAGIC, TRANSFER_INSERT_MAX_MB,
-  TRANSFER_INSERT_STRICT_PATHS,
+  TRANSFER_INSERT_STRICT_PATHS, TRANSFER_PLACE_EXTENSIONS,
 } from '../../constants/transfer.js';
 
 const BYTES_PER_MB = 1024 * 1024; // not-a-rule: unit conversion
@@ -46,22 +47,23 @@ export const insertFolders = (rules) => /** @type {string[]} */ (rules.get('tran
 /**
  * Checks a model file path and reads it.
  * @param {*} rawPath
- * @param {{rules: Registry, activity: Activity, read?: boolean, studio?: string}} o
+ * @param {{rules: Registry, activity: Activity, read?: boolean, studio?: string, place?: boolean, tool?: string}} o
  * @returns {{error: string} | {file: string, size: number, bytes?: Buffer}}
  */
-export function readInsertFile(rawPath, { rules, activity, read = true, studio }) {
+export function readInsertFile(rawPath, { rules, activity, read = true, studio, place = false, tool = 'insert_instance' }) {
   const given = String(rawPath ?? '').trim();
-  if (!given) return { error: 'insert_instance requires file_path: the absolute path of a .rbxm or .rbxmx file on the hub.' };
+  if (!given) return { error: `${tool} requires file_path: the absolute path of a ${place ? '.rbxl or .rbxm' : '.rbxm or .rbxmx'} file on the hub.` };
   const machine = studio?.includes(':') ? studio.slice(0, studio.indexOf(':')) : undefined;
   /** @param {import('../../rules/decision.js').DecisionInit} init @returns {never} */
   const refuse = (init) => { throw new RuleRefusal(activity.decide({ ...init, studio, machine })); };
 
   if (TRANSFER_INSERT_STRICT_PATHS && (!path.isAbsolute(given) || given.split(/[\\/]+/).includes('..'))) {
-    refuse({ constant: 'transfer.TRANSFER_INSERT_STRICT_PATHS', action: 'refuse', summary: `Refused insert_instance: '${given}' is not a plain absolute path`, detail: { path: given, example: TRANSFER_INSERT_EXAMPLE_PATH } });
+    refuse({ constant: 'transfer.TRANSFER_INSERT_STRICT_PATHS', action: 'refuse', summary: `Refused ${tool}: '${given}' is not a plain absolute path`, detail: { path: given, example: TRANSFER_INSERT_EXAMPLE_PATH } });
   }
   const ext = path.extname(given).toLowerCase();
-  if (!TRANSFER_INSERT_EXTENSIONS.includes(ext)) {
-    refuse({ constant: 'transfer.TRANSFER_INSERT_MODEL_FILES_ONLY', action: 'refuse', summary: `Refused insert_instance: '${given}' is not a model file`, detail: { path: given, problem: `has ${ext ? `the extension '${ext}'` : 'no extension'}` } });
+  const problem = `has ${ext ? `the extension '${ext}'` : 'no extension'}`;
+  if (place ? !TRANSFER_PLACE_EXTENSIONS.includes(ext) : !TRANSFER_INSERT_EXTENSIONS.includes(ext)) {
+    refuse({ constant: place ? 'transfer.TRANSFER_PLACE_EXTENSIONS' : 'transfer.TRANSFER_INSERT_MODEL_FILES_ONLY', action: 'refuse', summary: `Refused ${tool}: '${given}' is not a ${place ? 'binary place or model' : 'model'} file`, detail: { path: given, problem } });
   }
   let real;
   try { real = fs.realpathSync.native(given); } catch { return { error: `No file at '${given}' on the hub.` }; }
@@ -72,12 +74,13 @@ export function readInsertFile(rawPath, { rules, activity, read = true, studio }
     return isInside(base, real);
   });
   if (!inside) {
-    refuse({ rule: 'transfer.insert.allowedFolders', action: 'refuse', summary: `Refused insert_instance: '${given}' is outside the allowed folders`, detail: { path: given, folders: folders.join(', ') || '(none)' } });
+    refuse({ rule: 'transfer.insert.allowedFolders', action: 'refuse', summary: `Refused ${tool}: '${given}' is outside the allowed folders`, detail: { path: given, folders: folders.join(', ') || '(none)' } });
   }
   let stat;
   try { stat = fs.statSync(real); } catch { return { error: `No file at '${given}' on the hub.` }; }
   if (!stat.isFile()) return { error: `'${given}' is not a file.` };
   if (stat.size === 0) return { error: `'${given}' is empty.` };
+  if (place) return { file: real, size: stat.size };
   const maxBytes = insertMaxBytes();
   if (stat.size > maxBytes) {
     refuse({ constant: 'transfer.TRANSFER_INSERT_MAX_MB', action: 'refuse', summary: `Refused insert_instance: '${given}' is ${stat.size} bytes`, detail: { path: given, bytes: stat.size, maxBytes } });

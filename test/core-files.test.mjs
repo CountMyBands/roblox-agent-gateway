@@ -1,4 +1,5 @@
 // One way to write a data file whole (src/core/files.js): the stores share it instead of each renaming by hand.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

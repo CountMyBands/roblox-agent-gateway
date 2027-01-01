@@ -1,6 +1,7 @@
 // build/installer.nsh: the Windows uninstaller quits the app with --quit
 // (doorway included) before electron-builder's stock "close the running app"
 // check. Read-only: nothing here builds or runs an installer.
+import './temp.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

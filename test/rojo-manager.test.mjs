@@ -2,6 +2,7 @@
 // never ROJO_MANAGER_PORT), the plugin install, the server probe and its
 // MessagePack decoder (against a local test server on a free port), and the
 // feature's start/stop. No Rojo is started and no Studio touched.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

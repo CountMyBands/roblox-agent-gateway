@@ -25,10 +25,11 @@ export function causeOf(record) {
 }
 
 /**
- * @param {{activity: Activity, now?: () => number, label?: (machine: string) => string, mcpProblem?: (machine: string) => string|null}} o
+ * @param {{activity: Activity, now?: () => number, label?: (machine: string) => string, mcpProblem?: (machine: string) => string|null, onRaised?: (machine: string) => void}} o
+ *   onRaised: told once as the alert goes up (the Studio link log takes a snapshot of that machine)
  *   mcpProblem: the MCP-setting watch's sentence while Studio's MCP server is off there (the likelier cause)
  */
-export function createCopyStreaks({ activity, now = Date.now, label = (m) => m, mcpProblem = () => null }) {
+export function createCopyStreaks({ activity, now = Date.now, label = (m) => m, mcpProblem = () => null, onRaised = () => {} }) {
   /** @type {Map<string, Streak>} */
   const streaks = new Map();
 
@@ -60,6 +61,7 @@ export function createCopyStreaks({ activity, now = Date.now, label = (m) => m, 
         agentText: `${text}. Likely cause: ${causeNow(machine, s)}. Do not open more copies there until a person fixes it; report the tests as untested.`,
         detail: { fails: s.fails, launches: s.keys },
       });
+      onRaised(machine);
     }
   }
 

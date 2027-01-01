@@ -6,6 +6,7 @@
 //   const b = await openBrowser();            // null when Chrome is not installed
 //   await b.goto(url); await b.waitFor('document.querySelector("#view").childElementCount > 0');
 //   await b.eval('document.title'); await b.shot('out.png'); b.errors; await b.close();
+import './temp.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

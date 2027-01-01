@@ -34,12 +34,15 @@ import { DATA_DEVICE_ROUTES_FILE, DATA_LOGS_DEVICES_FILE, DATA_LOGS_DEVICES_MAX_
 import { Backend } from '../machines/backend.js';
 import { createStudioMcpResolver } from '../machines/studioMcpPath.js';
 import { createEndLeftovers } from '../machines/leftoverStudioMcp.js';
+import { createLinkLog } from '../machines/linkLog.js';
+import { createLinkSnapshot } from '../machines/linkSnapshot.js';
 import { Router, machineBasics } from './router.js';
 import { startServer } from './server.js';
 import { stopStep } from './stopStep.js';
 import { apiRouter } from './api.js';
 import { signInShown } from './tray.js';
 import { createAuth, loadAdminToken } from './auth.js';
+import { createAgentAccess } from './agentAccess.js';
 import { createMachineRegistry, deviceTransport, migrateToAppLink, toAppLink } from '../machines/registry.js';
 import { formerIdsOf } from '../machines/machineId.js';
 import { createPairing } from '../machines/pairing.js';
@@ -75,6 +78,7 @@ import { createFeature as createProblems } from '../features/problems/index.js';
 import { createProblemStore } from '../features/problems/store.js';
 import { createFeature as createDeviceTools } from '../features/devices/index.js';
 import { createFeature as createSettingsTools } from '../features/settings/index.js';
+import { createFeature as createAgentTools } from '../features/agentAccess/index.js';
 import { createSettings } from './settings.js';
 import { createProcessListCache, osOf, realPlaceHosts, studioLogPlaceReader, studioProcessLister } from '../machines/placeHost.js';
 import { MACHINES_NAME_PATTERN } from '../constants/machines.js';
@@ -98,7 +102,7 @@ import { APP_UPDATE_NAMES_SYNCS_IN_PLAY, APP_UPDATE_SYNCS_IN_PLAY_EVERY_MS } fro
  * @property {() => number} [now]
  * @property {{find: (project: string) => {project: {id: string, name: string, projectPath: string}}|{error: string}, list?: () => {id: string}[]}} [projects]
  *   the projects open_test_copy and run_playtest find; default: the Rojo feature's (rojo.projects)
- * @property {Partial<Record<'studios'|'playtests'|'signIn'|'launch'|'rojo'|'testCopies'|'uploads'|'transfer'|'images'|'devices'|'scripted'|'status', Record<string, *>>>} [features]  per-feature deps, merged last
+ * @property {Partial<Record<'studios'|'playtests'|'signIn'|'launch'|'rojo'|'testCopies'|'uploads'|'transfer'|'images'|'devices'|'scripted'|'status'|'agentAccess', Record<string, *>>>} [features]  per-feature deps, merged last
  * @property {{start?: (b: Backend) => void, randomCode?: () => string, now?: () => number}} [addMachines]
  *   Add a machine (machines/registry.js, pairing.js): start connects a new machine (default Backend.start; tests pass a no-op);
  *   randomCode, now: tests' known pairing code and clock
@@ -152,9 +156,18 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const rojoSyncLog = createActivityLog({ dataDir, file: DATA_LOGS_ROJO_SYNC_FILE, match: isRojoEntry, maxBytes: DATA_LOGS_ROJO_SYNC_MAX_BYTES });
   // Paired machines' links (every 'device'/'app-error' line and devices.* Decision): <data>/logs/devices.jsonl (DATA_LOGS_DEVICES_FILE).
   const deviceLog = createActivityLog({ dataDir, file: DATA_LOGS_DEVICES_FILE, match: isDeviceEntry, maxBytes: DATA_LOGS_DEVICES_MAX_BYTES });
+  // Each machine's Studio MCP server, and a snapshot of the machine when one stops working: <data>/logs/studio-link.jsonl (DATA_LOGS_STUDIO_LINK_FILE).
+  /** @type {((machine: string) => *[])|null} how busy a machine was lately: filled in below, once deviceLoad exists */
+  let loadsRef = null;
+  /** @type {import('../machines/deviceLink.js').DeviceLink|null} */
+  let devicesRef = null;
+  const linkLog = createLinkLog({
+    dataDir, local: deps.run ? createLinkSnapshot({ run: deps.run }) : null,
+    devices: () => devicesRef, loads: (machine) => loadsRef?.(machine) ?? [], ...(deps.now ? { now: deps.now } : {}),
+  });
   // Problems with the gateway itself (Activity's Problems): what agents report, and every event marked serious.
   const problemStore = createProblemStore({ dataDir, ...(deps.now ? { now: deps.now } : {}) });
-  const activity = new Activity(rules, { history: createCallHistory({ dataDir }), logs: [rojoSyncLog, deviceLog, problemStore] });
+  const activity = new Activity(rules, { history: createCallHistory({ dataDir }), logs: [rojoSyncLog, deviceLog, linkLog, problemStore] });
   if (problemStore.error) activity.event({ type: 'problems', message: problemStore.error.message, serious: problemStore.error.serious });
   const cacheDir = path.join(dataDir, 'cache');
   // Test copies' and run_playtest's measured steps (hub saves, downloads, slot holders, Play starts): <data>/logs/playtest-pipeline.jsonl (DATA_LOGS_PLAYTEST_PIPELINE_FILE).
@@ -246,6 +259,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     updateChanged: () => machinesChangedRef?.(),
   });
 
+  devicesRef = devices;
+
   const pattern = new RegExp(MACHINES_NAME_PATTERN);
   const seen = new Set();
   /** @type {Backend[]} */
@@ -258,7 +273,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       continue;
     }
     // A local machine follows Studio updates; with a real runner the roblox-studio: registry key is read too (MACHINES_FOLLOW_STUDIO_UPDATES).
-    backends.push(new Backend(m, { rules, activity, cacheDir, clientVersion: VERSION, deviceLink: devices, ...(deps.run ? { studioMcp: createStudioMcpResolver({ run: deps.run }), endLeftovers: createEndLeftovers({ run: deps.run }) } : {}) }));
+    backends.push(new Backend(m, { rules, activity, cacheDir, clientVersion: VERSION, deviceLink: devices, snapshot: linkLog.snapshot, ...(deps.run ? { studioMcp: createStudioMcpResolver({ run: deps.run }), endLeftovers: createEndLeftovers({ run: deps.run }) } : {}) }));
   }
   const router = new Router({ rules, activity, backends, ...(mode ? { mode } : {}) });
   routerRef = router;
@@ -314,6 +329,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     ...ctx,
     deps: {
       ...shared, placeHost, signIn: signIn.watch,
+      // TEST_COPIES_NOT_CONNECTING_AFTER: what that machine looks like, for the Studio link log.
+      onCopiesNotConnecting: (machine) => { const b = router.backends.get(machine); if (b) void linkLog.snapshot(b, 'its test copies are not connecting', b.stderrLines.lines()); },
       placeOf: (fullId) => S.place(fullId)?.place?.placeId ?? null,
       // Restart's last resort: the place or file the window's own Studio process shows (command line, or its Studio
       // log for one opened from the Start Page), when Studio can't be asked (no execute_luau) or the name says nothing.
@@ -453,7 +470,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       // TEST_COPIES_ROJO_SYNC: the project's files synced once into each copy as it opens (a guest beside the holder).
       copySync: (/** @type {string} */ projectId, /** @type {string} */ target, /** @type {number} */ placeId, /** @type {number} */ timeoutSeconds) => rojo.copySync(projectId, target, placeId, timeoutSeconds),
       // open_test_copy harness: true: run_playtest's harness injection (scripted is made below; read at call time).
-      injectHarness: (/** @type {string} */ projectId, /** @type {string} */ target) => scripted.injectHarness(projectId, target),
+      injectHarness: (/** @type {string} */ projectId, /** @type {string} */ target, /** @type {string|null} */ from = null) => scripted.injectHarness(projectId, target, from),
+      // open_test_copy and sync_test_copy ref: the project's code at a commit, frozen and served as a run's is.
+      codeAt: (/** @type {string} */ projectId, /** @type {{ref: string, linkedRefs: Record<string, string>}} */ at) => scripted.codeAt(projectId, at),
       unresponsive: () => S.healthSummary().filter((h) => h.quarantined).map((h) => ({ targetStudioId: h.targetStudioId, since: h.since, quarantined: true })),
       ...fd.testCopies,
     },
@@ -548,6 +567,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
 
   // How busy each machine is, for Devices' Overloaded and where a Blender job goes.
   const deviceLoad = createDeviceLoad({ rules, router, ...(deps.now ? { now: deps.now } : {}), deps: { devices, ...fd.deviceLoad } });
+  loadsRef = deviceLoad.recentOf;
 
   // run_blender: Blender jobs on the machines that may open it, in test copies' own line for room.
   const blender = createBlender({
@@ -674,13 +694,31 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     changed: () => scripted.machinesChanged(),
   });
 
+  // Agents a person gave more powers (agentAccess.js), and the tools those open: looking into a machine and fixing it.
+  const access = createAgentAccess({ secrets, activity, machines: () => [...router.backends.keys()], dataDir, ...(deps.now ? { now: deps.now } : {}) });
+  const agentTools = createAgentTools({
+    ...ctx,
+    deps: {
+      access, devices, ...(deps.run ? { run: deps.run } : {}),
+      windows: async (machine) => (await Promise.all(S.snapshot().filter((s) => s.machine === machine).map(async (s) => {
+        const id = s.target_studio_id;
+        const p = await S.processOf(id).catch(() => null);
+        return p && 'pid' in p ? [{ id, pid: p.pid, byGateway: Boolean(testCopies.copies.testCopyOf(id)) || L.launcher.openedAs(id)?.launched === true }] : [];
+      }))).flat(),
+      runningOn: (machine) => testsOnRef?.(machine) ?? [],
+      inUse: (machine) => { const load = deviceLoad.loadOf(machine); return load ? load.inUse : 'the gateway can\'t tell whether someone uses it'; },
+      personAt: (machine) => deviceLoad.personAt(machine),
+      ...fd.agentAccess,
+    },
+  });
+
   // Settings, one service for the dashboard's /api/settings and the settings_* tools (applyRules is set below, before any call).
-  const settings = createSettings({ rules, store, activity, machines: () => [...router.backends.keys()], onRulesChanged: () => { void applyRules(); }, registry: () => machineRegistryRef, machineOf: (m) => router.backends.get(m)?.machine ?? null,
+  const settings = createSettings({ rules, store, activity, machines: () => [...router.backends.keys()], onRulesChanged: () => { void applyRules(); }, registry: () => machineRegistryRef, access, machineOf: (m) => router.backends.get(m)?.machine ?? null,
     osOf: (m) => { const b = router.backends.get(m); return b ? osOf(b.machine, rules, b.remote) : null; } });
   /** The machines registry, built below (machine_rename reads it once it exists). @type {*} */
   let machineRegistryRef = null;
   const settingsTools = createSettingsTools({ settings: () => settings, machines: () => [...router.backends.keys()], exampleMachine: () => String(router.hubName?.() ?? router.hub?.() ?? 'machine'), renamer: () => /** @type {*} */ (machineRegistryRef) });
-  const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, deviceTools, scripted, blender, deviceLoad, status, deviceHealth, settingsTools];
+  const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, deviceTools, scripted, blender, deviceLoad, status, deviceHealth, settingsTools, agentTools];
   router.use({
     tools: features.flatMap((f) => /** @type {*} */ (f.tools)),
     hooks: {
@@ -716,7 +754,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const auth = createAuth({ secrets, adminToken, machines: () => [...router.backends.keys()], renamed: (n) => router.resolveMachine(n, { any: true })?.id ?? null });
   // Add a machine: a device paired by code (a new machine, or the app of one already listed).
   const am = deps.addMachines ?? {};
-  machineRegistryRef = createMachineRegistry({ router, rules, activity, cacheDir, clientVersion: VERSION, file: machinesFile, deviceLink: devices, store, ...(am.start ? { start: am.start } : {}) });
+  machineRegistryRef = createMachineRegistry({ router, rules, activity, cacheDir, clientVersion: VERSION, file: machinesFile, deviceLink: devices, snapshot: linkLog.snapshot, store, ...(am.start ? { start: am.start } : {}) });
   const machineRegistry = machineRegistryRef;
   const adding = {
     registry: machineRegistry,
@@ -750,7 +788,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   let listening = null;
   const applyRules = createRulesApplier({ rules, activity, backends: () => router.backends.values(), devices, rojo, playtests: playtests.playtests });
   const api = apiRouter({
-    rules, store, settings, activity, router, auth, leases, adding, devices,
+    rules, store, settings, activity, router, auth, leases, adding, devices, access,
     features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools, launch: L, keys, deviceHealth, deviceLoad, blender, staleLinks, setup, problems },
     info: () => ({ version: VERSION, port: listening, devicePort: devices?.listening?.port ?? null }),
     // A settings change takes effect at once (rulesApplied.js): the playtest queue, the device port's LAN side,
@@ -760,7 +798,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     desktop: shell.desktop ?? null, releases: shell.releases ?? null, pickFile: shell.pickFile ?? null,
   });
   apiRef = api;
-  endpointRef = createAgentEndpoint({ rules, router, version: VERSION, toolList });
+  endpointRef = createAgentEndpoint({ rules, router, version: VERSION, toolList, access });
 
   for (const b of backends) b.start();
   /** @param {{name: string}} f @param {unknown} e */
@@ -770,7 +808,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   }
   let server;
   try {
-    server = await startServer({ rules, router, activity, version: VERSION, port, api, auth, toolList });
+    server = await startServer({ rules, router, activity, version: VERSION, port, api, auth, toolList, access });
   } catch (e) {
     await stopAll();
     throw e;
