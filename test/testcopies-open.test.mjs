@@ -313,6 +313,7 @@ test("sync_test_copy (the user 2026-12-11): syncs only a gateway test copy, of i
   const opened = await s.open({ project: 'harbor', place_id: PLACE }, { files });
   const there = (await tool.handler({ target_studio_id: opened.opened.target_studio_id }, { files })).structuredContent;
   assert.deepEqual([out.code_on, copy.code_on, there.code_on, opened.code_on], [undefined, undefined, 'win', 'win']);
+  assert.ok(there.code_folder && there.code_folder === opened.code_folder && !('code_folder' in copy), 'and which folder');
 });
 
 /** Two checkouts of one game and a project whose files are on another machine. @param {string[]} [gone] ids no longer there */

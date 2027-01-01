@@ -378,15 +378,21 @@ hub -> app  code.game {"project"}                    {"text"|null}: the game's o
 hub -> app  code.git {"project"}                     {"commit","uncommitted"} | null
 ```
 
-- **Whose project.** A project's name means the one on the caller's PC when several machines have it. `project: 'all'` is every
+- **Whose project.** A project's name means the one on the caller's PC when that PC has one that answers to it, however it is
+  spelled, and a project file's path is always on the caller's PC. `project: 'all'` is every
   project on the caller's PC; the others are in `hosted_elsewhere`, each with the id that tests it. A name that only the hub has is
-  the hub's project: for an agent or a project on another PC, each answer's `code_on` names the PC the code came from. An agent on any machine may test
+  the hub's project: for an agent or a project on another PC, each answer's `code_on` and `code_folder` name the PC and the folder the code came from. An agent on any machine may test
   a project by its id, as `rojo_connect` already syncs it to any machine. A `source_dir` or `staged_dir` opens only for the agents
   of the machine it is on, while their call names it. `rojo_project`'s `add` needs **Machine may host Rojo projects** set to Yes for
   the machine (`rojo.mayHost`).
 - **A hub project with a folder of another machine.** The folder has to be a checkout of the same repo: its `origin` is compared
   with the project's. What git ignores comes from that machine too.
-- **What the app opens:** the files the project file maps, as Rojo would serve them, and never its own data folder.
+- **What the app opens** (`features/scripted/reach.js`): of what the project file maps, only what is really in the project folder's
+  own git checkout, in the `source_dir` or `staged_dir` the call names, or in another git checkout that the project on that machine
+  leads to already (a linked repo). A branch that maps or links to more of that disk is refused (`DEVICES_CODE_OUTSIDE_TEXT`), and so
+  is a folder in no checkout. Never its own data folder. The hub reads its own projects as its live Rojo servers do.
+- **A machine that goes away** once the hub has the code changes nothing for the run, also when the hub restarts. Before that, the
+  run ends untested and says why.
 - **What the hub checks** before it writes anything: every name stays inside the run's folder, no two differ only by case, and the
   bytes of each file have the hash the app gave. Files the hub already has from another run are not sent again.
 - **Settings** are the hub's (`DEVICES_CODE_RULES`): the app gets them with `code.start`.

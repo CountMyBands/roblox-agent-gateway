@@ -1367,6 +1367,15 @@ export const DEVICES_CODE_READS_AT_ONCE = 4;
 /** What a run says when the app on the PC its code is on is from before code.*. Applies to: run_playtest, open_test_copy, sync_test_copy */
 export const DEVICES_CODE_APP_TOO_OLD_TEXT = "nothing was tested: the code is on '{machine}', and the Roblox Agent Gateway app there is too old to hand it over. Update the app on that PC.";
 
+/**
+ * What a run says when its code leads to a folder that is neither the project's nor one of its linked repos.
+ *
+ * Why: The app on a paired PC hands over only the project a call names, and a branch may come from any PC. The hub's own projects
+ * are read as its live Rojo servers read them.
+ * Applies to: code.start
+ */
+export const DEVICES_CODE_OUTSIDE_TEXT = "'{path}' is outside the project's folder. An app hands over only that folder and the git checkouts it leads to on its own PC.";
+
 /** What a run says when a paired PC's code did not come. Applies to: run_playtest, open_test_copy, sync_test_copy */
 export const DEVICES_CODE_FAILED_TEXT = "nothing was tested: the code on '{machine}' could not be taken: {why}";
 

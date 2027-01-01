@@ -87,7 +87,7 @@ import {
   PLAYTESTS_MACHINE_GAME_FAULT_TEXT, PLAYTESTS_MACHINE_TRIAL_CLIENTS, PLAYTESTS_MACHINE_TRIAL_DID_TEXT, PLAYTESTS_MACHINE_VERDICT_TEXT, PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, PLAYTESTS_SCRIPTED_REPORT_UNREADABLE_TEXT, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
 } from '../../constants/playtests.js';
 import { createAgentTests } from './agentTests.js';
-import { bannedPlace, codeOn } from '../testCopies/project.js';
+import { bannedPlace, codeOn, folderOfProject } from '../testCopies/project.js';
 import { createMachineHealth } from './machineHealth.js';
 import { causeOf } from '../launch/copyStreaks.js';
 import { createNetwork, parseNetwork } from './network.js';
@@ -2821,7 +2821,7 @@ export function createFeature(ctx) {
     const started = now();
     // Said also when nothing could be tested: which PC's folder was looked at.
     const on = args.code_on ?? hostOf(project);
-    const base = { project: { id: project.id, name: project.name }, ...codeOn(on, callCtx.files?.device, router?.hub?.()) };
+    const base = { project: { id: project.id, name: project.name }, ...codeOn(on, callCtx.files?.device, router?.hub?.(), args.source_dir ?? folderOfProject(project.projectPath)) };
     const halted = () => { halt(callCtx); if (stopping) throw Object.assign(new Error('the gateway is stopping'), { keep: callCtx.left?.() }); };
     // Fetching main, or another checkout's work, may take a while: the call has its answer meanwhile.
     // On another PC, its app opens only what a running call names: it has done that first (began).
@@ -3478,10 +3478,10 @@ export function createFeature(ctx) {
   /**
    * The kept runs of a project the agent names by id, name or label (or 'all'), newest first: by its id, as two projects
    * may share a name. By name alone only for a run kept without an id, or a project the gateway no longer has.
-   * @param {string} query @returns {TestRun[]}
+   * @param {string} query @param {RunCallCtx} callCtx @returns {TestRun[]}
    */
-  const runsOf = (query) => {
-    const found = !query || query.toLowerCase() === 'all' ? null : deps.projects?.find(query);
+  const runsOf = (query, callCtx) => {
+    const found = !query || query.toLowerCase() === 'all' ? null : deps.projects?.find(query, callCtx.files?.device ?? null);
     const project = found && 'project' in found ? found.project : null;
     const name = (project?.name ?? query).toLowerCase();
     return recent.filter((r) => (project && r.projectId ? r.projectId === project.id : r.project.toLowerCase() === name));
@@ -3496,14 +3496,14 @@ export function createFeature(ctx) {
    */
   function findRun(which, query, callCtx) {
     if (which !== 'last') return recent.find((r) => r.id === which);
-    const mine = runsOf(query);
+    const mine = runsOf(query, callCtx);
     if (ofSeveral(mine)) return undefined;
     return mine.find((r) => callCtx.session && sessions.get(r.id) === callCtx.session) ?? mine[0];
   }
 
-  /** The answer for a run that is not kept (refused: nothing to read). @param {string} which @param {string} query */
-  function notKept(which, query) {
-    const runs = query ? runsOf(query) : [];
+  /** The answer for a run that is not kept (refused: nothing to read). @param {string} which @param {string} query @param {RunCallCtx} callCtx */
+  function notKept(which, query, callCtx) {
+    const runs = query ? runsOf(query, callCtx) : [];
     const known = runs.map((r) => `${r.id} (${r.state}, started ${r.startedAt})`);
     const error = which === 'last' && !query
       ? "run 'last' needs project: the game whose newest run you want."
@@ -3538,7 +3538,7 @@ export function createFeature(ctx) {
    */
   async function resultOf(which, query, callCtx, waitSeconds) {
     const run = findRun(which, query, callCtx);
-    if (!run) return notKept(which, query);
+    if (!run) return notKept(which, query, callCtx);
     const entry = live.get(run.id);
     if (run.state === 'running' && entry && waitSeconds > 0) {
       const sink = callCtx.progress;
@@ -3585,7 +3585,7 @@ export function createFeature(ctx) {
    */
   function pageOf(which, query, from, callCtx) {
     const run = findRun(which, query, callCtx);
-    if (!run) return notKept(which, query);
+    if (!run) return notKept(which, query, callCtx);
     if (run.state === 'running') return { value: stateAnswer(run), isError: false };
     const value = wholeAnswer(run);
     const page = pageAnswer(value, { run: run.id, from, budget: answerChars(), verbose: value.verbose === true });
@@ -3675,6 +3675,9 @@ export function createFeature(ctx) {
     return crypto.createHash('sha256').update(JSON.stringify(sorted(picked))).digest('hex');
   };
 
+  /** What foldersOf adds to a run's arguments. */
+  const FOLDER_NOTES = new Set(['code_on', 'in_repo', 'staged_as', 'staged_inside']);
+
   /**
    * Where source_dir and staged_dir are, and how the run takes them (docs/EVERY-PC.md): on the PC of the project, as on the hub;
    * with a project of the hub and a folder on the caller's own PC, source_dir is read by the app there, as a checkout of the same
@@ -3707,6 +3710,8 @@ export function createFeature(ctx) {
    * @returns {Promise<{value: Record<string, *>, isError: boolean}>}
    */
   async function toolRun(args, callCtx) {
+    // What foldersOf notes about a folder is never the caller's to say.
+    args = Object.fromEntries(Object.entries(args).filter(([name]) => !FOLDER_NOTES.has(name)));
     const query = String(args.project ?? '').trim();
     if (!query) return refusedAnswer("Name the project (see rojo_projects), or 'all'.");
     if (typeof args.cancel === 'string' && args.cancel.trim()) return cancelRun(args.cancel.trim(), callCtx);
@@ -4100,7 +4105,7 @@ export function createFeature(ctx) {
     if (!which) return refusedAnswer("Name the run: the run id run_playtest answered, or 'last' with project.");
     if (args.cancel === true) {
       const run = findRun(which, query, callCtx);
-      return run ? cancelRun(run.id, callCtx) : notKept(which, query);
+      return run ? cancelRun(run.id, callCtx) : notKept(which, query, callCtx);
     }
     if (args.from != null) {
       const from = Number(args.from);

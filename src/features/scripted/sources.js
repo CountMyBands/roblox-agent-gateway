@@ -24,7 +24,6 @@ import {
   PLAYTESTS_SCRIPTED_STAGED_CHANGED_TEXT, PLAYTESTS_SCRIPTED_STAGED_MODELS_SUBDIR,
   PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_ROOT, PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT, PLAYTESTS_SCRIPTED_SOURCE_UNSETTLED_TEXT,
 } from '../../constants/playtests.js';
-import { DEVICES_FILES_OWN_DATA_TEXT } from '../../constants/devices.js';
 import { errorText, fill } from '../../core/text.js';
 import { sleep as realSleep } from '../../core/sleep.js';
 import { parseJsonc } from '../../core/jsonc.js';
@@ -32,6 +31,7 @@ import { codeProblem } from './codeThere.js';
 import { createGitSources } from './gitSources.js';
 import { diskLayer, each, fileReader, isIn, sha256, sourceError, sourceHash } from './layers.js';
 import { gameFileOf } from './placeRows.js';
+import { createReach } from './reach.js';
 import { placeScriptsFileOf, readPlaceScripts } from './placeScripts.js';
 import { namesText } from './scriptList.js';
 import { readStaged } from './staged.js';
@@ -247,8 +247,8 @@ function commonFolder(all) {
  *   rules: import('../../rules/registry.js').Registry, activity: import('../../core/activity.js').Activity, dataDir: string,
  *   now?: () => number, sleep?: (ms: number) => Promise<void>, git?: import('./gitSources.js').RunGit, layer?: Layer,
  *   readModelFile?: (file: string, inside?: boolean) => {error: string}|{bytes?: Buffer}, closed?: string|null, there?: import('./codeThere.js').CodeThere|null,
- * }} o  layer: tests' own disk; readModelFile: a staged model's file, read as insert_instance reads one; closed: a folder whose files are
- *   never code (an app's own data folder); there: code on paired PCs
+ * }} o  layer: tests' own disk; readModelFile: a staged model's file, read as insert_instance reads one; closed: a paired PC's app
+ *   freezes here, for the hub: it opens only what reach.js allows, and nothing in this folder (its own data); there: code on paired PCs
  */
 export function createSources({ rules, activity, dataDir, now = Date.now, sleep = realSleep, git, layer = diskLayer(), readModelFile = (file) => ({ bytes: fs.readFileSync(file) }), closed = null, there = null }) {
   const root = path.join(dataDir, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR);
@@ -387,6 +387,7 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
       const staged = await takeStaged();
       halt();
       const from = change || sourceDir || staged || ref ? await gitSources.open({ projectFile: project.projectPath, change, sourceDir, staged, ref, linkedRefs, origin, halt, say, scratch: path.join(dir, '.git-work') }) : { layer, info: () => ({}), done: async () => {} };
+      if (closed) from.layer = (await createReach({ closed, projectFile: project.projectPath, sourceDir, stagedDir, asOnDisk: !(change || sourceDir || staged || ref), planOf }))(from.layer);
       const maxBytes = Math.max(1, Number(rules.get('playtests.scripted.exportsMaxMb')) || 1) * MB;
       const settleMs = Math.max(0, Number(rules.get('playtests.scripted.settleSeconds')) || 0) * SECOND;
       const marker = randomInt(PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN, PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN * 2); // not-a-rule: any number in one range
@@ -403,20 +404,13 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
         await (line && now() >= settleBy && !line.up() ? line.rest(PLAYTESTS_SCRIPTED_EXPORT_LATE_PAUSE_MS) : sleep(PLAYTESTS_SCRIPTED_EXPORT_SETTLE_PAUSE_MS));
         halt();
       };
-      const plannedOf = async () => {
-        const found = await planOf(from.layer, project.projectPath);
-        if (closedAt) for (const [at, node] of found.files) if (!node.blob && isIn(closedAt, node.real)) throw sourceError(fill(DEVICES_FILES_OWN_DATA_TEXT, { path: at }), 'yours');
-        return found;
-      };
-      // An app that has kept nothing yet has no data folder: no file is in it then.
-      const closedAt = closed ? await fs.promises.realpath(closed).catch((e) => { if (e?.code === 'ENOENT') return null; throw e; }) : null;
       /** One look at the whole of it. After the first, a project file caught half-written, or a folder being replaced, is looked at again. */
       const look = async () => {
         /** @type {number|null} */
         let since = null;
         for (;;) {
           takenAt = now();
-          try { return await plannedOf(); } catch (e) {
+          try { return await planOf(from.layer, project.projectPath); } catch (e) {
             since ??= takenAt;
             // Its turn has come: one more look, as the slot is held for it.
             if (now() >= since + settleMs || (since !== takenAt && expired())) throw e;
@@ -424,7 +418,7 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
           }
         }
       };
-      let plan = await plannedOf();
+      let plan = await planOf(from.layer, project.projectPath);
       /** @type {Map<string, {stamp: string, hash: string, script: string|null, size: number}>} what was copied, by the path the project names */
       const copied = new Map();
       /** @type {string|null} */

@@ -28,7 +28,7 @@ import { isJsonObject, readStore, writeFileAtomic } from '../../core/files.js';
 import { fill, errorText } from '../../core/text.js';
 import { refusalFault } from '../../core/fault.js';
 import { baseName, isPlaceFile, isTestCopyFile, processesShown, sameFile, withLogPlaces } from '../../machines/placeHost.js';
-import { bannedPlace, codeOn, hubFolder, isOwnPlaceFile, placeFileMismatch, placeFileName, projectPlaceId, servedPlaceIds } from './project.js';
+import { bannedPlace, codeOn, folderOfProject, hubFolder, isOwnPlaceFile, placeFileMismatch, placeFileName, projectPlaceId, servedPlaceIds } from './project.js';
 import { signedOutMessage } from '../signIn/scan.js';
 import { isInside } from '../transfer/insert.js';
 import {
@@ -1306,7 +1306,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       file,
       bytes,
       purpose,
-      ...(reference ? { kind: 'reference', reference } : { project: { id: project.id, name: project.name }, ...codeOn(project.host, caller, hub) }),
+      ...(reference ? { kind: 'reference', reference } : { project: { id: project.id, name: project.name }, ...codeOn(project.host, caller, hub, folderOfProject(project.projectPath)) }),
       snapshot: { ...(placeFile ? { file: placeFile } : { place_id: placeId, downloaded: true, ...(copy.source.via ? { via: copy.source.via } : {}) }), sha256: await hashOf(copy.file) },
       ...(git ? { repo: git } : {}),
       code: reference ? 'the place file as is' : 'the saved place as is: the code Rojo had synced into it when it was saved',
@@ -1679,7 +1679,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     }
     lastUsed.set(target, now());
     return {
-      ok: synced.ok, target_studio_id: target, project: project.name, ...codeOn(project.host, callCtx.files?.device, router.hub()), ...of,
+      ok: synced.ok, target_studio_id: target, project: project.name, ...codeOn(project.host, callCtx.files?.device, router.hub(), folderOfProject(project.projectPath)), ...of,
       seconds: Math.round((now() - started) / SECOND * TENTHS) / TENTHS,
       ...(synced.ok ? { rojo_sync: syncedView(synced) } : { error: synced.error ?? 'unknown', ...(synced.skipped ? { skipped: true } : {}), ...(synced.refused ? { refused: true } : {}) }),
     };

@@ -555,36 +555,43 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
   /**
    * An id, name, folder/name label or project file path that matches exactly
    * one project (the same rules the plugin uses).
-   * @param {*} query @param {string|null} [near] the PC its caller runs on (null: the hub), whose project wins over another PC's of that name
+   * @param {*} query @param {string|null} [near] the PC its caller runs on (null: the hub). However a name is spelled, it is that PC's
+   *   project when one there answers to it, and a path is on that PC (docs/EVERY-PC.md); only then another PC's. An id is always the one
    * @returns {{project: Project, error?: undefined}|{error: string, project?: undefined}}
    */
   function find(query, near) {
     if (query == null || String(query).trim() === '') return { error: 'Name the project: its id, name, folder/name label or project file path (see rojo_projects).' };
     const byId = projects.get(String(query)) ?? exported.get(String(query));
     if (byId) return { project: byId };
+    const all = [...projects.values()];
+    const there = near === undefined ? [] : all.filter((p) => (isRemote(p) ? p.host : null) === near);
+    const matches = [there, all].map((some) => named(query, some)).find((m) => m.length) ?? [];
+    if (matches.length === 1 && (near == null || there.includes(matches[0]) || normalize(matches[0].projectPath) !== normalize(query))) return { project: matches[0] };
+    const names = (matches.length > 1 ? matches : all).map((p) => publicProject(p).label).join(', ') || 'none';
+    return matches.length > 1
+      ? { error: `'${query}' matches more than one project (${names}). Use the folder/name label or the id.` }
+      : { error: `No Rojo project matches '${query}'${near && matches.length ? ` on '${near}', the PC this agent runs on` : ''}. Projects: ${names}` };
+  }
+
+  /** The projects among some that a query names, by the first way of reading it that finds any. @param {*} query @param {Project[]} some @returns {Project[]} */
+  function named(query, some) {
     const wanted = normalize(query);
-    let matches = [...projects.values()].filter((p) => normalize(p.name) === wanted || normalize(publicProject(p).label) === wanted || normalize(p.projectPath) === wanted);
+    let matches = some.filter((p) => normalize(p.name) === wanted || normalize(publicProject(p).label) === wanted || normalize(p.projectPath) === wanted);
     // Else the project file's own name: 'game' for game.project.json.
     if (!matches.length) {
       const stem = (/** @type {Project} */ p) => normalize(pathsOf(p).basename(p.projectPath).replace(PROJECT_FILE, ''));
-      matches = [...projects.values()].filter((p) => stem(p) === wanted || `${normalize(pathsOf(p).basename(pathsOf(p).dirname(p.projectPath)))}/${stem(p)}` === wanted);
+      matches = some.filter((p) => stem(p) === wanted || `${normalize(pathsOf(p).basename(pathsOf(p).dirname(p.projectPath)))}/${stem(p)}` === wanted);
       // Else a looser spelling (case, spaces, hyphens and punctuation ignored:
       // 'Hollow-Game' for 'Hollow Game'), then the project's folder alone. Agents
       // guess repo-folder spellings; 50 test copies failed on this in one day (v2, 2026-12-04).
       const loose = (/** @type {*} */ text) => String(text).toLowerCase().replace(/[^a-z0-9/]+/g, ''); // not-a-rule: name characters compared, as v2
       const want = loose(wanted);
       if (!matches.length && want) {
-        matches = [...projects.values()].filter((p) => [p.name, publicProject(p).label, stem(p)].some((t) => loose(t) === want));
-        if (!matches.length) matches = [...projects.values()].filter((p) => loose(pathsOf(p).basename(p.folderPath)) === want);
+        matches = some.filter((p) => [p.name, publicProject(p).label, stem(p)].some((t) => loose(t) === want));
+        if (!matches.length) matches = some.filter((p) => loose(pathsOf(p).basename(p.folderPath)) === want);
       }
     }
-    // The same project on several PCs: the one on the PC its caller runs on.
-    const own = near === undefined ? [] : matches.filter((p) => (isRemote(p) ? p.host : null) === near);
-    if (matches.length === 1 || own.length === 1) return { project: own.length === 1 ? own[0] : matches[0] };
-    const names = (matches.length ? matches : [...projects.values()]).map((p) => publicProject(p).label).join(', ') || 'none';
-    return matches.length
-      ? { error: `'${query}' matches more than one project (${names}). Use the folder/name label or the id.` }
-      : { error: `No Rojo project matches '${query}'. Projects: ${names}` };
+    return matches;
   }
 
   /**

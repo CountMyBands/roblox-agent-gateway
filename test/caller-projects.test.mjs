@@ -91,6 +91,7 @@ test("a project's folder on a paired PC: the same code as frozen on the hub, who
   put(root, { ...GAME, 'Packages/Signal.lua': 'return "signal"', 'src/Empty.lua': '' });
   fs.writeFileSync(path.join(root, 'src', 'Big.rbxm'), crypto.randomBytes(5 * 1024 * 1024));
   put(both, { 'framework/Knit.lua': 'return "knit"' });
+  git(both, 'init', '--quiet', 'framework');
   fs.symlinkSync(path.join(both, 'framework'), path.join(root, 'src', 'Framework'), process.platform === 'win32' ? 'junction' : 'dir');
   const project = { name: 'Hollow Game', projectPath: path.join(root, 'default.project.json') };
 
@@ -175,7 +176,55 @@ test('what its app refuses: a folder no running call names, another repo, no rep
   put(pc.appData, { 'pairing/key.txt': 'secret' });
   const sly = path.join(r.root, 'sly');
   put(sly, { 'default.project.json': JSON.stringify({ name: 'Sly', tree: { $className: 'DataModel', ServerStorage: { Keys: { $path: path.join(pc.appData, 'pairing') } } } }) });
-  await assert.rejects(freeze({ project: { name: 'Sly', projectPath: path.join(sly, 'default.project.json') } }), (e) => e.fault === 'yours' && /key\.txt/.test(e.message));
+  await assert.rejects(freeze({ project: { name: 'Sly', projectPath: path.join(sly, 'default.project.json') } }), (e) => e.fault === 'yours' && /pairing.*own data folder/.test(e.message));
+  assert.deepEqual(left(pc.hubData), []);
+  await until('nothing stays there', () => !left(pc.appData).length);
+});
+
+test("its app hands over the project's folder and its linked repos, and nothing else on that disk, whatever a branch's project file maps", async (t) => {
+  const pc = pcs();
+  t.after(pc.close);
+  const root = tmp();
+  const [origin, kim, alex] = ['origin.git', 'kim', 'alex'].map((n) => path.join(root, n));
+  const maps = (/** @type {string[]} */ ...others) => ({ 'default.project.json': JSON.stringify({ name: 'Hollow Game', tree: { $className: 'DataModel', ServerStorage: { Server: { $path: 'src' }, ...Object.fromEntries(others.map((o) => [o, { $path: `../${o}` }])) } } }) });
+  // Beside the project: a repo it uses, another repo, and a folder in no repo.
+  put(root, { 'framework/Knit.lua': 'return "knit"\n', 'diary/Day.lua': 'return "private"\n', 'notes/Note.lua': 'return "private"\n' });
+  for (const repo of ['framework', 'diary']) { git(root, 'init', '--quiet', repo); git(path.join(root, repo), 'add', '-A'); git(path.join(root, repo), 'commit', '--quiet', '-m', 'first'); }
+  git(root, 'init', '--quiet', '--bare', '-b', 'main', origin);
+  git(root, 'clone', '--quiet', origin, alex);
+  git(alex, 'checkout', '--quiet', '-B', 'main');
+  put(alex, { ...maps('framework'), 'src/Round.lua': 'return 1\n' });
+  const push = (branch) => { git(alex, 'add', '-A'); git(alex, 'commit', '--quiet', '-m', branch); git(alex, 'push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`); };
+  push('main');
+  git(root, 'clone', '--quiet', origin, kim);
+  const project = { name: 'Hollow Game', projectPath: path.join(kim, 'default.project.json') };
+  const freeze = (o = {}) => pc.sources.freeze({ id: `r${crypto.randomUUID()}`, project, on: 'den_pc', ...o });
+  const no = (where) => (e) => e.fault === 'yours' && new RegExp(`${where}.*outside the project's folder`).test(e.message);
+
+  for (const o of [{}, { ref: 'main', linkedRefs: {} }]) {
+    const run = await freeze(o);
+    assert.equal(read(path.join(run.repoDir, '..', 'framework', 'Knit.lua')), 'return "knit"\n', 'its linked repo, from the disk or its commit');
+    await run.drop();
+  }
+  // Someone elsewhere pushes a branch that maps more of this disk.
+  for (const more of ['diary', 'notes']) {
+    put(alex, maps('framework', more));
+    push(more);
+    await assert.rejects(freeze({ ref: more, linkedRefs: {} }), no(more));
+  }
+  // Or that has a link out of the repo.
+  put(alex, maps('framework'));
+  const to = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: alex, env: ENV, encoding: 'utf8', windowsHide: true, input: path.join(root, 'notes').replaceAll('\\', '/') }).trim();
+  git(alex, 'add', '-A');
+  git(alex, 'update-index', '--add', '--cacheinfo', `120000,${to},src/Notes`);
+  git(alex, 'commit', '--quiet', '-m', 'link');
+  git(alex, 'push', '--quiet', 'origin', 'HEAD:refs/heads/link');
+  await assert.rejects(freeze({ ref: 'link', linkedRefs: {} }), no('notes'));
+  // The project on that PC decides which repos it uses; a folder in no repo is never one.
+  put(kim, maps('framework', 'diary'));
+  for (const o of [{}, { ref: 'diary', linkedRefs: {} }]) await (await freeze(o)).drop();
+  put(kim, maps('notes'));
+  await assert.rejects(freeze(), no('notes'));
   assert.deepEqual(left(pc.hubData), []);
   await until('nothing stays there', () => !left(pc.appData).length);
 });
@@ -347,8 +396,31 @@ test('run_playtest: a project on a paired PC is tested as one of the hub is, for
     const { value } = await g.ask({});
     assert.equal(value.ok, true, value.error);
     assert.ok(value.units.passed > 0 && value.suites.passed > 0);
-    assert.deepEqual([value.code.machine, value.code_on], ['den_pc', 'den_pc']);
+    assert.deepEqual([value.code.machine, value.code_on, value.code_folder], ['den_pc', 'den_pc', path.dirname(g.project.projectPath)]);
   }
+});
+
+test('run_playtest: a PC that goes away once its code is frozen changes nothing for the run', async (t) => {
+  const g = gateway(t, { host: 'den_pc', caller: 'den_pc' });
+  const call = g.pc.devices.call;
+  let after = 0;
+  g.pc.devices.call = async (m, method, params) => {
+    // All of it has come: the hub says so, and nobody is there.
+    if (method === 'code.drop') g.pc.devices.away = true;
+    if (g.pc.devices.away) after += 1;
+    return call(m, method, params);
+  };
+  const { value } = await g.ask({});
+  assert.equal(value.ok, true, value.error);
+  assert.ok(value.units.passed > 0 && value.suites.passed > 0);
+  assert.equal(after, 1, 'nothing more is asked of it');
+});
+
+test('run_playtest: what the gateway notes about a folder is not a caller\'s to say', async (t) => {
+  const g = gateway(t);
+  const { value } = await g.ask({ code_on: 'den_pc', in_repo: { file: 'default.project.json', origin: '' }, staged_inside: true });
+  assert.equal(value.ok, true, value.error);
+  assert.deepEqual([value.code_on, value.code.machine, g.pc.calls.length], [undefined, undefined, 0], "the hub's own folder, as ever");
 });
 
 test("run_playtest: a project of the hub's with a folder on the caller's PC: source_dir is read there, staged_dir comes over", async (t) => {
@@ -366,9 +438,10 @@ test("run_playtest: a project of the hub's with a folder on the caller's PC: sou
   const source = await g.ask({ source_dir: clone });
   assert.equal(source.value.ok, true, source.value.error);
   assert.deepEqual([source.value.code.source, source.value.code.machine], ['source_dir', 'den_pc']);
-  assert.equal(source.value.code_on, 'den_pc');
+  assert.deepEqual([source.value.code_on, source.value.code_folder], ['den_pc', clone]);
   const plain = await g.ask({});
   assert.ok(plain.value.code_on && plain.value.code_on !== 'den_pc', 'a name that is only the hub\'s: the answer says the hub\'s folder was tested');
+  assert.equal(plain.value.code_folder, home);
 
   put(staged, { 'staged.json': JSON.stringify({ code: 'code' }), [`code/${path.relative(home, g.repo.server).replaceAll('\\', '/')}/Units/Extra.lua`]: 'return {}\n' });
   const over = await g.ask({ staged_dir: staged });
