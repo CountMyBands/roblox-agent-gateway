@@ -64,6 +64,9 @@ before(async () => {
   fs.writeFileSync(place, writePlace());
   fs.mkdirSync(path.join(art, 'set', 'deep'), { recursive: true });
   for (const f of ['a.png', 'b.png', 'notes.txt', 'deep/c.png']) fs.writeFileSync(path.join(art, 'set', f), f);
+  // A copy left by a gateway that stopped in the middle of a call.
+  fs.mkdirSync(path.join(hubData, DEVICES_FILES_COPIES_FOLDER, 'imac', 'left', '0'), { recursive: true });
+  fs.writeFileSync(path.join(hubData, DEVICES_FILES_COPIES_FOLDER, 'imac', 'left', '0', 'x.png'), PNG);
   gw = await createGateway({ machines: [mockMachine('win')], dataDir: hubData, port: 0, devicePort: 0, mode: 'full', deps: testDeps({ addMachines: { randomCode: () => CODE } }) });
   await waitFor(() => gw.backends.get('win')?.state === 'connected', 20000, 'the hub machine');
   app = await startDevice({
@@ -97,6 +100,8 @@ test('every tool argument on the list exists, and every path argument of a gatew
   const paths = [...all].filter(([k, v]) => /(^|[.])(file|folder|icon|file_path|project_path|script_file|blend_file|place_file|files|source_dir|staged_dir|source|destination)$/.test(k) && !names.has(k));
   assert.deepEqual(paths.map(([k]) => k), [], 'say in DEVICES_FILES_ARGUMENTS whose disk these are on');
 });
+
+test('a copy left from before a restart goes when the gateway starts', () => { assert.deepEqual(copies(), []); });
 
 test('a file the caller names: the tool works on a copy, the answer has the caller\'s path, and the copy goes with the call', async () => {
   instead('open_test_copy', (a) => { given = { ...a, bytes: fs.readFileSync(a.place_file).length, copies: copies().length }; return { ok: true, from: a.place_file, note: `opened ${a.place_file} for you` }; });
@@ -160,6 +165,13 @@ test('a path that is none there, another PC\'s, or a project folder: the refusal
   assert.equal(given, null, 'no tool ran');
   await ask('hub', 'run_playtest', { project: 'x', source_dir: art });
   assert.equal(given.source_dir, art);
+  given = null;
+  assert.match((await ask('paired', 'run_playtest', { project: 'x', source_dir: `win:${art}` })).text, /may not read files on 'win'/);
+  assert.equal(given, null);
+  set('devices.canReadOtherFiles', true);
+  await ask('paired', 'run_playtest', { project: 'x', source_dir: `win:${art}` });
+  set('devices.canReadOtherFiles', false);
+  assert.equal(given.source_dir, art, 'the hub\'s folder, with its name and the switch');
 });
 
 test('what the gateway saves lands on the caller\'s PC, named there; a path somebody else wrote is only text', async () => {

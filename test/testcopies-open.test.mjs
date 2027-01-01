@@ -959,7 +959,7 @@ test('TEST_COPIES_TICKET_AFTER_ROOM_WAIT: an open_test_copy behind others answer
   assert.match(again.error, /is not known/);
 });
 
-test('a place file of a ticket is needed until its copy is made, also after a restart (core/callerFiles.js keeps the copy of it)', async () => {
+test('a place file of a ticket is needed while it waits for room (core/callerFiles.js keeps the copy of it)', async () => {
   const s = await setup(CAP(1));
   s.hosts.get('agent').addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.v3.rbxl' }, 60);
   const dir = fs.mkdtempSync(path.join(s.dataDir, 'art-'));
