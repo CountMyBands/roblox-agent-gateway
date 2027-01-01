@@ -4,44 +4,51 @@
 // the project uses, git's part of it included, copied at one moment. The hub then reads that copy, and the run goes on there
 // as with a project of its own. The hub's side is features/scripted/codeThere.js.
 //
-//   code.start {code, project, inRepo?, change?, sourceDir?, stagedDir?, ref?, linkedRefs?, rules}   {}: begins; project: a
-//                                   .project.json here; inRepo {file, origin}: instead, that file in sourceDir's repo
+//   code.start {format, code, name, project, inRepo?, change?, sourceDir?, stagedDir?, ref?, linkedRefs?, place?, rules}
+//                                   {format}: begins; project: a .project.json here; inRepo {file, origin}: instead, that file in
+//                                   sourceDir's repo; place: true: with the place file the project names (placeFile.js), if any
 //   code.state {code, turn}         {doing, began, late?: {why, inMs}, done?: {size}, error?, fault?}: as soon as it changes, else
 //                                   after DEVICES_FILES_ANSWER_HOLD_MS; turn: whether the run's turn in line has come
 //   code.read {code, parts: [{file, offset, length}]}   {data}: those bytes one after another, gzip and base64. File 0 is
 //                                   what the copy is (About), the others are its files in About's order
 //   code.drop {code}                gives it up, or the hub has it all: the copy goes
 //   code.game {project}             {text, place}: the game's own file for run_playtest beside a project file (null: it has none), and
-//                                   whether the project names a place file of its own there
+//                                   the place file the project names: {file}, {error}, or null: none
 //   code.git {project}              {commit, uncommitted}: the state of the checkout a project file is in; null: it is in none
 //
 // A source_dir or staged_dir is opened only when a call that one of this machine's own agents is making right now names it, as
 // every file here (filesHost.js). A project is opened by its project file alone: this app already serves it with Rojo to
-// whoever the hub lets sync it. Nothing here is written to but the app's own data folder, and files in that folder are never code.
+// whoever the hub lets sync it. The place file it names is taken wherever it is on this PC, and only a place file. Nothing here is written to but the app's own data folder, and files in that folder are never code.
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import { Activity } from '../core/activity.js';
-import { errorText } from '../core/text.js';
+import { errorText, fill } from '../core/text.js';
 import { PROJECT_FILE_NAME } from '../features/rojo/picker.js';
 import { checkHostPath } from '../features/rojo/remote.js';
-import { placeFileNoteOf } from '../features/scripted/placeFile.js';
+import { nodeFiles } from '../features/scripted/harness.js';
+import { isIn } from '../features/scripted/layers.js';
+import { placeFileFor, placeFileNamed } from '../features/scripted/placeFile.js';
 import { gameFileOf } from '../features/scripted/placeRows.js';
 import { createSources } from '../features/scripted/sources.js';
 import { runGit } from '../features/scripted/gitSources.js';
 import { readInsertFile } from '../features/transfer/insert.js';
 import { createRegistry } from '../rules/catalog/index.js';
+import { isPlaceFile } from '../machines/placeHost.js';
 import { RuleRefusal } from '../rules/decision.js';
 import { safeRelative } from './blenderHost.js';
-import { DEVICES_CODE_RULES, DEVICES_FILES_ANSWER_HOLD_MS, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PIECES_ABANDONED_MS } from '../constants/devices.js';
+import { DEVICES_CODE_FORMAT, DEVICES_CODE_RULES, DEVICES_FILES_ANSWER_HOLD_MS, DEVICES_FILES_NETWORK_TEXT, DEVICES_FILES_OWN_DATA_TEXT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PIECES_ABANDONED_MS } from '../constants/devices.js';
+import { PLAYTESTS_SCRIPTED_PLACE_FILE_KIND_TEXT } from '../constants/playtests.js';
 
 const pack = promisify(gzip);
 /** The names the hub gives: a run's or a copy's id. */
 const CODE_ID = /^[A-Za-z0-9_-]{1,128}$/; // not-a-rule: the shape of the ids the hub gives
+/** What code.start takes. */
+const ASKS = new Set(['format', 'code', 'name', 'project', 'inRepo', 'change', 'sourceDir', 'stagedDir', 'ref', 'linkedRefs', 'place', 'rules']);
 
 /**
- * @typedef {Omit<import('../features/scripted/sources.js').Manifest, 'repo'|'files'> & {files: [string, string, number][]}} About
+ * @typedef {Omit<import('../features/scripted/sources.js').Manifest, 'repo'|'files'|'format'> & {files: [string, string, number][]}} About
  *   a run's frozen code as it crosses: every path relative to the copy's folder, scripts' to the project file's, with '/'; files:
  *   each one's place, its content's hash and its bytes
  * @typedef {object} Code
@@ -102,6 +109,25 @@ export function createCodeHost({ dataDir, files, log = () => {}, git = runGit, h
   const codeOf = (v) => { const c = codes.get(String(v ?? '')); if (!c) throw new Error('no such code: it was given up'); c.last = now(); return c; };
   const text = (/** @type {*} */ v) => (v === undefined || v === null ? null : String(v));
 
+  /**
+   * The place file a project here names, when it is there and may be opened. What the name leads to has to be a place file too:
+   * the note comes with the repo, and so may a link. @param {string} projectPath @returns {Promise<{file: string}|{error: string}|null>}
+   */
+  async function placeOf(projectPath) {
+    const project = { name: '', projectPath };
+    const named = placeFileNamed(project, nodeFiles);
+    if (!named || 'error' in named) return named;
+    if (/^[\\/]{2}/.test(named.file)) return { error: fill(DEVICES_FILES_NETWORK_TEXT, { path: named.file }) };
+    // A folder that is not there has no place file, which is said below.
+    try { await files.touch(path.dirname(named.file)); } catch (e) { if (fs.existsSync(path.dirname(named.file))) return { error: errorText(e) }; }
+    const found = placeFileFor({ project, files: nodeFiles });
+    if (!found || 'error' in found) return found;
+    const real = await fs.promises.realpath(found.file);
+    if (!isPlaceFile(real)) return { error: fill(PLAYTESTS_SCRIPTED_PLACE_FILE_KIND_TEXT, { file: real }) };
+    if (isIn(await fs.promises.realpath(dataDir).catch(() => path.resolve(dataDir)), real)) return { error: fill(DEVICES_FILES_OWN_DATA_TEXT, { path: real }) };
+    return found;
+  }
+
   /** @param {string} id @param {Code} c @param {*} p */
   async function freeze(id, c, p) {
     const halt = () => { if (c.dropped) throw new Error('given up'); };
@@ -110,13 +136,15 @@ export function createCodeHost({ dataDir, files, log = () => {}, git = runGit, h
     for (const dir of [sourceDir, stagedDir]) if (dir) await files.touch(dir, { named: true });
     const project = p.inRepo ? await sources.projectIn(String(sourceDir), safeRelative(p.inRepo.file)) : projectAt(p.project);
     await files.touch(path.dirname(project));
+    const place = p.place === true ? await placeOf(project) : null;
+    if (place && 'error' in place) throw Object.assign(new Error(place.error), { fault: 'yours' });
     halt();
     tell(c, { began: true });
     /** @type {() => void} */
     let wake = () => {};
     const frozen = await sources.freeze({
       id, project: { name: String(p.name ?? path.basename(project)), projectPath: project }, origin: text(p.inRepo?.origin),
-      change: Array.isArray(p.change) ? p.change.map(String) : null, sourceDir, stagedDir, ref: text(p.ref), linkedRefs: p.linkedRefs ?? null,
+      change: Array.isArray(p.change) ? p.change.map(String) : null, sourceDir, stagedDir, ref: text(p.ref), linkedRefs: p.linkedRefs ?? null, localPlace: place?.file ?? null,
       halt, say: (doing) => tell(c, { doing }),
       line: {
         join: (why, readyAt) => { if (c.late?.why !== why || c.late.readyAt !== readyAt) tell(c, { late: { why, readyAt } }); },
@@ -135,10 +163,10 @@ export function createCodeHost({ dataDir, files, log = () => {}, git = runGit, h
     const { manifest: m, dir } = frozen;
     const slashed = (/** @type {string} */ at) => at.split(path.sep).join('/');
     c.files = m.files.map(([rel]) => path.join(dir, rel));
-    const { repo, ...rest } = m;
+    const { repo, format: _, ...rest } = m;
     /** @type {About} */
     const about = {
-      ...rest, repoDir: slashed(m.repoDir), projectFile: slashed(m.projectFile), models: m.models.map((x) => ({ ...x, kept: slashed(x.kept) })),
+      ...rest, repoDir: slashed(m.repoDir), projectFile: slashed(m.projectFile), models: m.models.map((x) => ({ ...x, kept: slashed(x.kept) })), place: m.place && { ...m.place, kept: slashed(m.place.kept) },
       scripts: m.scripts.map(([hash, at]) => [hash, at.map((a) => slashed(path.relative(repo, a)))]),
       files: await Promise.all(m.files.map(async ([rel, hash], i) => /** @type {[string, string, number]} */ ([slashed(rel), hash, (await fs.promises.stat(c.files[i])).size]))),
     };
@@ -152,6 +180,10 @@ export function createCodeHost({ dataDir, files, log = () => {}, git = runGit, h
         const id = String(p.code ?? '');
         if (!CODE_ID.test(id)) throw new Error('not a name the hub gives');
         if (codes.has(id)) throw new Error('that code is being read already');
+        // The hub sees which of the two is older, and stops.
+        if (p.format !== DEVICES_CODE_FORMAT) return { format: DEVICES_CODE_FORMAT };
+        const unknown = Object.keys(p).find((name) => !ASKS.has(name));
+        if (unknown) throw new Error(`the app there does not know '${unknown}'`);
         // The hub's settings count for its runs, wherever their code is.
         rules.useValues({ global: Object.fromEntries(DEVICES_CODE_RULES.filter((r) => p.rules?.[r] !== undefined).map((r) => [r, p.rules[r]])) });
         /** @type {Code} */
@@ -160,7 +192,7 @@ export function createCodeHost({ dataDir, files, log = () => {}, git = runGit, h
         timer ??= setInterval(sweep, DEVICES_LINK_PIECES_ABANDONED_MS);
         timer.unref?.();
         freeze(id, c, p).catch((e) => tell(c, { failed: { error: errorText(e), fault: /** @type {*} */ (e)?.fault ?? 'yours' } }));
-        return {};
+        return { format: DEVICES_CODE_FORMAT };
       },
       async 'code.state'(p) {
         const c = codeOf(p.code);
@@ -196,7 +228,7 @@ export function createCodeHost({ dataDir, files, log = () => {}, git = runGit, h
       async 'code.game'(p) {
         const project = projectAt(p.project);
         await files.touch(path.dirname(project));
-        return { place: fs.existsSync(placeFileNoteOf(project)), text: await fs.promises.readFile(gameFileOf(path.dirname(project)), 'utf8').catch((e) => { if (e?.code === 'ENOENT') return null; throw e; }) };
+        return { place: await placeOf(project), text: await fs.promises.readFile(gameFileOf(path.dirname(project)), 'utf8').catch((e) => { if (e?.code === 'ENOENT') return null; throw e; }) };
       },
       async 'code.git'(p) {
         const dir = path.dirname(projectAt(p.project));

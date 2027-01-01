@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_KEPT_FORMAT, PLAYTESTS_SCRIPTED_RUNS_FILE } from '../src/constants/playtests.js';
+import { PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_KEPT_FORMAT, PLAYTESTS_SCRIPTED_KEPT_FORMAT_PLAIN, PLAYTESTS_SCRIPTED_RUNS_FILE } from '../src/constants/playtests.js';
 import { oneProject, setup, text, textOf, tmp } from './scripted-fakes.mjs';
 
 const until = async (cond, what = '') => { const by = Date.now() + 60_000; while (!cond()) { if (Date.now() > by) throw new Error(`still waiting: ${what || cond}`); await new Promise((r) => setTimeout(r, 3)); } };
@@ -132,6 +132,9 @@ test('after a crash: runs in line go on, a run that had a copy is cut off, and o
   for (const intent of ['A', 'B', 'C', 'D']) runs.push(await g.call({}, { intent }));
   const [a, b, c, d] = runs.map((r) => r.run);
   await until(() => runs.every((r) => fs.existsSync(path.join(g.folder(r.run), 'frozen.json'))) && Object.keys(g.kept().waiting).length === 4);
+  // Nothing here needs the later form, so an older gateway that is put back goes on with it too.
+  const forms = [...Object.values(g.kept().waiting), ...runs.map((r) => JSON.parse(fs.readFileSync(path.join(g.folder(r.run), 'frozen.json'), 'utf8')))].map((v) => v.format);
+  assert.deepEqual([...new Set(forms)], [PLAYTESTS_SCRIPTED_KEPT_FORMAT_PLAIN]);
   await g.s.feature.flushRuns();
   // The gateway is gone at once: nothing of stop() runs. What it left is damaged for B, and in another form for C and D.
   const crashed = path.join(tmp(), 'data');

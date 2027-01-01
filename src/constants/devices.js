@@ -1374,5 +1374,18 @@ export const DEVICES_CODE_APP_TOO_OLD_TEXT = "nothing was tested: the code is on
  */
 export const DEVICES_CODE_OUTSIDE_TEXT = "'{path}' is outside the project's folder. An app hands over only that folder and the git checkouts it leads to on its own PC.";
 
+/**
+ * The form of what code.* carries between the hub and a paired PC's app. Counted up whenever either end asks for or answers
+ * something new that a run would go wrong without.
+ *
+ * Why: The hub and its apps update at different times, and a run tests the wrong thing when one end leaves out what it does not
+ * know. Both ends also refuse a name they do not know, so a forgotten count stops a run instead.
+ * Applies to: code.start
+ */
+export const DEVICES_CODE_FORMAT = 1;
+
+/** What a run says when the app its code is on is newer than the hub. Applies to: run_playtest, open_test_copy, sync_test_copy */
+export const DEVICES_CODE_HUB_TOO_OLD_TEXT = "nothing was tested: the code is on '{machine}', and the Roblox Agent Gateway app there is newer than the one on the hub. Update the hub.";
+
 /** What a run says when a paired PC's code did not come. Applies to: run_playtest, open_test_copy, sync_test_copy */
 export const DEVICES_CODE_FAILED_TEXT = "nothing was tested: the code on '{machine}' could not be taken: {why}";

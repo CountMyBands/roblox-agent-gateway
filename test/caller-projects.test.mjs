@@ -18,7 +18,7 @@ import { createCodeThere } from '../src/features/scripted/codeThere.js';
 import { repoOf } from '../src/features/scripted/gitSources.js';
 import { createSources } from '../src/features/scripted/sources.js';
 import { PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR } from '../src/constants/playtests.js';
-import { DEVICES_LINK_PIECES_ABANDONED_MS } from '../src/constants/devices.js';
+import { DEVICES_CODE_FORMAT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PIECES_ABANDONED_MS } from '../src/constants/devices.js';
 
 const ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Alex', GIT_AUTHOR_EMAIL: 'alex@example.com', GIT_COMMITTER_NAME: 'Alex', GIT_COMMITTER_EMAIL: 'alex@example.com' };
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, env: ENV, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -302,7 +302,7 @@ test('a cancelled run, a hub that went away, an app that is too old and a file t
   assert.deepEqual(left(pc.hubData), []);
 
   // The hub starts one and never asks again.
-  await pc.devices.call('den_pc', 'code.start', { code: 'lost', project: project.projectPath, name: 'Hollow Game', rules: {} });
+  await pc.devices.call('den_pc', 'code.start', { format: DEVICES_CODE_FORMAT, code: 'lost', project: project.projectPath, name: 'Hollow Game', rules: {} });
   await until('it is frozen', () => left(pc.appData).length === 1);
   await until('it is ready', () => fs.existsSync(path.join(pc.appData, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, 'lost', 'frozen.json')));
   at += DEVICES_LINK_PIECES_ABANDONED_MS + 1;
@@ -321,6 +321,65 @@ test('a cancelled run, a hub that went away, an app that is too old and a file t
   pc.devices.away = true;
   await assert.rejects(pc.sources.freeze({ id: 'r4', project, on: 'den_pc' }), /the code on 'den_pc' could not be taken: 'den_pc' is not connected/);
   pc.devices.away = false;
+});
+
+test('a hub and an app that know different things: the run stops, and says which of the two to update', async (t) => {
+  const pc = pcs();
+  t.after(pc.close);
+  const root = tmp();
+  put(root, { ...GAME, 'Packages/Signal.lua': 'return 1' });
+  const project = { name: 'Hollow Game', projectPath: path.join(root, 'default.project.json') };
+  const real = pc.devices.methods;
+  for (const [by, said] of [[-1, /'den_pc'.*too old.*Update the app on that PC/], [1, /'den_pc'.*newer than the one on the hub\. Update the hub/]]) {
+    pc.devices.methods = { ...real, 'code.start': async () => ({ format: DEVICES_CODE_FORMAT + by }) };
+    await assert.rejects(pc.sources.freeze({ id: 'r1', project, on: 'den_pc' }), (e) => e.fault === 'user' && said.test(e.message));
+  }
+  pc.devices.methods = real;
+  // The app's own end: another form starts nothing, and a name it does not know is not passed over.
+  assert.deepEqual(await real['code.start']({ format: DEVICES_CODE_FORMAT + 1, code: 'x', project: project.projectPath, rules: {} }), { format: DEVICES_CODE_FORMAT });
+  await assert.rejects(real['code.start']({ format: DEVICES_CODE_FORMAT, code: 'x', project: project.projectPath, rules: {}, later: 1 }), /does not know 'later'/);
+  assert.deepEqual([left(pc.appData), left(pc.hubData)], [[], []]);
+});
+
+test("the place file a project on a paired PC names is frozen there with its code, and comes whole", async (t) => {
+  const pc = pcs();
+  t.after(pc.close);
+  const top = tmp();
+  const root = path.join(top, 'repo');
+  put(root, { ...GAME, 'Packages/Signal.lua': 'return 1' });
+  const project = { name: 'Hollow Game', projectPath: path.join(root, 'default.project.json') };
+  const place = path.join(top, 'core.rbxl');
+  // More than one piece of the link, and nothing that packs small.
+  const bytes = crypto.randomBytes(DEVICES_LINK_CHUNK_BYTES + 1000);
+  fs.writeFileSync(place, bytes);
+  const note = (file) => fs.writeFileSync(path.join(root, 'default.place-file.json'), JSON.stringify({ file }));
+  const freeze = (o = {}) => pc.sources.freeze({ id: 'r1', project, on: 'den_pc', placeThere: true, ...o });
+  assert.equal((await freeze()).place, null, 'it names none');
+  note('../core.rbxl');
+  const other = await freeze({ id: 'r2', placeThere: false });
+  assert.equal(other.place, null, 'not asked for');
+  await other.drop();
+  const frozen = await freeze();
+  await frozen.whole;
+  assert.deepEqual([frozen.place.from, fs.readFileSync(frozen.place.file).equals(bytes), frozen.code.local_place.file], [place, true, place]);
+  const again = await createSources({ rules: createRegistry(), activity: new Activity(createRegistry()), dataDir: pc.hubData }).revive('r1');
+  assert.equal(again.place.from, place, 'a restarted gateway has it too');
+  await until('nothing of it stays there', () => !left(pc.appData).length);
+  await frozen.drop();
+
+  // The note comes with the repo: whatever it names, only a place file that is there, and none of the app's own.
+  const secret = path.join(top, 'secret.txt');
+  put(pc.appData, { 'kept/own.rbxl': 'x' });
+  fs.writeFileSync(secret, 'x');
+  const refused = [[secret, /is not a \.rbxl/], ['../gone/core.rbxl', /there is no place file at/], [path.join(pc.appData, 'kept/own.rbxl'), /the gateway app's own/]];
+  if (process.platform === 'win32') refused.push(['//den-nas/places/core.rbxl', /on another computer/]);
+  else { fs.symlinkSync(secret, path.join(root, 'link.rbxl')); refused.push(['link.rbxl', /is not a \.rbxl/]); }
+  for (const [file, said] of refused) {
+    note(file);
+    await assert.rejects(freeze(), (e) => e.fault === 'yours' && said.test(e.message), file);
+    assert.match((await pc.there.game('den_pc', project.projectPath)).place.error, said);
+  }
+  assert.deepEqual(left(pc.hubData), []);
 });
 
 test("what an app says it froze is checked before any of it is written", async (t) => {
@@ -352,7 +411,11 @@ test("what an app says it froze is checked before any of it is written", async (
     [(v) => { v.files[0][0] = 'outside.lua'; }, /no file of a run/],
     [(v) => { v.files[0][0] = 'files/con:x.lua'; }, /not every PC can keep/],
     [(v) => { v.repoDir = '../..'; }, /not a file name/],
-    [(v) => { v.format += 1; }, /too old/],
+    [(v) => { v.later = 1; }, /its app says 'later' of it, which the hub does not know/],
+    [(v) => { delete v.place; }, /does not say which place file it goes with/],
+    [(v) => { v.place = { kept: 'place/core.rbxl', from: '/places/core.rbxl' }; }, /did not send the place file/],
+    [(v) => { v.place = { kept: '../core.rbxl', from: '/places/core.rbxl' }; v.files[0][0] = '../core.rbxl'; }, /not every PC can keep/],
+    [(v) => { v.files[0][0] = 'place/core.rbxl'; }, /no file of a run/],
     ...(process.platform === 'linux' ? [] : [/** @type {[(v: *) => void, RegExp]} */ ([(v) => { v.files[1][0] = v.files[0][0].toUpperCase().replace('FILES/', 'files/'); }, /only in upper and lower case/])]),
   ])) {
     say(change);

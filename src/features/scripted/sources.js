@@ -15,12 +15,12 @@
 //
 // No source folder is ever written to. Files with the same content are stored once (hard links), all exports together
 // stay under playtests.scripted.exportsMaxMb, and an export is deleted when its run ends or, after a crash, at start.
-import { randomInt } from 'node:crypto';
+import { createHash, randomInt } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
   PLAYTESTS_SCRIPTED_EXPORTS_FULL_TEXT, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN,
-  PLAYTESTS_SCRIPTED_KEPT_CODE_LOST_TEXT, PLAYTESTS_SCRIPTED_KEPT_FORMAT, PLAYTESTS_SCRIPTED_EXPORT_LATE_PAUSE_MS, PLAYTESTS_SCRIPTED_EXPORT_SETTLE_PAUSE_MS, PLAYTESTS_SCRIPTED_LAYOUT_FILES, PLAYTESTS_SCRIPTED_LAYOUT_HARNESS_FOLDER, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH,
+  PLAYTESTS_SCRIPTED_KEPT_CODE_LOST_TEXT, PLAYTESTS_SCRIPTED_KEPT_FORMAT, PLAYTESTS_SCRIPTED_KEPT_FORMAT_PLAIN, PLAYTESTS_SCRIPTED_EXPORT_LATE_PAUSE_MS, PLAYTESTS_SCRIPTED_EXPORT_SETTLE_PAUSE_MS, PLAYTESTS_SCRIPTED_LAYOUT_FILES, PLAYTESTS_SCRIPTED_LAYOUT_HARNESS_FOLDER, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH,
   PLAYTESTS_SCRIPTED_PLACE_FILE_SUBDIR, PLAYTESTS_SCRIPTED_PLACE_FILE_UNSETTLED_TEXT,
   PLAYTESTS_SCRIPTED_STAGED_CHANGED_TEXT, PLAYTESTS_SCRIPTED_STAGED_MODELS_SUBDIR,
   PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_ROOT, PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT, PLAYTESTS_SCRIPTED_SOURCE_UNSETTLED_TEXT,
@@ -136,6 +136,8 @@ export async function harnessDirsIn(layer, repoDir) {
 
 /** The files beside a run's frozen code that a restart needs (PLAYTESTS_SCRIPTED_KEPT_FORMAT). */
 const FROZEN_FILE = 'frozen.json';
+/** Whether this gateway can go on from what was kept in that form. @param {*} format */
+export const isKeptFormat = (format) => format === PLAYTESTS_SCRIPTED_KEPT_FORMAT || format === PLAYTESTS_SCRIPTED_KEPT_FORMAT_PLAIN;
 const AT_CALL_FILE = 'at-call.json';
 /**
  * @typedef {object} Manifest  a run's frozen code as its folder says it; paths in the folder are relative to it
@@ -273,6 +275,8 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
     bytesStored -= kept.size;
   };
 
+  /** The form of what is kept of a run (PLAYTESTS_SCRIPTED_KEPT_FORMAT). @param {boolean} later  whether it has what the later form added */
+  const keptFormat = (later) => (later ? PLAYTESTS_SCRIPTED_KEPT_FORMAT : PLAYTESTS_SCRIPTED_KEPT_FORMAT_PLAIN);
   /** Written beside it, then renamed: whoever reads it finds the whole of it or none. @param {string} file @param {*} value */
   const writeJson = async (file, value) => {
     await fs.promises.writeFile(`${file}.part`, JSON.stringify(value));
@@ -323,7 +327,7 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
       let text;
       try { text = await fs.promises.readFile(path.join(dir, name), 'utf8'); } catch (e) { if (/** @type {*} */ (e)?.code === 'ENOENT') return null; throw e; }
       const value = JSON.parse(text);
-      if (value?.format !== PLAYTESTS_SCRIPTED_KEPT_FORMAT) throw new Error('it was written by another version of the gateway');
+      if (!isKeptFormat(value?.format)) throw new Error('it was written by another version of the gateway');
       return value;
     };
     try {
@@ -365,7 +369,7 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
 
   /**
    * Freezes a project's code for one run.
-   * @param {{id: string, project: {name: string, projectPath: string}, change?: string[]|null, sourceDir?: string|null, stagedDir?: string|null, stagedAs?: string|null, stagedInside?: boolean, ref?: string|null, linkedRefs?: Record<string, string>|null, localPlace?: string|null, localPlaceAs?: string|null, halt?: () => void, say?: (text: string) => void, line?: InLine|null, earlier?: Map<string, string>|null, onKept?: () => void,
+   * @param {{id: string, project: {name: string, projectPath: string}, change?: string[]|null, sourceDir?: string|null, stagedDir?: string|null, stagedAs?: string|null, stagedInside?: boolean, ref?: string|null, linkedRefs?: Record<string, string>|null, localPlace?: string|null, localPlaceAs?: string|null, placeThere?: boolean, halt?: () => void, say?: (text: string) => void, line?: InLine|null, earlier?: Map<string, string>|null, onKept?: () => void,
    *   on?: string|null, inRepo?: {file: string, origin: string}|null, origin?: string|null, began?: () => void}} o
    *   halt: throws once the run is cancelled; line: the run's place in line, taken when the folder is not quiet at once: it is
    *   looked at until the first quiet moment, at the longest until the run's turn comes. Without one, until playtests.scripted.settleSeconds is over.
@@ -374,10 +378,11 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
    *   file in sourceDir's repo there; began: that PC has opened what the call named, so the call may end
    *   stagedAs: stagedDir as its caller wrote it, when it is a copy, and stagedInside whether models may come from there; origin: the remote sourceDir's repo must have
    *   localPlace: the place file here its copies are made from (placeFile.js), copied with the code; localPlaceAs: that file as its caller wrote it, when it is a copy
+   *   placeThere: with the place file the project names on the PC it is on, if any (on)
    * @returns {Promise<Frozen>}
    */
-  async function freeze({ id, project, change = null, sourceDir = null, stagedDir = null, stagedAs = null, stagedInside, ref = null, linkedRefs = null, localPlace = null, localPlaceAs = null, halt = () => {}, say = () => {}, line = null, earlier = null, onKept = () => {}, on = null, inRepo = null, origin = null, began = () => {} }) {
-    if (on) return receive({ id, on, ask: { name: project.name, project: project.projectPath, inRepo, change, sourceDir, stagedDir, ref, linkedRefs }, localPlace, localPlaceAs, halt, say, line, onKept, began });
+  async function freeze({ id, project, change = null, sourceDir = null, stagedDir = null, stagedAs = null, stagedInside, ref = null, linkedRefs = null, localPlace = null, localPlaceAs = null, placeThere = false, halt = () => {}, say = () => {}, line = null, earlier = null, onKept = () => {}, on = null, inRepo = null, origin = null, began = () => {} }) {
+    if (on) return receive({ id, on, ask: { name: project.name, project: project.projectPath, inRepo, change, sourceDir, stagedDir, ref, linkedRefs, place: placeThere || null }, localPlace, localPlaceAs, halt, say, line, onKept, began });
     const started = now();
     const dir = dirOf(id);
     used.add(dir);
@@ -481,7 +486,7 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
           }
         });
         if (looks === 0 && !earlier) {
-          await writeJson(path.join(dir, AT_CALL_FILE), { format: PLAYTESTS_SCRIPTED_KEPT_FORMAT, files: [...atCall] });
+          await writeJson(path.join(dir, AT_CALL_FILE), { format: keptFormat(localPlace !== null), files: [...atCall] });
           onKept();
         }
         plan = await look();
@@ -514,7 +519,7 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
       const inDir = (/** @type {string} */ at) => path.relative(dir, at);
       /** @type {Manifest} */
       const manifest = {
-        format: PLAYTESTS_SCRIPTED_KEPT_FORMAT, id, repo, repoDir: inDir(out(repo)), projectFile: inDir(out(project.projectPath)), marker, placeIds: Array.isArray(value?.servePlaceIds) ? value.servePlaceIds.map(Number) : [], models, place: place && { kept: place.kept, from: place.from }, mapsFiles: pathsIn(value?.tree).length > 0, ms: now() - started, placeScripts, changed,
+        format: keptFormat(place !== null), id, repo, repoDir: inDir(out(repo)), projectFile: inDir(out(project.projectPath)), marker, placeIds: Array.isArray(value?.servePlaceIds) ? value.servePlaceIds.map(Number) : [], models, place: place && { kept: place.kept, from: place.from }, mapsFiles: pathsIn(value?.tree).length > 0, ms: now() - started, placeScripts, changed,
         code: {
           source: ref ? 'ref' : sourceDir ? 'source_dir' : staged ? 'staged_dir' : change ? 'change' : 'folder',
           what: gitSources.describe({ sourceDir, change, staged, main: extra.main }),
@@ -611,6 +616,7 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
       /** What no export here has, by its content. @type {Map<string, {n: number, size: number, files: string[]}>} */
       const need = new Map();
       await each([...about.files.entries()], async ([n, [rel, hash, size]]) => {
+        if (rel === about.place?.kept) return;
         if (await linkSame(at(rel), hash, written)) return;
         const same = need.get(hash);
         if (same) same.files.push(at(rel)); else need.set(hash, { n: n + 1, size, files: [at(rel)] });
@@ -624,10 +630,16 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
       });
       const settleMs = Math.max(0, Number(rules.get('playtests.scripted.settleSeconds')) || 0) * SECOND;
       const place = localPlace ? await takePlace({ file: localPlace, as: localPlaceAs ?? localPlace, dir, settleMs, maxBytes, written, halt }) : null;
+      if (about.place) {
+        const n = about.files.findIndex(([rel]) => rel === about.place?.kept);
+        const [rel, hash, size] = about.files[n];
+        say(`copying the place file from '${on}'`);
+        await bring({ file: at(rel), hash, size, pieces: code.pieces(n + 1, size), maxBytes, written, changed: () => sourceError(codeProblem(on, `${rel} did not arrive as it was`), 'gateway') });
+      }
       const repo = at(about.repoDir);
       /** @type {Manifest} */
       const manifest = {
-        ...about, id, repo, repoDir: path.relative(dir, repo), projectFile: path.relative(dir, at(about.projectFile)), place, code: { ...about.code, machine: on, ...(place ? { local_place: { file: place.from, saved_at: place.savedAt } } : {}) },
+        ...about, format: keptFormat(true), id, repo, repoDir: path.relative(dir, repo), projectFile: path.relative(dir, at(about.projectFile)), place: place ?? (about.place && { ...about.place, kept: path.relative(dir, at(about.place.kept)) }), code: { ...about.code, machine: on, ...(place ? { local_place: { file: place.from, saved_at: place.savedAt } } : {}) },
         models: about.models.map((m) => ({ ...m, kept: path.relative(dir, at(m.kept)) })),
         scripts: about.scripts.map(([hash, all]) => [hash, all.map((rel) => path.resolve(repo, rel))]), files: [...about.files.map(([rel, hash]) => /** @type {[string, string]} */ ([path.relative(dir, at(rel)), hash])), ...(place ? [/** @type {[string, string]} */ ([place.kept, written.get(path.join(dir, place.kept)) ?? ''])] : [])],
       };
@@ -638,6 +650,25 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
       if (!/** @type {*} */ (e)?.keep) await drop();
       throw e;
     } finally { await code?.drop(); }
+  }
+
+  /**
+   * A file of an export from another PC, written as its pieces come: a place file is too big to hold whole.
+   * @param {{file: string, hash: string, size: number, pieces: AsyncIterable<Buffer>, maxBytes: number, written: Map<string, string>, changed: () => Error}} o
+   */
+  async function bring({ file, hash, size, pieces, maxBytes, written, changed }) {
+    if (await linkSame(file, hash, written)) return;
+    if (bytesStored + size > maxBytes) throw sourceError(fill(PLAYTESTS_SCRIPTED_EXPORTS_FULL_TEXT, { max: Math.round(maxBytes / MB) }), 'gateway');
+    bytesStored += size;
+    try {
+      const sum = createHash('sha256');
+      const handle = await fs.promises.open(file, 'w');
+      try { for await (const piece of pieces) { sum.update(piece); await handle.writeFile(piece); } } finally { await handle.close(); }
+      if (sum.digest('hex') !== hash) throw changed();
+    } catch (e) { bytesStored -= size; throw e; }
+    const same = stored.get(hash);
+    if (same) { same.at.add(file); bytesStored -= size; } else stored.set(hash, { at: new Set([file]), size });
+    written.set(file, hash);
   }
 
   /** Links one file of an export to the same content already in one, when there is some. @param {string} file @param {string} hash @param {Map<string, string>} written @returns {Promise<boolean>} */

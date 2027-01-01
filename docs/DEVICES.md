@@ -347,11 +347,11 @@ code (`features/scripted/sources.js`), git's part of it included, at one moment.
 that copy into the run's own folder. No tool asks for it yet: that comes with the next update, once every app knows these requests.
 
 ```
-hub -> app  code.start {"code","project"|"inRepo":{"file","origin"},"name","change"?,"sourceDir"?,"stagedDir"?,"ref"?,"linkedRefs"?,"rules"}   {}
+hub -> app  code.start {"format","code","project"|"inRepo":{"file","origin"},"name","change"?,"sourceDir"?,"stagedDir"?,"ref"?,"linkedRefs"?,"place"?,"rules"}   {"format"}
 hub -> app  code.state {"code","version","turn"}     {"version","doing","began","late"?,"done"?:{"size"},"error"?,"fault"?}
 hub -> app  code.read {"code","parts":[{"file","offset","length"}]}   {"data"}: gzip, base64; file 0 says what the copy is
 hub -> app  code.drop {"code"}                       the copy there goes
-hub -> app  code.game {"project"}                    {"text"|null,"place"}: the game's own file for run_playtest beside the project file, and whether it names a place file
+hub -> app  code.game {"project"}                    {"text"|null,"place":{"file"}|{"error"}|null}: the game's own file for run_playtest beside the project file, and the place file it names
 hub -> app  code.git {"project"}                     {"commit","uncommitted"} | null
 ```
 
@@ -364,6 +364,12 @@ hub -> app  code.git {"project"}                     {"commit","uncommitted"} | 
 - **Settings** are the hub's (`DEVICES_CODE_RULES`): the app gets them with `code.start`.
 - **Left behind.** The copy on the app's machine goes when the hub has it, when the run ends, when the hub has not asked for
   `DEVICES_LINK_PIECES_ABANDONED_MS`, and at the app's next start.
+- **The place file** a project names beside its project file (`scripted/placeFile.js`) is read on the project's machine, frozen with
+  the code and sent with it. The note says where it is, so it may be anywhere on that machine's own disks, but it and what it links to
+  have to be a `.rbxl` or `.rbxlx`, and not in the app's data folder. **Places agents can't playtest** goes by its name there.
+- **Two versions.** An older app gets "update the app on that PC" (`DEVICES_CODE_APP_TOO_OLD_TEXT`), a newer one "update the hub"
+  (`DEVICES_CODE_HUB_TOO_OLD_TEXT`), and nothing is tested. They compare `DEVICES_CODE_FORMAT`, and each end refuses a name it does
+  not know in what the other sends, so nothing is left out without a word.
 
 ### Blender jobs
 
