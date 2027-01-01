@@ -2,6 +2,7 @@
 // and the same call gives the same result to an agent on the hub and to one on
 // a paired PC. A step that makes a tool work from every PC adds it to SAME.
 // In-process, on loopback ports the OS picks; the Studios are mocks.
+import './temp.mjs';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

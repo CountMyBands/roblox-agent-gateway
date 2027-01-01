@@ -37,7 +37,7 @@ the hub on purpose. Everything needs step 3 to work while the hub is away.
 | `capture_plugin_gui`, `screen_capture`, `machine_screenshot`, `video_capture` | The picture comes back, its saved file is on the hub | Files: the saved file is on the caller's PC |
 | `save_image` | Writes to the hub's disk | Files |
 | `store_image`, `generate_animation_from_video`, `open_cloud_invoke` | The path is read on the target Studio's machine | Files: the caller's file is sent there first |
-| `insert_instance`, `search_place_file` (being added) | Reads the hub's disk | Files |
+| `insert_instance`, `search_place_file` | Reads the hub's disk | Files |
 | `upload_images`, `upload_audios`, `upload_meshes`, `upload_game_passes`, `upload_products`, `update_game_passes`, `update_products`, `upload_badges`, `update_badges` | Reads the hub's disk | Files. Every upload still waits for approval |
 | `upload_animations` | Same: taken from a Studio | |
 | `open_test_copy` | `place_file` is on the hub; `project` is the hub's | Files, then Projects |
@@ -47,12 +47,13 @@ the hub on purpose. Everything needs step 3 to work while the hub is away.
 | `rojo_projects`, `rojo_connect` | Same: lists and syncs every machine's projects | |
 | `rojo_project` | `add` takes a path on the hub only | Projects |
 | `list_devices`, `gateway_status`, `report_gateway_problem` | Same | |
-| `save_instances` (being added) | On another PC the answer is a command that downloads the files | Files: written straight to the folder named |
+| `save_instances` | On another PC the answer is a command that downloads the files | Files: written straight to the folder named |
 | `generate_animation`, `generate_avatar`, `generate_material`, `generate_mesh`, `generate_procedural_model`, `generate_scene`, `generate_texture`, `auto_setup_avatar`, `segment_mesh`, `subagent` | Same (off unless the user turns them on) | |
 | `upload_models`, `upload_videos` | Reads the hub's disk (off unless the user turns them on) | Files |
 | `gateway_restart` | Restarts any machine's link, whatever the caller's permissions | Permissions |
+| `agent_access`, `machine_check`, `machine_fix`, `machine_command`, `machine_restart` | Same: a person gives each agent its powers and machines on the hub's dashboard, apart from the device switches | |
 | `settings_list`, `settings_get` | Same | |
-| `settings_update`, `settings_revert`, `machine_rename`, `gateway_setup`, `set_key` | No permission is asked: it runs as the hub's own agent would | Hub: only with the matching permission |
+| `settings_update`, `settings_revert`, `machine_rename`, `gateway_setup`, `set_key` | No device permission is asked: it runs as the hub's own agent would | Permissions |
 
 ## The design
 
