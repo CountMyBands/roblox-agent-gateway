@@ -329,6 +329,8 @@ path in a tool mean the PC of the agent that wrote it ([EVERY-PC.md](EVERY-PC.md
   (`\\server\share`, or a drive letter that stands for one): opening one signs in there with that person's account.
 - **Folder settings**, such as the folders models may be loaded from, count on the disk the path is on: the app says whether the
   real path is inside one of them there.
+- **A saved place** is searched, and pieces of it are taken out, on the machine that has it (`files.search`, `files.take`, by
+  `src/places`): only the answer and the piece cross the link, never the whole file. One such job at a time per machine.
 - **Results** of its agents' calls go into `<data>/results`, made when the first one is saved. The hub names the age at which they go, from the same settings as
   its own copies.
 - **Writing.** Into a file beside the target, checked by size and sha256, then put in its place. Never over a file unless the

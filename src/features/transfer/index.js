@@ -2,7 +2,7 @@
 // Moving instances: copy_instance (serialize in a source Studio and park the
 // bytes on the hub), paste_instance (fetch a parked copy into any Studio) and
 // insert_instance (load a .rbxm/.rbxmx file from the hub's disk into any
-// Studio). save_instances writes instances out as files, one each (saved.js). The bytes travel Studio -> relay -> Studio over HTTP, or base64 in
+// Studio, or pieces of a saved place, which search_place_file looks into: src/places). save_instances writes instances out as files, one each (saved.js). The bytes travel Studio -> relay -> Studio over HTTP, or base64 in
 // chunks through execute_luau when a Studio can't use HTTP; they never enter
 // an agent's context.
 //
@@ -29,7 +29,8 @@ import { SavedSets } from './saved.js';
 import { relayRouter, startRelay } from './relay.js';
 import { createAppRelayForward } from './forward.js';
 import { checkProblems, describeCheck, relayCause } from './check.js';
-import { insertFolders, readInsertFile } from './insert.js';
+import { insertFolders, insertMaxBytes, readInsertFile } from './insert.js';
+import { searchPlace, takeFromPlace } from '../../places/index.js';
 import { SCRIPTS, fillLuau, luauString, luauStringList } from './luau.js';
 import { NETWORK_RELAY_INTERNAL_PORT } from '../../constants/network.js';
 import { besidePort } from '../../core/beside.js';
@@ -37,7 +38,7 @@ import { DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY } from '../../constants/device
 import {
   TRANSFER_CHECK_FORGET_GONE_STUDIOS, TRANSFER_CHECK_KEEP_WORKING, TRANSFER_CHECK_RECHECK_MS, TRANSFER_CHECK_RETRY_MS, TRANSFER_CHECK_SKIP_TEST_COPIES,
   TRANSFER_CHECK_WAIT_FOR_FORWARD, TRANSFER_INLINE_ALLOWED, TRANSFER_INLINE_COPY_CHUNK_CHARS, TRANSFER_INLINE_PASTE_CHUNK_CHARS,
-  TRANSFER_INSERT_ALWAYS_DELETE, TRANSFER_INSERT_EXAMPLE_PATH, TRANSFER_PASTE_DEFAULT_PARENT, TRANSFER_PASTE_DELETE_AFTER, TRANSFER_PASTE_KEEP_ON_FAILURE,
+  TRANSFER_INSERT_ALWAYS_DELETE, TRANSFER_INSERT_EXAMPLE_PATH, TRANSFER_INSERT_MAX_MB, TRANSFER_PLACE_SEARCH_ROWS, TRANSFER_PASTE_DEFAULT_PARENT, TRANSFER_PASTE_DELETE_AFTER, TRANSFER_PASTE_KEEP_ON_FAILURE,
   TRANSFER_PASTE_KEEP_ON_FAILURE_TEXT, TRANSFER_RELAY_METADATA_MAX_CHARS, TRANSFER_RELAY_TOKEN_BYTES, TRANSFER_RELAY_TOKEN_SECRET_NAME, TRANSFER_RELAY_TTL_HOURS, TRANSFER_RELAY_TTL_HOURS_TEXT,
   TRANSFER_RELAY_V3_DEV_PORT, TRANSFER_REPORT_SNIPPET_CHARS, TRANSFER_TAILSCALE_BINARY, TRANSFER_TAILSCALE_CANDIDATES_UNIX,
   TRANSFER_TAILSCALE_CANDIDATES_WINDOWS, TRANSFER_TAILSCALE_TIMEOUT_MS, TRANSFER_TAILSCALE_UNPUBLISH_TIMEOUT_MS, TRANSFER_URL_ORDER,
@@ -83,6 +84,16 @@ const DATAMODEL = 'Edit';
 
 /** @param {*} value @param {boolean} [isError] */
 const json = (value, isError = false) => textResult(JSON.stringify(value), isError);
+const MINUTE_MS = 60_000; // not-a-rule: unit conversion
+const HOUR_MINUTES = 60; // not-a-rule: unit conversion
+const DAY_HOURS = 24; // not-a-rule: unit conversion
+/** How long ago, in its largest unit. @param {number} ms */
+function ageText(ms) {
+  const minutes = Math.max(0, Math.floor(ms / MINUTE_MS));
+  const hours = Math.floor(minutes / HOUR_MINUTES);
+  const [n, unit] = hours >= DAY_HOURS ? [Math.floor(hours / DAY_HOURS), 'day'] : hours ? [hours, 'hour'] : [minutes, 'minute'];
+  return `${n} ${unit}${n === 1 ? '' : 's'} ago`;
+}
 /** @param {string} fullId */
 const machineOf = (fullId) => (String(fullId).includes(':') ? String(fullId).slice(0, String(fullId).indexOf(':')) : '');
 /** A pending copy as agents see it: never the payload. @param {import('./store.js').TransferMeta} m */
@@ -709,20 +720,53 @@ export function createFeature(ctx) {
     if (!raw) return textResult('insert_instance requires target_studio_id (the DESTINATION Studio, machine-prefixed, from list_roblox_studios).', true);
     const destination = targetOf(raw, 'insert_instance');
     const checkOnly = args.check_only === true;
-    const read = readInsertFile(args.file_path, { rules, activity, read: !checkOnly, studio: destination });
+    const pieces = Array.isArray(args.instance_paths) ? args.instance_paths.map((p) => String(p).trim()).filter(Boolean) : [];
+    if (!pieces.length && /\.rbxl$/i.test(String(args.file_path ?? '').trim())) return json({ ok: false, stage: 'file', error: 'That is a place file. Name what you need from it in instance_paths; search_place_file finds the paths.' }, true);
+    const read = readInsertFile(args.file_path, { rules, activity, read: !checkOnly, studio: destination, place: pieces.length > 0 });
     if ('error' in read) return json({ ok: false, stage: 'file', error: read.error }, true);
     const check = await transferCheck(destination);
     const problem = checkProblems(check);
     if (problem) return json({ ok: false, stage: 'preflight', error: problem }, true);
     if (checkOnly) return json({ ok: true, stage: 'preflight', mode: check.mode, file: read.file, bytes: read.size, check: describeCheck(check, { remote: isRemote(machineOf(destination)) }) });
     const parentPath = String(args.destination_parent || TRANSFER_PASTE_DEFAULT_PARENT);
-    const bytes = /** @type {Buffer} */ (read.bytes);
     const name = path.basename(read.file);
+    /** @type {Awaited<ReturnType<typeof takeFromPlace>>|null} */
+    let piece = null;
+    if (pieces.length) {
+      try { piece = await takeFromPlace(read.file, pieces); } catch (e) { return json({ ok: false, stage: 'file', file: read.file, error: errorText(e) }, true); }
+      if (piece.bytes.length > insertMaxBytes()) return json({ ok: false, stage: 'file', file: read.file, error: `That piece is ${piece.bytes.length} bytes, and one insert takes at most ${TRANSFER_INSERT_MAX_MB} MB. Take it in parts.` }, true);
+    }
+    const bytes = piece?.bytes ?? /** @type {Buffer} */ (read.bytes);
     const down = await insertBytes(destination, check, bytes, { name, source: `file:${read.file}`, parentPath });
     if (down.error !== undefined) return json({ ok: false, stage: 'insert', mode: check.mode, file: read.file, error: down.error }, true);
     const r = down.report;
     activity.event({ type: 'transfer', machine: machineOf(destination), studio: destination, message: `inserted ${name} (${bytes.length} bytes) into ${r.parent} (${check.mode})` });
-    return json({ ok: true, stage: 'inserted', mode: check.mode, file: read.file, count: r.count, bytes: r.bytes, parent: r.parent, instances: r.instances });
+    return json({ ok: true, stage: 'inserted', mode: check.mode, file: read.file, count: r.count, bytes: r.bytes, parent: r.parent, instances: r.instances, ...(piece ? pieceNotes(piece) : {}) });
+  }
+
+  /** How old a saved place is. @param {import('../../places/index.js').Saved} saved */
+  const age = (saved) => ({ file_saved_at: saved.savedAt, file_age: ageText(now() - Date.parse(saved.savedAt)) });
+
+  /** What an agent should know about a piece of a saved place. @param {Awaited<ReturnType<typeof takeFromPlace>>} piece */
+  const pieceNotes = (piece) => ({
+    ...age(piece.saved), taken: piece.roots, instances_inside: piece.count,
+    ...(piece.emptied.length ? { emptied: piece.emptied, emptied_note: 'These pointed at something outside the piece (such as the other part of a weld) and are empty now.' } : {}),
+    ...(piece.leftOut.length ? { properties_left_out: piece.leftOut } : {}),
+  });
+
+  /** @param {Record<string, *>} args @returns {Promise<ToolResult>} */
+  async function searchPlaceFile(args = {}) {
+    const read = readInsertFile(args.file_path, { rules, activity, read: false, place: true, tool: 'search_place_file' });
+    if ('error' in read) return json({ ok: false, error: read.error }, true);
+    /** @param {*} v */
+    const text = (v) => (v === undefined || v === null || v === '' ? undefined : String(v));
+    const limit = Number.isInteger(args.limit) && args.limit > 0 ? args.limit : TRANSFER_PLACE_SEARCH_ROWS;
+    const offset = Number.isInteger(args.offset) && args.offset > 0 ? args.offset : 0;
+    try {
+      const { found, total, saved } = await searchPlace(read.file, { under: text(args.path), name: text(args.name), className: text(args.class_name), tag: text(args.tag), limit, offset });
+      const more = total - offset - found.length;
+      return json({ ok: true, file: read.file, ...age(saved), total, found, ...(more > 0 ? { more, next_offset: offset + found.length } : {}) });
+    } catch (e) { return json({ ok: false, file: read.file, error: errorText(e) }, true); }
   }
 
   const ttlText = () => fill(TRANSFER_RELAY_TTL_HOURS_TEXT, { ttlHours: TRANSFER_RELAY_TTL_HOURS });
@@ -800,6 +844,7 @@ export function createFeature(ctx) {
           properties: {
             target_studio_id: { type: 'string', description: 'The destination Studio, machine-prefixed.' },
             file_path: { type: 'string', description: `Absolute path on the hub, under an allowed folder (${folders.join(', ') || 'none allowed'}), e.g. ${TRANSFER_INSERT_EXAMPLE_PATH}.` },
+            instance_paths: { type: 'array', items: { type: 'string' }, description: 'Take only these out of the file, which may then be a saved place (.rbxl), e.g. ["game.ServerStorage.House"]. Paths as search_place_file gives them. No services, no Terrain.' },
             destination_parent: { type: 'string', description: `DataModel path to insert under. Default: ${TRANSFER_PASTE_DEFAULT_PARENT}.` },
             check_only: { type: 'boolean', description: 'Only check the file and this Studio; insert nothing.' },
           },
@@ -809,6 +854,29 @@ export function createFeature(ctx) {
       },
       readOnly: false,
       handler: (/** @type {Record<string, *>} */ args) => insertInstance(args),
+    },
+    {
+      name: 'search_place_file',
+      description: "Look inside a saved place or model file (.rbxl, .rbxm) without opening it in Studio: what a folder in it holds, or what matches a name, class or tag. Says when the file was last saved. Bring a piece into a Studio with insert_instance's instance_paths.",
+      get inputSchema() {
+        const folders = insertFolders(rules);
+        return {
+          type: 'object',
+          properties: {
+            file_path: { type: 'string', description: `Absolute path on the hub, under an allowed folder (${folders.join(', ') || 'none allowed'}).` },
+            path: { type: 'string', description: 'Look in this instance, e.g. game.Workspace.Shop. Default: game.' },
+            name: { type: 'string', description: 'Part of a name, in any case; or a whole name with * for anything, e.g. "Shop*".' },
+            class_name: { type: 'string', description: 'This exact class, e.g. MeshPart.' },
+            tag: { type: 'string', description: 'This CollectionService tag.' },
+            limit: { type: 'integer', minimum: 1, description: `Rows to answer. Default: ${TRANSFER_PLACE_SEARCH_ROWS}.` },
+            offset: { type: 'integer', minimum: 0, description: 'Skip this many rows (next_offset of the answer before).' },
+          },
+          required: ['file_path'],
+          additionalProperties: false,
+        };
+      },
+      readOnly: true,
+      handler: (/** @type {Record<string, *>} */ args) => searchPlaceFile(args),
     },
   ];
 

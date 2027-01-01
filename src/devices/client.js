@@ -62,7 +62,8 @@
 //   blender.find / blender.put / blender.start / blender.status / blender.read / blender.stop / blender.drop
 //                               a Blender job here for the hub's agents (blenderHost.js), when the app passes its Blender
 //                               host: the job's files in pieces and which one is the script, never a program; no window
-//   files.stat / files.list / files.read / files.begin / files.put / files.finish / files.drop / files.tidy
+//   files.stat / files.list / files.read / files.begin / files.put / files.finish / files.drop / files.tidy /
+//   files.search / files.take / files.piece
 //                               a file here that a running call of this machine's own agents names (filesHost.js)
 // The one thing it starts on the link: its agents' MCP calls
 // (DEVICES_AGENT_MCP_VIA_LINK). agent() passes one HTTP request from the
