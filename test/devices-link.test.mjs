@@ -205,6 +205,16 @@ test('pair, connect, list its Studios, forward a call, use its place host, lose 
     const fromFile = await host.writePlace('hollow-game-20261204-120001.rbxl', { file: onDisk });
     assert.equal(Buffer.compare(d.host.files.get(fromFile.path), fs.readFileSync(onDisk)), 0);
     await assert.rejects(host.writePlace('hollow-game-20261204-120002.rbxl', { file: `${onDisk}.gone` }), /ENOENT/);
+    // keepAs: kept there by its content, so the next copy of it is made there and the file is not read here.
+    const keepAs = crypto.createHash('sha256').update(fs.readFileSync(onDisk)).digest('hex');
+    assert.equal((await host.writePlace('hollow-game-20261204-120003.rbxl', { file: onDisk }, { keepAs })).reused, undefined);
+    const fromKept = await host.writePlace('hollow-game-20261204-120004.rbxl', { file: `${onDisk}.gone` }, { keepAs });
+    assert.equal(fromKept.reused, true);
+    assert.equal(Buffer.compare(d.host.files.get(fromKept.path), fs.readFileSync(onDisk)), 0);
+    const reuse = d.host.reusePlace.bind(d.host);
+    d.host.reusePlace = async () => { throw new Error('its disk is full'); };
+    assert.equal((await host.writePlace('hollow-game-20261204-120005.rbxl', { file: onDisk }, { keepAs })).reused, undefined, 'sent, whatever went wrong there');
+    d.host.reusePlace = reuse;
     d.host.captures.set('mcp/a/b.mp4', Buffer.alloc(DEVICES_LINK_CHUNK_BYTES + 3, 9));
     assert.equal((await host.readCapture('mcp/a/b.mp4')).length, DEVICES_LINK_CHUNK_BYTES + 3);
     const launched = await host.launch({ placeId: 88 }, { background: true });
