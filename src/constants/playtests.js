@@ -1922,15 +1922,24 @@ export const PLAYTESTS_SCRIPTED_RUNS_FILE = 'playtest-runs.json';
 
 /**
  * The form in which a run waiting in line is kept for the next gateway: what it was asked (PLAYTESTS_SCRIPTED_RUNS_FILE)
- * and its frozen code (PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR). Counted up whenever either changes: a run kept in another
- * form ends untested, saying so.
+ * and its frozen code (PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR). Counted up whenever either changes: a run kept in a later
+ * form ends untested, saying so. 2: a place file, or code on a paired PC.
  *
  * Why: an update used to end every run still in line, and each went to the back of the line when asked for again. A run
  *   with no copy yet now takes none while an update waits, and goes on in the next gateway from the code it was asked to
  *   test. The same holds for a gateway that crashed and for a restarted PC.
  * Applies to: run_playtest, npm run update
  */
-export const PLAYTESTS_SCRIPTED_KEPT_FORMAT = 1;
+export const PLAYTESTS_SCRIPTED_KEPT_FORMAT = 2;
+
+/**
+ * The form of a kept run that has nothing the later form added. This gateway reads both.
+ *
+ * Why: an older gateway that is put back goes on with these runs as before. One it would test without its place file, or from a
+ *   folder of the hub instead of the PC it was asked for, it must not take up.
+ * Applies to: run_playtest, npm run update
+ */
+export const PLAYTESTS_SCRIPTED_KEPT_FORMAT_PLAIN = 1;
 
 /** A run kept over a restart whose request or code cannot be used. {why}. Applies to: run_playtest */
 export const PLAYTESTS_SCRIPTED_KEPT_CODE_LOST_TEXT = 'nothing was tested: the gateway restarted while this run waited in line, and what was kept of it cannot be used ({why}). Run it again';
@@ -2256,7 +2265,7 @@ export const PLAYTESTS_SCRIPTED_PLACE_FILE_INVALID_TEXT = 'nothing was tested: {
 /** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_PLACE_FILE_SUFFIX. */
 export const PLAYTESTS_SCRIPTED_PLACE_FILE_KIND_TEXT = 'nothing was tested: {file} is not a .rbxl or .rbxlx place file';
 /** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_PLACE_FILE_SUFFIX. */
-export const PLAYTESTS_SCRIPTED_PLACE_FILE_GONE_TEXT = 'nothing was tested: there is no place file at {file} on the hub';
+export const PLAYTESTS_SCRIPTED_PLACE_FILE_GONE_TEXT = 'nothing was tested: there is no place file at {file}';
 /** Applies to: run_playtest. A place file that is saved again and again while the run copies it. */
 export const PLAYTESTS_SCRIPTED_PLACE_FILE_UNSETTLED_TEXT = 'nothing was tested: {file} kept changing for {seconds} s while it was copied. Run again once it is saved';
 /**

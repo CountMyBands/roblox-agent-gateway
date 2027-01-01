@@ -70,9 +70,10 @@ export function fileReader() {
 
 /**
  * This PC's disk. redirect: what a real path stands for instead of the disk's own file there (null: nothing); undefined: the disk's.
- * @param {{redirect?: (real: string) => Promise<Node|null>|undefined}} [o] @returns {Layer}
+ * sizes: false for only where things are, which is quicker: a listed file's size and stamp say nothing then.
+ * @param {{redirect?: (real: string) => Promise<Node|null>|undefined, sizes?: boolean}} [o] @returns {Layer}
  */
-export function diskLayer({ redirect } = {}) {
+export function diskLayer({ redirect, sizes = true } = {}) {
   /** @param {string} real @returns {Promise<Node|null>} */
   const nodeOf = async (real) => {
     try {
@@ -99,7 +100,7 @@ export function diskLayer({ redirect } = {}) {
       return Promise.all(entries.map(async (e) => {
         const at = path.join(dir.real, e.name);
         // Only links need their real path looked up.
-        const node = e.isDirectory() ? { kind: /** @type {const} */ ('dir'), real: at } : e.isSymbolicLink() ? await look(at) : await nodeOf(at);
+        const node = e.isDirectory() ? { kind: /** @type {const} */ ('dir'), real: at } : e.isSymbolicLink() ? await look(at) : !sizes ? { kind: /** @type {const} */ ('file'), real: at, size: 0, stamp: '' } : await nodeOf(at);
         return { name: e.name, node, ...(!node && e.isSymbolicLink() ? { to: await fs.promises.readlink(at).catch(() => undefined) } : {}) };
       }));
     },

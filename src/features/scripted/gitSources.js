@@ -71,6 +71,15 @@ const fold = (s) => (process.platform === 'win32' || process.platform === 'darwi
 const slashed = (/** @type {string} */ p) => p.replaceAll('\\', '/');
 
 /**
+ * A remote's address without how it is reached (https, ssh) or who signs in, so two PCs' clones of one repo compare equal.
+ * A folder stays as it is. @param {string} url
+ */
+export function repoOf(url) {
+  const m = /^(?:\w+:\/\/(?:[^@/]*@)?([^/:]+)(?::\d+)?\/|(?:[^@/\\]+@)([^:/\\]+):)(.+)$/.exec(url.trim());
+  return (m ? `${m[1] ?? m[2]}/${m[3]}` : slashed(url.trim())).replace(/\/+$/, '').replace(/\.git$/i, '').toLowerCase();
+}
+
+/**
  * @param {{rules: import('../../rules/registry.js').Registry, dataDir: string, sleep: (ms: number) => Promise<void>, now: () => number, run?: RunGit}} o
  */
 export function createGitSources({ rules, dataDir, sleep, now, run: start = runGit }) {
@@ -423,10 +432,10 @@ export function createGitSources({ rules, dataDir, sleep, now, run: start = runG
 
   /**
    * The code for change, source_dir, staged_dir or ref, as a layer to freeze from.
-   * @param {{projectFile: string, change: string[]|null, sourceDir: string|null, staged?: import('./staged.js').Staged|null, ref?: string|null, linkedRefs?: Record<string, string>|null, scratch: string, halt: () => void, say: (text: string) => void}} o
+   * @param {{projectFile: string, change: string[]|null, sourceDir: string|null, staged?: import('./staged.js').Staged|null, ref?: string|null, linkedRefs?: Record<string, string>|null, origin?: string|null, scratch: string, halt: () => void, say: (text: string) => void}} o
    * @returns {Promise<Opened>}
    */
-  async function open({ projectFile, change, sourceDir, staged = null, ref = null, linkedRefs = null, scratch, halt, say }) {
+  async function open({ projectFile, change, sourceDir, staged = null, ref = null, linkedRefs = null, origin = null, scratch, halt, say }) {
     const folder = path.dirname(projectFile);
     const checkout = await checkoutOf(folder);
     if (!checkout) throw sourceError(`${folder} is not in a git checkout, so ${ref ? 'ref' : sourceDir ? 'source_dir' : change ? 'change' : 'staged_dir'} has no branch to start from`, 'yours');
@@ -435,6 +444,7 @@ export function createGitSources({ rules, dataDir, sleep, now, run: start = runG
     const root = path.resolve(folder, ...path.relative(real, await fs.promises.realpath(folder)).split(/[\\/]/).filter(Boolean).map(() => '..'));
     if (ref) return refs.open({ checkout, root, real, ref, linkedRefs: linkedRefs ?? {}, scratch, halt, say });
     const url = await urlOf(checkout);
+    if (origin && repoOf(url) !== origin) throw sourceError(`source_dir ${sourceDir} is a checkout of another repo`, 'yours');
     say('fetching the base branch');
     const base = await fetchBase(checkout, url);
     halt();
@@ -457,7 +467,9 @@ export function createGitSources({ rules, dataDir, sleep, now, run: start = runG
       for (const top of new Set([from.top, checkout.top])) for (const rel of await ignoredIn(top)) if (!ignored.has(rel)) ignored.set(rel, top);
       const { outside, borrowed } = besides(root, from.top);
       const layer = await treeLayer({ root, gitDir: base.gitDir, treeish: tree, env: work.env, overlay, ignored, reals: [fromReal, real], outside });
-      return { layer, info: (plan) => ({ main, source_commit: work.head, ...ignoredUsed(plan, ignored, [real], borrowed) }), done: () => fs.promises.rm(scratch, { recursive: true, force: true }) };
+      // A source_dir that is the project's own checkout borrows nothing from a project folder.
+      const lender = from.top.toLowerCase() === checkout.top.toLowerCase() ? [] : [real];
+      return { layer, info: (plan) => ({ main, source_commit: work.head, ...ignoredUsed(plan, ignored, lender, borrowed) }), done: () => fs.promises.rm(scratch, { recursive: true, force: true }) };
     }
     for (const rel of await ignoredIn(checkout.top)) ignored.set(rel, checkout.top);
     const bare = await treeLayer({ root, gitDir: base.gitDir, treeish: base.commit, env: {}, overlay: new Map(), ignored: new Map(), reals: [real] });
@@ -598,5 +610,27 @@ export function createGitSources({ rules, dataDir, sleep, now, run: start = runG
     return fill(PLAYTESTS_SCRIPTED_SOURCE_WHAT_TEXT[kind], { staged: taken, branch: main?.branch ?? '', commit: main?.commit.slice(0, 7) ?? '', files: change?.length === 1 ? '1 file' : `${change?.length ?? 0} files` }); // not-a-rule: git's short hash length
   }
 
-  return { open, linkedRepos, describe, sweep };
+  /** Where a project's file is in its repo, and that repo's remote (repoOf). @param {string} projectFile @returns {Promise<{file: string, origin: string}>} */
+  async function whereIs(projectFile) {
+    const folder = path.dirname(projectFile);
+    const checkout = await checkoutOf(folder);
+    if (!checkout) throw sourceError(`${folder} is not in a git checkout, so source_dir has no branch to start from`, 'yours');
+    const file = slashed(path.relative(await fs.promises.realpath(checkout.top), await fs.promises.realpath(projectFile)));
+    return { file, origin: repoOf(await urlOf(checkout)) };
+  }
+
+  /**
+   * The project file at a path of a checkout's repo, for a project the hub knows and this PC does not: the main checkout's, as
+   * the project folder is for a worktree, else the checkout's own.
+   * @param {string} dir @param {string} file @returns {Promise<string>}
+   */
+  async function projectIn(dir, file) {
+    const from = path.isAbsolute(dir) ? await checkoutOf(dir) : null;
+    if (!from) throw sourceError(`source_dir ${dir} is not a git checkout`, 'yours');
+    const main = path.basename(from.common) === '.git' ? path.dirname(from.common) : from.top;
+    for (const top of [main, from.top]) if (fs.existsSync(path.join(top, file))) return path.join(top, ...file.split('/'));
+    throw sourceError(`source_dir ${dir} has no ${file}`, 'yours');
+  }
+
+  return { open, linkedRepos, describe, sweep, whereIs, projectIn };
 }
