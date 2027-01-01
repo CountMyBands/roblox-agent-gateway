@@ -87,6 +87,8 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   leases.machineDown = (machine) => !machineUp(machine) && router.enabled().some((m) => m.id === machine);
   /** Windows whose sync is being set up, until when: their plugin's "not connected" does not free the lease yet. @type {Map<string, number>} */
   const connecting = new Map();
+  /** Windows the gateway's own connect script runs in now, and how many. It says itself how the connect ended. @type {Map<string, number>} */
+  const connectsNow = new Map();
   /** Test copies' one-time syncs (copySync): the project, and whether it is over. @type {Map<string, {project: string, done: boolean, at: number}>} */
   const copySyncs = new Map();
   /** @param {string} fullId */
@@ -693,8 +695,14 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     const code = connectScript(action, { project, timeoutSeconds, studioId: fullId, host, port, copyOf });
     // The script waits up to timeoutSeconds in Studio; the call gets a margin on top, as in v2.
     const timeoutMs = (timeoutSeconds + ROJO_CONNECT_CALL_MARGIN_SECONDS) * SECOND;
-    const result = await forward('execute_luau', { target_studio_id: fullId, datamodel_type: 'Edit', code }, { timeoutMs, timeoutRule: `rojo_connect's timeout_seconds (${timeoutSeconds} s) + rojo.ROJO_CONNECT_CALL_MARGIN_SECONDS` });
-    return readReport(fullId, result, textOf(result));
+    if (action === 'connect') connectsNow.set(fullId, (connectsNow.get(fullId) ?? 0) + 1);
+    try {
+      const result = await forward('execute_luau', { target_studio_id: fullId, datamodel_type: 'Edit', code }, { timeoutMs, timeoutRule: `rojo_connect's timeout_seconds (${timeoutSeconds} s) + rojo.ROJO_CONNECT_CALL_MARGIN_SECONDS` });
+      return readReport(fullId, result, textOf(result));
+    } finally {
+      const left = (connectsNow.get(fullId) ?? 0) - 1;
+      if (action === 'connect') { if (left > 0) connectsNow.set(fullId, left); else connectsNow.delete(fullId); }
+    }
   }
 
   /**
@@ -832,7 +840,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
 
   /**
    * A window's sync is being set up: for ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS
-   * its plugin's "not connected" reports leave the lease alone.
+   * its plugin's "not connected" reports leave the lease alone, and for as long as the gateway's own connect runs there.
    * @param {string} fullId
    */
   function expectSync(fullId) {
@@ -841,6 +849,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
 
   /** @param {string} fullId */
   function isConnecting(fullId) {
+    if (connectsNow.has(fullId)) return true;
     const until = connecting.get(fullId);
     if (until === undefined) return false;
     if (now() < until) return true;

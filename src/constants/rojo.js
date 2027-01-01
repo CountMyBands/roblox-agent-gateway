@@ -1194,6 +1194,8 @@ export const ROJO_GATEWAY_PLUGIN_AUTO_ACCEPT_PLACE_PROJECT = true;
  * How long a granted lease waits for its window to report the sync (s).
  *
  * Why: Between the lease and the plugin's first "connected" report Rojo is still connecting; a "not connected" report in that time must not free the lease. Once the plugin reports the connect, the lease follows its reports.
+ *   A connect the gateway runs itself keeps its lease until it answers, however long its first sync takes (ROJO_FIRST_SYNC_SECONDS):
+ *   the plugin says "not connected" while its Settings page is open, and a freed lease closes the tunnel under the transfer.
  * v2: none
  * Applies to: rojo_connect, Map
  */
