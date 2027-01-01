@@ -76,9 +76,11 @@ export function createFilesThreads({ idleMs = DEVICES_FILES_WORKER_IDLE_MS } = {
   };
 }
 
-/** The full paths among a call's arguments. @param {*} value @param {string[]} [found] @returns {string[]} */
+/** A machine's id before a full path, as in a target_studio_id: studio_mac:/art, den_pc:C:/art (one letter is a drive). */
+const MACHINE_BEFORE = /^[\w-]{2,}:(?=~|[\\/]|[a-z]:[\\/])/i;
+/** The full paths among a call's arguments, without a machine's id before them. @param {*} value @param {string[]} [found] @returns {string[]} */
 export function pathsIn(value, found = []) {
-  if (typeof value === 'string') { const s = value.trim(); if (/^(~([\\/]|$)|[a-z]:[\\/]|\/)/i.test(s) && !/[\r\n]/.test(s)) found.push(s); } else if (value && typeof value === 'object') for (const v of Object.values(value)) pathsIn(v, found);
+  if (typeof value === 'string') { const s = value.trim().replace(MACHINE_BEFORE, ''); if (/^(~([\\/]|$)|[a-z]:[\\/]|\/)/i.test(s) && !/[\r\n]/.test(s)) found.push(s); } else if (value && typeof value === 'object') for (const v of Object.values(value)) pathsIn(v, found);
   return found;
 }
 
