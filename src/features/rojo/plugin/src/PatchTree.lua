@@ -311,7 +311,9 @@ function PatchTree.build(patch, instanceMap, changeListHeaders)
 				break
 			end
 
-			instanceMap:insert(parentId, parentObject) -- This ensures we can find the parent later
+			if instanceMap.fromInstances[parentObject] == nil then
+				instanceMap:insertMadeUp(parentId, parentObject) -- This ensures we can find the parent later
+			end
 			table.insert(ancestryIds, 1, parentId)
 			knownAncestors[parentId] = true
 			parentObject = parentObject.Parent
@@ -321,8 +323,11 @@ function PatchTree.build(patch, instanceMap, changeListHeaders)
 		tree:buildAncestryNodes(previousId, ancestryIds, patch, instanceMap)
 
 		-- Add this node to tree
-		local nodeId = instanceMap.fromInstances[instance] or HttpService:GenerateGUID(false)
-		instanceMap:insert(nodeId, instance)
+		local nodeId = instanceMap.fromInstances[instance]
+		if nodeId == nil then
+			nodeId = HttpService:GenerateGUID(false)
+			instanceMap:insertMadeUp(nodeId, instance)
+		end
 		tree:addNode(instanceMap.fromInstances[instance.Parent], {
 			id = nodeId,
 			patchType = "Remove",

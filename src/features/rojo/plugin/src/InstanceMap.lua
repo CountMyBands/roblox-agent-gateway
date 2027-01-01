@@ -20,6 +20,14 @@ function InstanceMap.new(onInstanceChanged)
 		-- A map from instances to IDs.
 		fromInstances = {},
 
+		-- IDs made up to show an instance in a list of changes (PatchTree).
+		-- Rojo's server doesn't know them.
+		madeUpIds = {},
+
+		-- What the project dropped but is still there, for what was made by
+		-- hand in it (removeTracked): {instance, parentId}.
+		left = {},
+
 		-- A set of all instances that updates should be paused for. This set
 		-- should generally be empty, and will be filled by pauseInstance
 		-- temporarily.
@@ -90,7 +98,22 @@ function InstanceMap:insert(id, instance)
 	self:__connectSignals(instance)
 end
 
+--[[
+	Like insert, for an instance that only has to be found again under an ID.
+]]
+function InstanceMap:insertMadeUp(id, instance)
+	self:insert(id, instance)
+	self.madeUpIds[id] = true
+end
+
+-- Whether an instance is one of Rojo's: it has an ID the server knows.
+function InstanceMap:tracks(instance)
+	local id = self.fromInstances[instance]
+	return id ~= nil and not self.madeUpIds[id]
+end
+
 function InstanceMap:removeId(id)
+	self.madeUpIds[id] = nil
 	local instance = self.fromIds[id]
 
 	if instance ~= nil then
@@ -105,6 +128,7 @@ function InstanceMap:removeInstance(instance)
 	self:__disconnectSignals(instance)
 
 	if id ~= nil then
+		self.madeUpIds[id] = nil
 		self.fromInstances[instance] = nil
 		self.fromIds[id] = nil
 	end

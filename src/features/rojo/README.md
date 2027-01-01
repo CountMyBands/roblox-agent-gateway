@@ -144,6 +144,24 @@ Design: the Rojo plugin design notes (kept outside the repo); panel: Gemini's r2
   - **Otherwise the person restarts it.** A window still on the old copy `ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS` after the install (one that reports an older build, or, after a first install, one listed since before it that never reported the new build) is never restarted by the gateway, not even a test copy or a window it opened (the user, 2026-12-08). It shows `ROJO_GATEWAY_PLUGIN_RESTART_TEXT` in the plugin's footer (the report answers `{update, restart: true, message}`) and as a grey "Restart to update" tag on its Devices row (`pluginRestart` on the `/api/devices-map` studios row, `api.pluginRestart(id)`), until the person restarts it (the plugin banner's or the dashboard's Restart).
 - **Reaching the gateway from another machine.** The plugin API's port is forwarded to every machine whose app offers tunnels (over its device link) and whose Studios may sync, on their own or only as picked on the dashboard (`ROJO_LINKS_FORWARD_MANAGER_PORT`, `mayPickSync`), not only while a lease there needs it. On a machine that syncs only picks, every answer carries `pickOnly: true`; the panel lists the projects with no Sync button and says "Syncs on <machine> are picked on the RAG dashboard" (QA 2026-12-06: before, the Mac's panel said "Can't reach the gateway" forever).
 
+### What a live update does
+
+Plain Rojo pairs the project with what the place has only on connecting. Here a live update does it too, and it is more careful, because it
+comes when nobody is looking: **it never removes what Rojo doesn't track.**
+
+| While connected | Plain Rojo | The gateway's plugin |
+|---|---|---|
+| The project adds an item the place already has (same name, class and parent) | a second one beside it | takes it over and logs its name when it changes it. Of several, the one whose properties match best, and the first when they match equally; the others stay |
+| A newly mapped folder holds items the project doesn't know | left in the first of the two folders | kept, with one warning that names them, unless `$ignoreUnknownInstances` says they are expected |
+| The project drops a file, a folder or a mapping | everything in it goes | what Rojo tracks goes. Items made by hand stay in their folder, with one warning that names them |
+| It drops a script that holds items made by hand | they go too | they stay, in a Folder of the script's name; when a script of that name comes back, they move into it |
+
+Connecting still removes what the project doesn't know, where `$ignoreUnknownInstances` is off. Dropping a mapping removes the items the
+project has, also those that were in the place before: the plugin is only told that an item is gone, not why. To keep them, disconnect first.
+
+Each update is one step for Undo. Studio doesn't undo a change of a script's source, so a script that is taken over is swapped for a copy, and
+Undo brings back the first one. Code: `src/Reconciler/takeOver.lua` and `removeTracked.lua`.
+
 ## Projects hosted on another machine (`deviceHost.js`)
 
 - **Through its app** (`deviceHost.js`): the app on that machine hosts the project, a Windows PC or a Mac, when its hello offers every `rojo.*` method (`ROJO_HOST_METHODS`; an app that lacks them is told "The app on '<machine>' is too old to host Rojo projects: update it there."). The app reads the file, starts `rojo serve` with its own Rojo (`resolveRojoCommand`) from the file's folder on `ROJO_SERVE_ADDRESS` at the hub's port, its output in the app's `<data>/logs/rojo`, checks it (pid, `/api/rojo`, the log's last line) and stops only real Rojo; it never runs a command the hub sends, and refuses a file that is not a project, a relative path or another address (`src/devices/rojoHost.js`). Paths are in that machine's own style (`checkHostPath`, `hostPaths`: drive letters on Windows). A Studio on the hub reaches it through the app link's L tunnel (`links.js`, `createAppTunnel`). While the app is away its server keeps its pid and the project says why. `test/devices-rojo-host.test.mjs` runs a real hub and a real paired app with fake Rojo processes.

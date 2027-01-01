@@ -16,6 +16,8 @@ local decodeValue = require(script.Parent.decodeValue)
 local reify = require(script.Parent.reify)
 local reifyInstance, applyDeferredRefs = reify.reifyInstance, reify.applyDeferredRefs
 local setProperty = require(script.Parent.setProperty)
+local removal = require(script.Parent.removeTracked)
+local takeOver = require(script.Parent.takeOver)
 
 local function applyPatch(instanceMap, patch)
 	-- Tracks any portions of the patch that could not be applied to the DOM.
@@ -26,10 +28,12 @@ local function applyPatch(instanceMap, patch)
 	-- to ensure that referents can be mapped to instances correctly.
 	local deferredRefs = {}
 
+	-- The server names what it drops by ID. An instance is one that connecting
+	-- found and the project doesn't know: that one goes whole.
 	for _, removedIdOrInstance in ipairs(patch.removed) do
 		local removeInstanceSuccess = pcall(function()
 			if Types.RbxId(removedIdOrInstance) then
-				instanceMap:destroyId(removedIdOrInstance)
+				removal.removeTracked(instanceMap, removedIdOrInstance)
 			else
 				instanceMap:destroyInstance(removedIdOrInstance)
 			end
@@ -39,7 +43,10 @@ local function applyPatch(instanceMap, patch)
 		end
 	end
 
-	for id, virtualInstance in pairs(patch.added) do
+	-- Nothing to take over while connecting: hydrate has paired everything by then.
+	local added, updated = takeOver(instanceMap, patch)
+
+	for id, virtualInstance in pairs(added) do
 		if instanceMap.fromIds[id] ~= nil then
 			-- This instance already exists. We might've already added it in a
 			-- previous iteration of this loop, or maybe this patch was not
@@ -54,9 +61,9 @@ local function applyPatch(instanceMap, patch)
 		--
 		-- This helps us make sure we only reify each instance once, and we
 		-- start from the top.
-		while patch.added[virtualInstance.Parent] ~= nil do
+		while added[virtualInstance.Parent] ~= nil do
 			id = virtualInstance.Parent
-			virtualInstance = patch.added[id]
+			virtualInstance = added[id]
 		end
 
 		local parentInstance = instanceMap.fromIds[virtualInstance.Parent]
@@ -72,7 +79,7 @@ local function applyPatch(instanceMap, patch)
 			)
 		end
 
-		local failedToReify = reifyInstance(deferredRefs, instanceMap, patch.added, id, parentInstance)
+		local failedToReify = reifyInstance(deferredRefs, instanceMap, added, id, parentInstance)
 
 		if not PatchSet.isEmpty(failedToReify) then
 			Log.debug("Failed to reify as part of applying a patch: {:#?}", failedToReify)
@@ -80,7 +87,9 @@ local function applyPatch(instanceMap, patch)
 		end
 	end
 
-	for _, update in ipairs(patch.updated) do
+	removal.settle(instanceMap, patch.added)
+
+	for _, update in ipairs(updated) do
 		local instance = instanceMap.fromIds[update.id]
 
 		if instance == nil then
