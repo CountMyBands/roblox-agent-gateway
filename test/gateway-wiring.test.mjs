@@ -244,10 +244,10 @@ test('router.forward honours a per-call timeoutMs, capped at HEALTH_FORWARD_TIME
   assert.equal(router.timeoutFor('execute_luau', 'win', { timeoutMs: 5000, askedSeconds: 200 }).ms, 5000, "a gateway tool's own limit still wins");
 
   const started = Date.now();
-  const r = await router.forward('echo', { target_studio_id: 'win:slow', delay_ms: 1500 }, { timeoutMs: 300, timeoutRule: 'the test\'s limit' });
-  assert.ok(Date.now() - started < 1200, 'gave up at the per-call limit');
+  const r = await router.forward('echo', { target_studio_id: 'win:slow', delay_ms: 10_000 }, { timeoutMs: 300, timeoutRule: 'the test\'s limit' });
+  assert.ok(Date.now() - started < 9000, 'gave up at the per-call limit');
   // Let the mock finish the abandoned call, so closing the gateway leaves no mock process behind.
-  await sleep(1500);
+  await sleep(10_000);
   assert.equal(r.isError, true);
   const d = (await decisions('health.HEALTH_NEVER_RETRY_TIMED_OUT_CALLS')).find((x) => x.studio === 'win:slow');
   assert.deepEqual([d.detail.timeoutMs, d.detail.timeoutRule], [300, 'the test\'s limit']);

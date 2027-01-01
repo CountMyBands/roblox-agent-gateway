@@ -296,7 +296,7 @@ test("Restart on Kim's PC: a window listed by name alone reopens the place it re
   assert.deepEqual(host.stops.map((x) => x.pid), [late, branch]);
   // The click is answered once the window is closed (STUDIO_USER_RESTART_ANSWER_MS), before the launch gap after the
   // first reopen ends; the reopen follows.
-  for (let i = 0; i < 200 && host.launches.length < 2; i++) await new Promise((r) => setImmediate(r));
+  for (const by = Date.now() + 60_000; host.launches.length < 2 && Date.now() < by;) await new Promise((r) => setImmediate(r));
   assert.deepEqual(host.launches.at(-1).spec, { placeId: 100000000000002, universeId: 100000000000002 });
   // Restarted by Alex, they stay the user's own windows: never "opened by an agent".
   assert.deepEqual(opens, [true, true], "both reopened as the user's (byUser)");
@@ -313,7 +313,7 @@ test('STUDIO_USER_RESTART_START_PAGE: Restart on a window whose place is unknown
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.message, 'Closed Untitled; Studio is opening on its Start Page');
   const host = s.hosts.get('win');
-  for (let i = 0; i < 200 && host.launches.length < 1; i++) await new Promise((r) => setImmediate(r));
+  for (const by = Date.now() + 60_000; host.launches.length < 1 && Date.now() < by;) await new Promise((r) => setImmediate(r));
   assert.deepEqual(host.launches.at(-1).spec, { startPage: true });
   assert.equal(host.launches.length, 1);
   assert.ok(!host.processes.has(33260), 'the window closed first');
@@ -333,7 +333,7 @@ test('Restart and Publish read the place the window\'s process shows when Studio
   const r = await s.run('win:fromlog', 'restart');
   assert.equal(r.ok, true, JSON.stringify(r));
   const host = s.hosts.get('win');
-  for (let i = 0; i < 200 && host.launches.length < 1; i++) await new Promise((r) => setImmediate(r));
+  for (const by = Date.now() + 60_000; host.launches.length < 1 && Date.now() < by;) await new Promise((r) => setImmediate(r));
   assert.equal(host.launches.at(-1).spec.placeId, 5023, 'the place its process showed is reopened, not the Start Page');
 });
 

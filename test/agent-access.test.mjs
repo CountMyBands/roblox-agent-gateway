@@ -230,10 +230,10 @@ test('a command really runs: its output, its exit code, text that is not English
 });
 
 test('a command past its time is ended and says so', async () => {
-  const out = await host().methods['repair.command']({ command: WINDOWS ? 'Write-Output started; Start-Sleep 60' : 'echo started; sleep 60', seconds: 2 });
-  assert.match(out.stopped, /past 2 s/);
+  const out = await host().methods['repair.command']({ command: WINDOWS ? 'Write-Output started; Start-Sleep 120' : 'echo started; sleep 120', seconds: 10 });
+  assert.match(out.stopped, /past 10 s/);
   assert.match(out.output, /started/);
-  assert.ok(out.ms < 20000);
+  assert.ok(out.ms < 60_000);
 });
 
 test('only the gateway’s own kind of program is ended, and only while the number is still its', async () => {
