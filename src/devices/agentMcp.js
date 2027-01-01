@@ -6,10 +6,16 @@
 // machine's device link (client.js agent()), where the hub's own agent
 // endpoint runs it as this device: the same tools, rules, observe-mode
 // refusals and Activity, and the session listed under this machine only.
-// While the link is down a call fails at once with one line saying so
-// (DEVICES_AGENT_MCP_LINK_DOWN_TEXT, HTTP 503), and works again when the app
-// reconnects. A call whose link drops after it went out may have run on the
-// hub: it is never sent again, and its agent is told so
+//
+// A call that comes while the link is down (the hub restarts) waits here, as
+// one on the hub waits in its doorway, and goes out once the app reconnects, in
+// the order the calls came. It waits at most until NETWORK_DOORWAY_HOLD_MS after
+// the link dropped, whenever it came: on a machine that has been offline for
+// longer, a call fails at once with one line saying why
+// (DEVICES_AGENT_MCP_LINK_DOWN_TEXT, HTTP 503). So does every call while this
+// machine is not paired, the hub refuses it, or the app stops. A call its agent
+// cancels or hangs up on is never sent. A call whose link drops after it went
+// out may have run on the hub: it is never sent again, and its agent is told so
 // (DEVICES_AGENT_MCP_LINK_CUT_TEXT, HTTP 502).
 //
 // A client that takes a stream gets the hub's answer in parts as they come:
@@ -20,11 +26,13 @@
 // NETWORK_DRAINING_UPDATE, APP_UPDATE_QUEUES_HELD_CALLS) did not run: this
 // endpoint holds it as the hub's doorway does, asking again every
 // NETWORK_DOORWAY_UPDATE_RETRY_MS while the hub says so, then through the
-// hub's restart (the link drops; NETWORK_DOORWAY_HOLD_MS from the hub's last
-// answer), so the new gateway runs it. While it holds a call whose client
-// takes a stream, the answer opens as a stream that says every
-// NETWORK_MCP_KEEPALIVE_MS that the call is held (a client gives up on 300 s
-// of silence), and the hub's answer goes out on it.
+// hub's restart (the link drops), so the new gateway runs it.
+//
+// While a tool call is held, for either, and its client takes a stream, the
+// answer opens as a stream that says every NETWORK_MCP_KEEPALIVE_MS what the
+// call waits for (a client gives up on 300 s of silence), and the hub's answer
+// goes out on it. Any other request waits without a word: the first answer's
+// headers count for those.
 //
 // Bound to 127.0.0.1 only, and it answers only to a loopback Host
 // (NETWORK_GUARD_LOOPBACK_HOST), so a web page that rebinds its own name to
@@ -34,7 +42,7 @@
 import express from 'express';
 import { ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { LOOPBACK_NAMES, hostName } from '../core/server.js';
-import { AGENT_HEADERS } from '../core/agentEndpoint.js';
+import { AGENT_HEADERS, SESSION_HEADER, sessionIdOf } from '../core/agentEndpoint.js';
 import { errorText } from '../machines/backend.js';
 import { ruleDefault } from '../rules/defaults.js';
 import { fill } from '../core/text.js';
@@ -50,11 +58,10 @@ const UNAVAILABLE = 503; // not-a-rule: HTTP status
 const BAD_GATEWAY = 502; // not-a-rule: HTTP status
 const FAILED = 500; // not-a-rule: HTTP status
 const OK = 200; // not-a-rule: HTTP status
+const ACCEPTED = 202; // not-a-rule: HTTP status
 const SECOND = 1000; // not-a-rule: ms per second
 const LOGGER = 'agent-gateway'; // not-a-rule: the logger name on log notifications, as keepAlive.js
 
-/** @param {number} ms */
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** One SSE event carrying a JSON-RPC message (MCP Streamable HTTP). @param {*} message */
 const sseEvent = (message) => `event: message\ndata: ${typeof message === 'string' ? message : JSON.stringify(message)}\n\n`;
 /** @param {{status: number, headers?: Record<string, string>}} reply */
@@ -116,6 +123,48 @@ export async function startAgentMcp({ client, port = resolveAgentMcpPort(), log 
     res.status(FORBIDDEN).json({ error: NETWORK_GUARD_LOOPBACK_HOST_TEXT });
   });
 
+  // ---- calls that wait for the link
+  const linkUp = () => client.hubOrigin() !== null;
+  /** When calls stopped getting through (the link dropped, or this endpoint opened without one); null: they get through. @type {number|null} */
+  let since = null;
+  let wasUp = false;
+  /** The hub refused this machine: it is asked again and again, and nothing waits for that. */
+  let refused = false;
+  const note = () => {
+    const { state } = client.state;
+    const up = linkUp();
+    if (state === 'refused') refused = true; else if (up || state === 'unpaired') refused = false;
+    if (state === 'unpaired' || (up && !wasUp)) since = null; else if (!up) since ??= Date.now();
+    wasUp = up;
+  };
+  /** Whether a call waits no longer. */
+  const over = () => refused || ['unpaired', 'stopped'].includes(client.state.state) || (since !== null && Date.now() - since >= holdMs);
+  /** What sends each waiting call on, in the order the calls came. @type {(() => void)[]} */
+  let waiting = [];
+  const look = () => {
+    note();
+    if (!waiting.length || !(linkUp() || over())) return;
+    // All at once: each goes on in this order, and sends before the next one does.
+    for (const go of waiting.splice(0)) go();
+  };
+  const looking = setInterval(look, retryMs);
+  looking.unref();
+  /**
+   * The calls held now, for the link or an update. asleep: nothing of it is on its way to the hub.
+   * @typedef {{session: string|undefined, id: *, asleep: boolean, cancelled: boolean, leave: () => void}} Held
+   * @type {Set<Held>}
+   */
+  const held = new Set();
+  /** An agent's notifications/cancelled. Whether it needs to go no further: the call it names never went out. @param {*} body @param {string|undefined} session */
+  const cancel = (body, session) => {
+    // Every agent counts its calls from 0, so only the session tells whose it is.
+    const call = session === undefined ? undefined : [...held].find((c) => c.session === session && c.id === body.params?.requestId);
+    if (!call) return false;
+    call.cancelled = true;
+    if (call.asleep) call.leave();
+    return call.asleep;
+  };
+
   /** Passes one request to the hub and writes its answer back. @param {import('express').Request} req @param {import('express').Response} res */
   const pass = async (req, res) => {
     /** @type {Record<string, string>} */
@@ -126,14 +175,41 @@ export async function startAgentMcp({ client, port = resolveAgentMcpPort(), log 
     }
     const id = !Array.isArray(req.body) && req.body && typeof req.body === 'object' ? req.body.id ?? null : null;
     const tool = String((Array.isArray(req.body) ? req.body[0] : req.body)?.params?.name ?? 'the call');
+    const session = sessionIdOf(headers[SESSION_HEADER]);
+    if (req.body?.method === 'notifications/cancelled' && cancel(req.body, session)) { res.status(ACCEPTED).end(); return; }
     let gone = false;
-    res.on('close', () => { if (!res.writableFinished) gone = true; });
-    /** When the hub first held this call for an update (0: it has not), and how long a dropped link may take to come back. */
+    /** Ends the wait this call is in. @type {() => void} */
+    let wake = () => {};
+    res.on('close', () => { if (!res.writableFinished) gone = true; wake(); });
+    /** When the hub first held this call for an update, and when it first waited for the link (0: it has not). */
     let heldSince = 0;
-    let linkDeadline = 0;
+    let waitsSince = 0;
+    let linkReason = '';
+    /** @type {Held} */
+    const call = {
+      session, id, asleep: false, cancelled: false,
+      // Nobody waits for the answer of a cancelled call, but its request ends.
+      leave: () => { if (keep) clearInterval(keep); if (!res.headersSent) res.status(ACCEPTED); if (!res.writableEnded) res.end(); wake(); },
+    };
+    /** One wait of a held call. @param {(go: () => void) => () => void} start begins it, and answers what takes it back @returns {Promise<boolean>} whether the call goes on */
+    const asleep = async (start) => {
+      if (gone) return false;
+      if (call.cancelled) { call.leave(); return false; }
+      held.add(call);
+      call.asleep = true;
+      await new Promise((resolve) => { const undo = start(() => resolve(undefined)); wake = () => { undo(); resolve(undefined); }; });
+      call.asleep = false;
+      return !gone && !call.cancelled;
+    };
+    const forLink = () => asleep((go) => { waiting.push(go); return () => { waiting = waiting.filter((g) => g !== go); }; });
+    const seconds = (/** @type {number} */ from) => Math.round((Date.now() - from) / SECOND);
+    const says = () => (heldSince
+      ? fill(NETWORK_DOORWAY_UPDATE_HOLD_TEXT, { tool, seconds: seconds(heldSince) })
+      : `${tool} waits for the hub (${seconds(waitsSince)} s so far) and is sent once it is back, so do not send it again. ${linkReason}`);
     /** @type {NodeJS.Timeout|null} the held call's stream keep-alive */
     let keep = null;
     const streams = req.method === 'POST' && String(req.headers.accept ?? '').includes('text/event-stream');
+    const keepTalking = () => { if (!keep && !res.headersSent && streams && req.body?.method === 'tools/call') keep = openHeldStream(res, req.body, says); };
     /** One piece of the answer the hub streams: straight on to the client. @param {import('./client.js').AgentPart} part */
     const onPart = (part) => {
       if (keep) { clearInterval(keep); keep = null; }
@@ -143,28 +219,34 @@ export async function startAgentMcp({ client, port = resolveAgentMcpPort(), log 
     };
     try {
       while (true) {
+        // Those that came before it go first.
+        if (waiting.length && linkUp() && !await forLink()) return;
         let reply;
         try {
           reply = await client.agent({ method: req.method, headers, body: req.body }, streams ? { onPart } : {});
         } catch (e) {
-          // The hub restarting for the update it held this call for: wait for the link, as the doorway waits for the
-          // gateway. A call that went out before the link dropped may have run there: it is never sent again.
-          if (!heldSince || /** @type {*} */ (e)?.name !== 'LinkDown' || /** @type {*} */ (e).sent) throw e;
-          if (Date.now() >= linkDeadline) throw Object.assign(new Error(fill(NETWORK_DOORWAY_HOLD_MS_TEXT, { seconds: Math.round(holdMs / SECOND) })), { name: 'LinkDown' });
-          await wait(retryMs);
-          if (gone) return;
+          // A call that went out before the link dropped may have run there: it is never sent again.
+          if (req.method !== 'POST' || /** @type {*} */ (e)?.name !== 'LinkDown' || /** @type {*} */ (e).sent) throw e;
+          note();
+          // A link that is closing takes nothing either.
+          since ??= Date.now();
+          if (over()) throw heldSince && !refused ? Object.assign(new Error(fill(NETWORK_DOORWAY_HOLD_MS_TEXT, { seconds: Math.round(holdMs / SECOND) })), { name: 'LinkDown' }) : e;
+          linkReason = errorText(e);
+          if (!waitsSince) { waitsSince = Date.now(); if (!heldSince) log(`holding ${tool} until the link to the hub is back`); }
+          keepTalking();
+          if (!await forLink()) return;
           continue;
         }
+        since = null;
         if (req.method === 'POST' && heldForUpdate(reply)) {
           if (!heldSince) { heldSince = Date.now(); log(`holding ${tool} for the gateway's update`); }
-          linkDeadline = Date.now() + holdMs;
-          if (!keep && !res.headersSent && streams) keep = openHeldStream(res, req.body, tool, heldSince);
-          await wait(updateRetryMs);
-          if (gone) return;
+          keepTalking();
+          if (!await asleep((go) => { const t = setTimeout(go, updateRetryMs); return () => clearTimeout(t); })) return;
           continue;
         }
         if (keep) { clearInterval(keep); keep = null; }
-        if (heldSince) log(`delivered ${tool}, held ${Math.round((Date.now() - heldSince) / SECOND)}s for the gateway's update`);
+        if (heldSince) log(`delivered ${tool}, held ${seconds(heldSince)}s for the gateway's update`);
+        else if (waitsSince) log(`delivered ${tool}, held ${seconds(waitsSince)}s for the link to the hub`);
         if (res.headersSent) { intoStream(res, reply, id); return; }
         for (const [k, v] of Object.entries(reply.headers ?? {})) if (typeof v === 'string') res.setHeader(k, v);
         res.status(reply.status).send(reply.body);
@@ -175,6 +257,7 @@ export async function startAgentMcp({ client, port = resolveAgentMcpPort(), log 
       if (err?.name !== 'LinkDown') log(`agent call: ${errorText(e)}`);
       rpcError(res, err?.name === 'LinkDown' ? (err.sent ? BAD_GATEWAY : UNAVAILABLE) : Number.isInteger(err?.status) ? err.status : FAILED, errorText(e), id);
     } finally {
+      held.delete(call);
       if (keep) clearInterval(keep);
     }
   };
@@ -182,9 +265,9 @@ export async function startAgentMcp({ client, port = resolveAgentMcpPort(), log 
   /**
    * Opens a held call's answer as a stream and keeps it talking every NETWORK_MCP_KEEPALIVE_MS, as keepAlive.js does:
    * a progress notification against the client's progressToken, else a debug log message.
-   * @param {import('express').Response} res @param {*} body @param {string} tool @param {number} since
+   * @param {import('express').Response} res @param {*} body @param {() => string} says what the call waits for
    */
-  const openHeldStream = (res, body, tool, since) => {
+  const openHeldStream = (res, body, says) => {
     res.writeHead(OK, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
     res.flushHeaders();
     const token = (Array.isArray(body) ? body[0] : body)?.params?._meta?.progressToken;
@@ -193,7 +276,7 @@ export async function startAgentMcp({ client, port = resolveAgentMcpPort(), log 
     const timer = setInterval(() => {
       if (res.writableEnded || res.destroyed) return;
       ticks += 1;
-      const message = fill(NETWORK_DOORWAY_UPDATE_HOLD_TEXT, { tool, seconds: Math.round((Date.now() - since) / SECOND) });
+      const message = says();
       res.write(sseEvent(hasToken
         ? { jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: token, progress: ticks, message } }
         : { jsonrpc: '2.0', method: 'notifications/message', params: { level: 'debug', logger: LOGGER, data: message } }));
@@ -218,6 +301,7 @@ export async function startAgentMcp({ client, port = resolveAgentMcpPort(), log 
   return {
     url, port: actual,
     close: () => new Promise((resolve) => {
+      clearInterval(looking);
       server.closeAllConnections?.();
       server.close(() => resolve());
     }),
