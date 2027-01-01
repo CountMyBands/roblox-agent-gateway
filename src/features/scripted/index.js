@@ -70,12 +70,12 @@ import {
   REPORT_PART, reportMarkdown, requestLuau, round, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, unitAckLuau, overridesLuau, modelBox, placeModelsLuau, stageModelsLuau, readSettingsLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, UNITS_SUITE, SUITES_FOLDER,
   manualSkippedText, helperNamedText, suiteHelper, suiteManual, unitHelpers, unitModules, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from './harness.js';
-import { DEVICES_CODE_TWO_PCS_TEXT } from '../../constants/devices.js';
+import { DEVICES_CODE_RESTARTED_TEXT, DEVICES_CODE_TWO_PCS_TEXT } from '../../constants/devices.js';
 import { parseOverrides, resolveModule } from './overrides.js';
 import { gameFileOf, notRead, parsePlace, placeText, planPlaces, planSettings, readBack, readGameFile, refusedOverride, suitePlace } from './placeRows.js';
 import { refArgs, refSchema } from './gitRefs.js';
 import { createCodeThere } from './codeThere.js';
-import { createSources } from './sources.js';
+import { createSources, isKeptFormat } from './sources.js';
 import { isIn } from './layers.js';
 import { createCodeCheck, deliveryError } from './codeCheck.js';
 import { createScriptList, eachScript, emptyRoot, namesText, shownPath, shownScript } from './scriptList.js';
@@ -83,8 +83,8 @@ import { placeFileFor } from './placeFile.js';
 import { placeScriptEntries } from './placeScripts.js';
 import { casesRan, compactAnswer, pageAnswer, verdictIsError, verdictOf } from './answer.js';
 import {
-  PLAYTESTS_SCRIPTED_CALL_CODE_UNKNOWN_TEXT, PLAYTESTS_SCRIPTED_HELD_CODE_TEXT, PLAYTESTS_SCRIPTED_HELD_IN_LINE_TEXT, PLAYTESTS_SCRIPTED_HELD_RESTART_TEXT, PLAYTESTS_SCRIPTED_HELD_TEXT, PLAYTESTS_SCRIPTED_HELD_UPDATE_TEXT, PLAYTESTS_SCRIPTED_KEPT_CODE_LOST_TEXT, PLAYTESTS_SCRIPTED_KEPT_FORMAT,
-  PLAYTESTS_SCRIPTED_ASKED_CHANGED_TEXT, PLAYTESTS_SCRIPTED_PLACE_FILE_SUFFIX, PLAYTESTS_SCRIPTED_PLACE_FILE_THERE_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT, PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES, PLAYTESTS_SCRIPTED_DELIVERY_TEXT, PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT, PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT, PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_NO_LIST_TEXT, PLAYTESTS_SCRIPTED_REMOVED_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS,
+  PLAYTESTS_SCRIPTED_CALL_CODE_UNKNOWN_TEXT, PLAYTESTS_SCRIPTED_HELD_CODE_TEXT, PLAYTESTS_SCRIPTED_HELD_IN_LINE_TEXT, PLAYTESTS_SCRIPTED_HELD_RESTART_TEXT, PLAYTESTS_SCRIPTED_HELD_TEXT, PLAYTESTS_SCRIPTED_HELD_UPDATE_TEXT, PLAYTESTS_SCRIPTED_KEPT_CODE_LOST_TEXT, PLAYTESTS_SCRIPTED_KEPT_FORMAT, PLAYTESTS_SCRIPTED_KEPT_FORMAT_PLAIN,
+  PLAYTESTS_SCRIPTED_ASKED_CHANGED_TEXT, PLAYTESTS_SCRIPTED_PLACE_FILE_SUFFIX, PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT, PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES, PLAYTESTS_SCRIPTED_DELIVERY_TEXT, PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT, PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT, PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_NO_LIST_TEXT, PLAYTESTS_SCRIPTED_REMOVED_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS,
   PLAYTESTS_MACHINE_GAME_FAULT_TEXT, PLAYTESTS_MACHINE_TRIAL_CLIENTS, PLAYTESTS_MACHINE_TRIAL_DID_TEXT, PLAYTESTS_MACHINE_VERDICT_TEXT, PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, PLAYTESTS_SCRIPTED_REPORT_UNREADABLE_TEXT, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
 } from '../../constants/playtests.js';
 import { createAgentTests } from './agentTests.js';
@@ -2843,9 +2843,14 @@ export function createFeature(ctx) {
         kept = await read;
         halted();
       }
-      const local = kept && 'code' in kept ? null : await localPlaceOf(project, args.place_file);
+      // Its app opened that folder for the call, which the restart ended (DEVICES_CODE_RESTARTED_TEXT).
+      const folder = args.source_dir ?? args.staged_dir;
+      if (callCtx.resumed && !kept && on && folder) throw Object.assign(new Error(fill(DEVICES_CODE_RESTARTED_TEXT, { folder, machine: on })), { fault: 'gateway' });
+      // A project on another PC names its place file there, and its app freezes it with the code.
+      const placeThere = hostOf(project) !== null && args.place_file == null;
+      const local = (kept && 'code' in kept) || placeThere ? null : placeFileFor({ project, asked: args.place_file, files });
       if (local && 'error' in local) throw Object.assign(new Error(local.error), { fault: 'yours' });
-      if (kept && 'code' in kept) { frozen = kept; callCtx.kept?.(id); } else frozen = await sources().freeze({ localPlace: local?.file ?? null, localPlaceAs: args.place_as ?? null, earlier: kept?.atCall ?? null, onKept: () => callCtx.kept?.(id), id, project, on, inRepo: args.in_repo ?? null, began: () => callCtx.placed?.(), change: args.change ?? null, sourceDir: args.source_dir ?? null, stagedDir: args.staged_dir ?? null, stagedAs: args.staged_as ?? null, stagedInside: args.staged_inside, ref: args.ref ?? null, linkedRefs: args.linked_refs ?? null, halt: halted, say: callCtx.progress, line: held });
+      if (kept && 'code' in kept) { frozen = kept; callCtx.kept?.(id); } else frozen = await sources().freeze({ localPlace: local?.file ?? null, localPlaceAs: args.place_as ?? null, placeThere, earlier: kept?.atCall ?? null, onKept: () => callCtx.kept?.(id), id, project, on, inRepo: args.in_repo ?? null, began: () => callCtx.placed?.(), change: args.change ?? null, sourceDir: args.source_dir ?? null, stagedDir: args.staged_dir ?? null, stagedAs: args.staged_as ?? null, stagedInside: args.staged_inside, ref: args.ref ?? null, linkedRefs: args.linked_refs ?? null, halt: halted, say: callCtx.progress, line: held });
       // Neither its code nor what the folder held at the call was on the disk yet when the gateway stopped.
       if (callCtx.resumed && !kept) frozen.code.changed_since_call = fill(PLAYTESTS_SCRIPTED_CALL_CODE_UNKNOWN_TEXT, { time: clockOf(frozen.code.taken_at) });
       placeTaken.add(id);
@@ -3208,17 +3213,6 @@ export function createFeature(ctx) {
   const hostOf = (project) => (project.host && project.host !== router?.hub?.() ? project.host : null);
 
   /**
-   * The place file a run's copies are made from (placeFile.js). A project on another PC is not looked for here: when it names a
-   * file of its own there, the run says so, as only place_file brings one over.
-   * @param {Project} project @param {*} asked @param {{id?: string, name: string}[]} [others]
-   */
-  async function localPlaceOf(project, asked, others) {
-    const host = hostOf(project);
-    if (host && asked == null) return await there?.namesPlace(host, project.projectPath) ? { error: fill(PLAYTESTS_SCRIPTED_PLACE_FILE_THERE_TEXT, { project: project.name, host }) } : null;
-    return placeFileFor({ project, asked, files, ...(others ? { others } : {}) });
-  }
-
-  /**
    * Every Rojo project on the PC the caller runs on, one per repo (PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO), and why each one
    * on another machine (elsewhere, PLAYTESTS_SCRIPTED_HOSTED_ELSEWHERE_TEXT) or on the user's list (leftOut) is left out.
    * @param {string|null} near that PC; null: the hub
@@ -3381,7 +3375,7 @@ export function createFeature(ctx) {
       for (const r of saved.runs.slice(0, PLAYTESTS_SCRIPTED_RECENT_RUNS)) {
         if (!r?.id) continue;
         const was = r.state === 'running' && !r.copies?.length ? saved.waiting?.[r.id] : null;
-        if (was?.format === PLAYTESTS_SCRIPTED_KEPT_FORMAT) {
+        if (isKeptFormat(was?.format)) {
           // It had no copy yet: it goes on (start()), and its code is not swept meanwhile.
           resumes.unshift({ record: r, was });
           asked.set(r.id, was);
@@ -3747,13 +3741,14 @@ export function createFeature(ctx) {
     }
     const background = typeof args.async === 'boolean' ? args.async : PLAYTESTS_SCRIPTED_ASYNC_DEFAULT;
     // PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS: a call sent again with its key gets the run it started, never a second one.
-    // Nothing below waits until startRun has recorded the key, so two calls with one key cannot both start a run.
+    // Another PC may be asked about the project before startRun has recorded the key: a second call with it waits for that.
     const key = PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS && typeof args.idempotency_key === 'string' ? args.idempotency_key.trim() : '';
     if (key && runsLoadError) return refusedAnswer(runsLoadError.message);
     // The PC the caller runs on: a name of a project, and a folder, are meant there first.
     const near = callCtx.files?.device ?? null;
     // Each call brings its own copy of a place file: the same file is known by its path there.
     const digest = key ? argsDigest({ ...args, ...(near ? { near } : {}), ...(args.place_as ? { place_file: null } : {}) }) : '';
+    while (key && starting.has(key)) await starting.get(key);
     const same = key ? recent.find((r) => r.idempotencyKey === key) : undefined;
     if (same) {
       if (same.argsDigest !== digest) return refusedAnswer(fill(PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, { key, run: same.id }), { run: same.id });
@@ -3766,6 +3761,26 @@ export function createFeature(ctx) {
       const out = finishedAnswer(same, wholeAnswer(same));
       return { ...out, value: { ...out.value, resent: true } };
     }
+    /** Called once the run is recorded, or the call refused. @type {() => void} */
+    let recorded = () => {};
+    if (key) {
+      /** @type {Promise<unknown>} */
+      const mine = new Promise((resolve) => { recorded = () => { if (starting.get(key) === mine) starting.delete(key); resolve(undefined); }; });
+      starting.set(key, mine);
+    }
+    try { return await begin(args, callCtx, { query, near, background, idem: key ? { key, digest } : null, recorded }); } finally { recorded(); }
+  }
+
+  /** The calls with an idempotency_key whose run is not recorded yet. @type {Map<string, Promise<unknown>>} */
+  const starting = new Map();
+
+  /**
+   * Checks what a new run was asked, and starts it.
+   * @param {Record<string, *>} args @param {RunCallCtx} callCtx
+   * @param {{query: string, near: string|null, background: boolean, idem: {key: string, digest: string}|null, recorded: () => void}} o
+   * @returns {Promise<{value: Record<string, *>, isError: boolean}>}
+   */
+  async function begin(args, callCtx, { query, near, background, idem, recorded }) {
     /** @type {Project[]} */
     let projects;
     if (query.toLowerCase() === 'all') {
@@ -3784,9 +3799,15 @@ export function createFeature(ctx) {
     }
     // place_file, or the one the project names (placeFile.js): looked at again as the run takes it.
     if (args.place_file != null && query.toLowerCase() === 'all') return refusedAnswer("place_file is one game's place: run one project, not 'all'.");
+    /** What is beside the project file of a project on another PC. @type {Awaited<ReturnType<import('./codeThere.js').CodeThere['game']>>|null} */
+    let beside = null;
     if (query.toLowerCase() !== 'all') {
-      const local = await localPlaceOf(projects[0], args.place_file, need('projects').list?.() ?? []).catch((e) => ({ error: errorText(e) }));
+      const host = hostOf(projects[0]);
+      try { if (host && there) beside = await there.game(host, projects[0].projectPath); } catch (e) { return refusedAnswer(errorText(e)); }
+      const local = host && args.place_file == null ? beside?.place ?? null : placeFileFor({ project: projects[0], asked: args.place_file, files, others: need('projects').list?.() ?? [] });
       if (local && 'error' in local) return refusedAnswer(local.error);
+      const offLimits = host && local ? placeOffLimits(projects[0], local.file) : null;
+      if (offLimits) return refusedAnswer(offLimits);
     }
     // ref: which commits (gitRefs.js). Whether they are there is found as the run starts.
     const at = refArgs(args);
@@ -3826,9 +3847,7 @@ export function createFeature(ctx) {
     if (projects.length === 1 && query.toLowerCase() !== 'all') {
       // The run reads it again in its own frozen code; when that is the project folder, a mistake in it answers now.
       const its = !args.change && !args.source_dir && !args.staged_dir && !args.ref;
-      const host = hostOf(projects[0]);
-      let text;
-      try { text = !host ? files.readFile(gameFileOf(path.dirname(projects[0].projectPath))) : there ? await there.game(host, projects[0].projectPath) : null; } catch (e) { return refusedAnswer(errorText(e)); }
+      const text = hostOf(projects[0]) ? beside?.text ?? null : files.readFile(gameFileOf(path.dirname(projects[0].projectPath)));
       try { game = text === null ? null : readGameFile(text); } catch (e) { if (its) return refusedAnswer(errorText(e)); }
       if (its && !game && playsAs.place != null) return refusedAnswer(fill(PLAYTESTS_SCRIPTED_PLACE_NEEDS_FILE_TEXT, { file: PLAYTESTS_SCRIPTED_GAME_FILE }));
     }
@@ -3856,7 +3875,8 @@ export function createFeature(ctx) {
     /** @type {() => void} */
     let placed = () => {};
     const isPlaced = new Promise((resolve) => { placed = () => resolve(undefined); });
-    const { record, entry } = startRun(projects, args, callCtx, placed, key ? { key, digest } : null);
+    const { record, entry } = startRun(projects, args, callCtx, placed, idem);
+    recorded();
     if (!background) return endOf(record, entry, callCtx);
     // In the background: answer once a copy is queued or opening (a run that ends before, such as one with no tests, answers whole).
     await Promise.race([entry.done, isPlaced]);
@@ -3936,7 +3956,7 @@ export function createFeature(ctx) {
     const entry = { done: /** @type {*} */ (null), finished: false, detached: false, sinks: new Set(), groups: [], doing: '', stays: () => false, calls: new Set(), collects: new Set(), heldSince: again?.was.heldSince ?? null, heldMs: again?.was.heldMs ?? 0 };
     if (callCtx.progress) entry.sinks.add(callCtx.progress);
     live.set(record.id, entry);
-    asked.set(record.id, { format: PLAYTESTS_SCRIPTED_KEPT_FORMAT, projects: projects.map((p) => p.id), args, ...(callCtx.session ? { session: callCtx.session } : {}), ...(callCtx.rawArgs ? { rawArgs: callCtx.rawArgs } : {}) });
+    asked.set(record.id, { format: args.place_file != null || [...OWN_NOTES].some((name) => args[name] !== undefined) || projects.some((p) => hostOf(p)) ? PLAYTESTS_SCRIPTED_KEPT_FORMAT : PLAYTESTS_SCRIPTED_KEPT_FORMAT_PLAIN, projects: projects.map((p) => p.id), args, ...(callCtx.session ? { session: callCtx.session } : {}), ...(callCtx.rawArgs ? { rawArgs: callCtx.rawArgs } : {}) });
     prune();
     const persisted = saveRuns();
     // Its request and every game's code are on the disk: from here the next gateway can go on with it.

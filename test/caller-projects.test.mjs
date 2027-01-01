@@ -18,8 +18,8 @@ import { createCodeThere } from '../src/features/scripted/codeThere.js';
 import { placeFileNoteOf } from '../src/features/scripted/placeFile.js';
 import { repoOf } from '../src/features/scripted/gitSources.js';
 import { createSources } from '../src/features/scripted/sources.js';
-import { PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR } from '../src/constants/playtests.js';
-import { DEVICES_LINK_PIECES_ABANDONED_MS } from '../src/constants/devices.js';
+import { PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE } from '../src/constants/playtests.js';
+import { DEVICES_CODE_FORMAT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PIECES_ABANDONED_MS } from '../src/constants/devices.js';
 import { oneProject, setup, tmp as runTmp } from './scripted-fakes.mjs';
 
 const ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Alex', GIT_AUTHOR_EMAIL: 'alex@example.com', GIT_COMMITTER_NAME: 'Alex', GIT_COMMITTER_EMAIL: 'alex@example.com' };
@@ -304,7 +304,7 @@ test('a cancelled run, a hub that went away, an app that is too old and a file t
   assert.deepEqual(left(pc.hubData), []);
 
   // The hub starts one and never asks again.
-  await pc.devices.call('den_pc', 'code.start', { code: 'lost', project: project.projectPath, name: 'Hollow Game', rules: {} });
+  await pc.devices.call('den_pc', 'code.start', { format: DEVICES_CODE_FORMAT, code: 'lost', project: project.projectPath, name: 'Hollow Game', rules: {} });
   await until('it is frozen', () => left(pc.appData).length === 1);
   await until('it is ready', () => fs.existsSync(path.join(pc.appData, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, 'lost', 'frozen.json')));
   at += DEVICES_LINK_PIECES_ABANDONED_MS + 1;
@@ -323,6 +323,65 @@ test('a cancelled run, a hub that went away, an app that is too old and a file t
   pc.devices.away = true;
   await assert.rejects(pc.sources.freeze({ id: 'r4', project, on: 'den_pc' }), /the code on 'den_pc' could not be taken: 'den_pc' is not connected/);
   pc.devices.away = false;
+});
+
+test('a hub and an app that know different things: the run stops, and says which of the two to update', async (t) => {
+  const pc = pcs();
+  t.after(pc.close);
+  const root = tmp();
+  put(root, { ...GAME, 'Packages/Signal.lua': 'return 1' });
+  const project = { name: 'Hollow Game', projectPath: path.join(root, 'default.project.json') };
+  const real = pc.devices.methods;
+  for (const [by, said] of [[-1, /'den_pc'.*too old.*Update the app on that PC/], [1, /'den_pc'.*newer than the one on the hub\. Update the hub/]]) {
+    pc.devices.methods = { ...real, 'code.start': async () => ({ format: DEVICES_CODE_FORMAT + by }) };
+    await assert.rejects(pc.sources.freeze({ id: 'r1', project, on: 'den_pc' }), (e) => e.fault === 'user' && said.test(e.message));
+  }
+  pc.devices.methods = real;
+  // The app's own end: another form starts nothing, and a name it does not know is not passed over.
+  assert.deepEqual(await real['code.start']({ format: DEVICES_CODE_FORMAT + 1, code: 'x', project: project.projectPath, rules: {} }), { format: DEVICES_CODE_FORMAT });
+  await assert.rejects(real['code.start']({ format: DEVICES_CODE_FORMAT, code: 'x', project: project.projectPath, rules: {}, later: 1 }), /does not know 'later'/);
+  assert.deepEqual([left(pc.appData), left(pc.hubData)], [[], []]);
+});
+
+test("the place file a project on a paired PC names is frozen there with its code, and comes whole", async (t) => {
+  const pc = pcs();
+  t.after(pc.close);
+  const top = tmp();
+  const root = path.join(top, 'repo');
+  put(root, { ...GAME, 'Packages/Signal.lua': 'return 1' });
+  const project = { name: 'Hollow Game', projectPath: path.join(root, 'default.project.json') };
+  const place = path.join(top, 'core.rbxl');
+  // More than one piece of the link, and nothing that packs small.
+  const bytes = crypto.randomBytes(DEVICES_LINK_CHUNK_BYTES + 1000);
+  fs.writeFileSync(place, bytes);
+  const note = (file) => fs.writeFileSync(path.join(root, 'default.place-file.json'), JSON.stringify({ file }));
+  const freeze = (o = {}) => pc.sources.freeze({ id: 'r1', project, on: 'den_pc', placeThere: true, ...o });
+  assert.equal((await freeze()).place, null, 'it names none');
+  note('../core.rbxl');
+  const other = await freeze({ id: 'r2', placeThere: false });
+  assert.equal(other.place, null, 'not asked for');
+  await other.drop();
+  const frozen = await freeze();
+  await frozen.whole;
+  assert.deepEqual([frozen.place.from, fs.readFileSync(frozen.place.file).equals(bytes), frozen.code.local_place.file], [place, true, place]);
+  const again = await createSources({ rules: createRegistry(), activity: new Activity(createRegistry()), dataDir: pc.hubData }).revive('r1');
+  assert.equal(again.place.from, place, 'a restarted gateway has it too');
+  await until('nothing of it stays there', () => !left(pc.appData).length);
+  await frozen.drop();
+
+  // The note comes with the repo: whatever it names, only a place file that is there, and none of the app's own.
+  const secret = path.join(top, 'secret.txt');
+  put(pc.appData, { 'kept/own.rbxl': 'x' });
+  fs.writeFileSync(secret, 'x');
+  const refused = [[secret, /is not a \.rbxl/], ['../gone/core.rbxl', /there is no place file at/], [path.join(pc.appData, 'kept/own.rbxl'), /the gateway app's own/]];
+  if (process.platform === 'win32') refused.push(['//den-nas/places/core.rbxl', /on another computer/]);
+  else { fs.symlinkSync(secret, path.join(root, 'link.rbxl')); refused.push(['link.rbxl', /is not a \.rbxl/]); }
+  for (const [file, said] of refused) {
+    note(file);
+    await assert.rejects(freeze(), (e) => e.fault === 'yours' && said.test(e.message), file);
+    assert.match((await pc.there.game('den_pc', project.projectPath)).place.error, said);
+  }
+  assert.deepEqual(left(pc.hubData), []);
 });
 
 test("what an app says it froze is checked before any of it is written", async (t) => {
@@ -354,7 +413,11 @@ test("what an app says it froze is checked before any of it is written", async (
     [(v) => { v.files[0][0] = 'outside.lua'; }, /no file of a run/],
     [(v) => { v.files[0][0] = 'files/con:x.lua'; }, /not every PC can keep/],
     [(v) => { v.repoDir = '../..'; }, /not a file name/],
-    [(v) => { v.format += 1; }, /too old/],
+    [(v) => { v.later = 1; }, /its app says 'later' of it, which the hub does not know/],
+    [(v) => { delete v.place; }, /does not say which place file it goes with/],
+    [(v) => { v.place = { kept: 'place/core.rbxl', from: '/places/core.rbxl' }; }, /did not send the place file/],
+    [(v) => { v.place = { kept: '../core.rbxl', from: '/places/core.rbxl' }; v.files[0][0] = '../core.rbxl'; }, /not every PC can keep/],
+    [(v) => { v.files[0][0] = 'place/core.rbxl'; }, /no file of a run/],
     ...(process.platform === 'linux' ? [] : [/** @type {[(v: *) => void, RegExp]} */ ([(v) => { v.files[1][0] = v.files[0][0].toUpperCase().replace('FILES/', 'files/'); }, /only in upper and lower case/])]),
   ])) {
     say(change);
@@ -417,21 +480,77 @@ test('run_playtest: a PC that goes away once its code is frozen changes nothing 
   assert.equal(after, 1, 'nothing more is asked of it');
 });
 
-test("run_playtest: a place file for a project on a paired PC is the one the call brought; one the project names there is never looked for here", async (t) => {
+test("run_playtest: a place file for a project on a paired PC is the one the call brought, else the one the project names there", async (t) => {
   const opened = [];
-  const g = gateway(t, { host: 'den_pc', caller: 'den_pc', open: async (_a, _n, callCtx) => { opened.push(callCtx.runPlace && fs.readFileSync(callCtx.runPlace.file, 'utf8')); } });
+  const g = gateway(t, { host: 'den_pc', caller: 'den_pc', values: { global: { 'playtests.placesAgentsCantPlaytest': ['777'] } }, open: async (_a, _n, callCtx) => { opened.push(callCtx.runPlace && fs.readFileSync(callCtx.runPlace.file, 'utf8')); } });
   const at = path.join(g.root, 'hollow.rbxl');
   fs.writeFileSync(at, 'the place');
   const note = placeFileNoteOf(g.project.projectPath);
   const { value } = await g.ask({ place_file: at });
   assert.equal(value.ok, true, value.error);
   assert.deepEqual([opened, value.code.machine, value.code.local_place.file], [['the place'], 'den_pc', at]);
-  // The same path is on this disk too: what is at it here says nothing about the other PC.
-  fs.writeFileSync(note, JSON.stringify({ file: at }));
+  const its = path.join(g.root, 'core.rbxl');
+  fs.writeFileSync(its, "the project's own");
+  fs.writeFileSync(note, JSON.stringify({ file: its }));
   const named = await g.ask({});
-  assert.match(named.value.error, /on 'den_pc' names a place file of its own, which only place_file brings over/);
-  assert.equal(opened.length, 1, 'nothing opened');
-  assert.equal((await g.ask({ place_file: at })).value.ok, true, 'the one the call gives counts');
+  assert.deepEqual([named.value.ok, opened.at(-1), named.value.code.local_place.file], [true, "the project's own", its], named.value.error);
+  await g.ask({ place_file: at });
+  assert.equal(opened.at(-1), 'the place', 'the one the call gives counts');
+  // The list of places agents can't playtest goes by the file's name there.
+  fs.writeFileSync(path.join(g.root, '777.rbxl'), 'x');
+  fs.writeFileSync(note, JSON.stringify({ file: path.join(g.root, '777.rbxl') }));
+  const before = opened.length;
+  const listed = await g.ask({});
+  assert.match(listed.value.error, /Place 777 is on the Places agents can't playtest list/);
+  fs.writeFileSync(note, '{');
+  assert.match((await g.ask({})).value.error, /is not valid JSON/);
+  assert.equal(opened.length, before, 'nothing opened');
+});
+
+test('run_playtest: two calls with one idempotency_key start one run, also while another PC is asked about the project', async (t) => {
+  const g = gateway(t, { host: 'den_pc', caller: 'den_pc' });
+  const both = await Promise.all([g.ask({ idempotency_key: 'k' }), g.ask({ idempotency_key: 'k' })]);
+  assert.equal(g.feature.runs.list().length, 1);
+  assert.deepEqual(both.map(({ shown }) => [shown.verdict === 'passed', shown.resent]), [[true, undefined], [true, true]]);
+  // A call that was refused leaves the key free.
+  const bad = { idempotency_key: 'k2', source_dir: '' };
+  assert.deepEqual((await Promise.all([g.ask(bad), g.ask(bad)])).map(({ value }) => value.error), ['source_dir is empty.', 'source_dir is empty.']);
+});
+
+test('run_playtest: a hub that restarts before it has the code of a source_dir there says so, and tests nothing else', async (t) => {
+  for (const [args, said] of [[{ source_dir: true }, /^nothing was tested: the gateway restarted before it had the code of '.*clone' from 'den_pc'.*Run it again/], [{}, null]]) {
+    const g = gateway(t, { host: 'den_pc', caller: 'den_pc' });
+    const clone = path.join(g.root, 'clone');
+    fs.mkdirSync(clone);
+    // Its app is still at it when the hub stops.
+    const call = g.pc.devices.call;
+    let asked = false;
+    g.pc.devices.call = async (m, method, params) => { if (method !== 'code.state') return call(m, method, params); asked = true; await new Promise((r) => { setTimeout(r, 20); }); return { version: 1, doing: 'freezing', began: true }; };
+    void g.ask({ async: true, ...(args.source_dir ? { source_dir: clone } : {}) });
+    await until('its app is asked', () => asked);
+    const runs = path.join(g.pc.hubData, PLAYTESTS_SCRIPTED_RUNS_FILE);
+    await until('the run is on the disk', () => fs.existsSync(runs) && Object.keys(JSON.parse(fs.readFileSync(runs, 'utf8')).waiting).length === 1);
+    const [run] = g.feature.runs.list();
+    g.feature.updateHeld();
+    g.feature.drain();
+    await g.feature.stop();
+
+    g.pc.devices.call = call;
+    const opened = [];
+    const next = setup({ projects: g.projects, devices: g.pc.devices, dataDir: g.pc.hubData, ids: 'next', open: async () => { opened.push(1); } });
+    await next.feature.start();
+    await until('it ended', () => next.feature.runs.list().find((r) => r.id === run.id)?.state !== 'running');
+    const answer = next.feature.runs.answer(run.id);
+    if (said) {
+      assert.deepEqual([next.feature.runs.list()[0].state, opened.length], ['untested', 0]);
+      assert.match(JSON.stringify(answer.error ?? answer.games?.[0]?.error).replaceAll('\\\\', '\\').slice(1), said);
+    } else {
+      assert.equal(next.feature.runs.list()[0].state, 'passed', JSON.stringify(answer).slice(0, 400));
+      assert.equal(answer.code.machine, 'den_pc', 'the project there, as it is now');
+      assert.match(JSON.stringify(answer.code.changed_since_call), /restart/);
+    }
+    await next.feature.stop();
+  }
 });
 
 test('run_playtest: what the gateway notes about a folder is not a caller\'s to say', async (t) => {
