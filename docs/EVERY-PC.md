@@ -137,5 +137,5 @@ as it does today, except for the refused paths above.
 Reading a saved place without opening it (search it, take a piece out) is built for step 1: the file is on the caller's PC and is
 read there.
 
-`test/every-pc.test.mjs` runs the same call as the hub and as a paired PC and expects the same result. Each step moves its
-tools on the list to *Same* and adds them there.
+`test/every-pc.test.mjs` runs the same call as the hub and as a paired PC and expects the same result; `test/caller-files.test.mjs` does it
+with files, each on its caller's PC. Each step moves its tools on the list to *Same* and adds them there.
