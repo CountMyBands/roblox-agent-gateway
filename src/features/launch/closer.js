@@ -99,7 +99,7 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
    * @param {PlaceProcess[]} procs @param {string} id @param {ReturnType<Launcher['openedAs']>} opened @param {boolean} alive
    * @param {import('./studios.js').Identity} identity  what the window is known to show
    * Several processes on one gateway copy file (isTestCopyFile: TEST_COPIES_RECOGNISE_PATTERN) are that copy: all of them close.
-   * @returns {{proc: PlaceProcess, also?: PlaceProcess[]}|{gone: true}|{problem: string}}
+   * @returns {{proc: PlaceProcess, also?: PlaceProcess[]}|{gone: true}|{problem: string, unseen?: boolean}}  unseen: no process there shows its place
    */
   function findProcess(procs, id, opened, alive, identity) {
     if (opened?.launched) {
@@ -109,7 +109,8 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     if (opened?.launched && !alive) return { gone: true };
     const matches = procs.filter((p) => claimsProcess(identity, p));
     if (matches.length === 1) return { proc: matches[0] };
-    if (!matches.length) return opened?.launched ? { gone: true } : { problem: `no Studio process on that machine shows this window's place${identity.placeId ? ` (place ${identity.placeId})` : identity.file ? ` ('${identity.file}')` : ''}` };
+    // It answered a moment ago, so it is open, whatever the process list shows (calling it closed hides a window that is in use).
+    if (!matches.length) return { unseen: true, problem: `no Studio process on that machine shows this window's place${identity.placeId ? ` (place ${identity.placeId})` : identity.file ? ` ('${identity.file}')` : ''}` };
     if (!STUDIO_CLOSE_EXACT_PROCESS_ONLY) return { proc: matches[0] };
     const files = new Set(matches.map((p) => (p.file && isTestCopyFile(p.file) ? String(p.file).toLowerCase() : null)));
     if (files.size === 1 && !files.has(null)) return { proc: matches[0], also: matches.slice(1) };
@@ -185,12 +186,16 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     }
     let found = findProcess(procs, id, opened, Boolean(state), identity);
     // A window that shows no place (Studio can't be asked there): the one process the studios feature resolved for it,
-    // the pid the window panel shows, when that process is still listed. Never a guess between several.
-    if ('problem' in found && !identity.placeId && !identity.file && processOf) {
+    // the pid the window panel shows, when that process is still listed. Never a guess between several, and never a process
+    // that shows another place than the window does.
+    const placeless = !identity.placeId && !identity.file;
+    if ('problem' in found && (placeless || found.unseen) && processOf) {
       const p = await processOf(id).catch(() => null);
       const proc = p && 'pid' in p ? procs.find((q) => q.pid === p.pid) : null;
-      if (proc) found = { proc };
+      if (proc && (placeless || (!proc.placeId && !proc.file))) found = { proc };
     }
+    // It closed by itself since it answered.
+    if ('problem' in found && found.unseen && ours && state && !(await studios.mode(id).catch(() => null))) found = { gone: true };
     // STUDIO_CLOSE_EMPTY_ARE_ALIKE: nothing tells empty Studios apart, and nothing needs to.
     let alike = false;
     if ('problem' in found && emptyStartPage && STUDIO_CLOSE_EMPTY_ARE_ALIKE) {
