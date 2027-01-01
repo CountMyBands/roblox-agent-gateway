@@ -101,6 +101,11 @@ export function createFeature({ rules, router, now = Date.now, deps }) {
       const since = Math.min(...[r.cpu, r.memory].filter((g) => g.over).map((g) => g.since ?? r.at));
       return { cpuPercent, memoryPercent, gpuPercent, inUse, at: new Date(r.at).toISOString(), overloaded: full.length ? { since: new Date(since).toISOString(), what: full.join(', ') } : null };
     },
+    /** Memory free on a machine (bytes), or null when it has not said lately. @param {string} machine */
+    freeMemoryOf(machine) {
+      const load = this.loadOf(machine) ? readings.get(machine)?.load : null;
+      return load?.memoryBytes && load.memoryPercent !== null ? Math.round(load.memoryBytes * (100 - load.memoryPercent) / 100) : null; // not-a-rule: percent
+    },
     /** Whether somebody is at a machine, or might be: it has not said lately. @param {string} machine */
     personAt(machine) {
       const idle = this.loadOf(machine) ? readings.get(machine)?.load.idleSeconds ?? null : null;

@@ -489,9 +489,9 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         ...(pairing.get(b.id) ?? {}),
         // Its Studio list came back since the link came up (HEALTH_MAP_WINDOWS_NEED_LINK); false: "Looking for Studios…".
         windowsListed: b.state === 'connected' ? studios.studios.windowsListed?.(b.id) ?? true : false,
-        // Its Mode (machines.mode): what agents may open there; the panel shows Test copies at once in Playtest and
-        // Both, and Places agents can't open in Developer and Both.
+        // Its Mode (machines.mode), and whether agents may open places there (studio.launch.agentsMayOpen).
         mode: machineMode(rules, b.id),
+        agentsMayOpen: rules.get('studio.launch.agentsMayOpen', { machine: b.id }) === true,
         placesAgentsCantOpen: rules.get('studio.launch.placesAgentsCantOpen', { machine: b.id }) ?? [],
         testCopiesMax: rules.get('testCopies.maxPerMachine', { machine: b.id }),
         // Whether agents may open Blender there, the test slots each takes, the versions it has (null: it has not said),

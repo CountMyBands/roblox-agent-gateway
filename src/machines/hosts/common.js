@@ -15,7 +15,7 @@ import {
 } from '../../constants/signIn.js';
 import {
   STUDIO_HOST_ERROR_LINES, STUDIO_HOST_NO_RESULT_OUTPUT_CHARS,
-  STUDIO_HOST_PLACE_FILE_NAME, STUDIO_HOST_REPLICATION_LAG_SETTING, STUDIO_HOST_RESULT_MARK, STUDIO_HOST_STDERR_NOISE_PATTERN, STUDIO_LAUNCH_PROTOCOL_TEMPLATE,
+  STUDIO_HOST_PLACE_FILE_NAME, STUDIO_HOST_REPLICATION_LAG_SETTING, STUDIO_HOST_RESULT_MARK, STUDIO_HOST_STDERR_NOISE_PATTERN, STUDIO_LAUNCH_PROTOCOL_TEMPLATE, STUDIO_LAUNCH_SENT_PREFIX,
 } from '../../constants/launches.js';
 import { RECORDINGS_SEGMENT_PATTERN } from '../../constants/capture.js';
 import { TEST_COPIES_KEPT_PLACES_SUBDIR, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS } from '../../constants/testCopies.js';
@@ -183,12 +183,16 @@ function keptPlace(dir, sha256) {
   return path.join(dir, TEST_COPIES_KEPT_PLACES_SUBDIR, String(sha256));
 }
 
-/** Deletes the kept files no copy was made from for TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS. @param {typeof fs.promises} files @param {string} dir */
+/**
+ * Deletes what was not used for TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS: the kept files no copy was made from, and the
+ * files open_place sent here (STUDIO_LAUNCH_SENT_PREFIX). One open in Studio can't be deleted on Windows, and is young on a Mac.
+ * @param {typeof fs.promises} files @param {string} dir
+ */
 async function clearKept(files, dir) {
   const folder = path.join(dir, TEST_COPIES_KEPT_PLACES_SUBDIR);
   const oldest = Date.now() - TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS * DAY_MS;
-  for (const name of await files.readdir(folder).catch(() => /** @type {string[]} */ ([]))) {
-    const at = path.join(folder, name);
+  const names = async (/** @type {string} */ d) => (await files.readdir(d).catch(() => /** @type {string[]} */ ([]))).map((name) => path.join(d, name));
+  for (const at of [...await names(folder), ...(await names(dir)).filter((f) => path.basename(f).startsWith(STUDIO_LAUNCH_SENT_PREFIX))]) {
     const stat = await files.stat(at).catch(() => null);
     if (stat && stat.mtimeMs < oldest) await files.rm(at, { force: true }).catch(() => {});
   }

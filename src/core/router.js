@@ -247,7 +247,7 @@ export class Router {
     return this.enabled().filter((b) => playtestsHere(this.rules, b.id)).map((b) => b.id);
   }
 
-  /** Enabled machines whose Mode lets agents' open_place open a Studio there (machines.mode Developer or Both), in machine order. @returns {string[]} */
+  /** Enabled machines agents' open_place may open a Studio on (studio.launch.agentsMayOpen, Mode not Off), in machine order. @returns {string[]} */
   openPlaceMachines() {
     return this.enabled().filter((b) => openPlaceHere(this.rules, b.id)).map((b) => b.id);
   }
