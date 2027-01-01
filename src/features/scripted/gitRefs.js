@@ -85,6 +85,7 @@ export const refSchema = (does) => ({
 /**
  * @param {{
  *   run: import('./gitSources.js').RunGit,
+ *   ask: (what: string, args: string[], o?: import('./gitSources.js').GitOptions) => ReturnType<import('./gitSources.js').RunGit>,
  *   git: (args: string[], o: import('./gitSources.js').GitOptions & {what: string, fault?: string}) => Promise<string>,
  *   withRepo: <T>(checkout: Checkout, work: (repo: OwnRepo) => Promise<T>) => Promise<T>,
  *   baseBranch: () => string,
@@ -92,10 +93,10 @@ export const refSchema = (does) => ({
  *   treeLayer: (o: *) => Promise<Layer>, ignoredUsed: (plan: Plan, ignored: Map<string, string>, reals: string[]) => {from_project_folder?: string[]},
  * }} o  gitSources.js's own pieces
  */
-export function createGitRefs({ run, git, withRepo, baseBranch, checkoutOf, urlOf, ignoredIn, treeLayer, ignoredUsed }) {
+export function createGitRefs({ run, ask, git, withRepo, baseBranch, checkoutOf, urlOf, ignoredIn, treeLayer, ignoredUsed }) {
   /** A ref git would take as a branch's name, or a mistake said in words. @param {Ref} ref */
   async function check(ref) {
-    const ok = !/^-|[\0-\x20]/.test(ref.name) && (ref.kind !== 'branch' || (await run(['check-ref-format', ref.from])).code === 0);
+    const ok = !/^-|[\0-\x20]/.test(ref.name) && (ref.kind !== 'branch' || (await ask(`could not check ${ref.name}`, ['check-ref-format', ref.from])).code === 0);
     if (!ok) throw yours(fill(PLAYTESTS_SCRIPTED_REF_WRONG_TEXT, { ref: ref.name }));
   }
 
@@ -107,7 +108,7 @@ export function createGitRefs({ run, git, withRepo, baseBranch, checkoutOf, urlO
   async function commitOf(checkout, ref, branch = null) {
     await check(ref);
     return withRepo(checkout, async ({ gitDir, fetch }) => {
-      const has = async (/** @type {string} */ what) => { const r = await run(['--git-dir', gitDir, 'rev-parse', '--verify', '--quiet', `${what}^{commit}`]); return r.code === 0 ? r.stdout.toString('utf8').trim() : null; };
+      const has = async (/** @type {string} */ what) => { const r = await ask(`could not look up ${ref.name}`, ['--git-dir', gitDir, 'rev-parse', '--verify', '--quiet', `${what}^{commit}`]); return r.code === 0 ? r.stdout.toString('utf8').trim() : null; };
       if (ref.kind === 'commit') {
         const here = await has(ref.from);
         if (here) return { gitDir, commit: here, main: null };
