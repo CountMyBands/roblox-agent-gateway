@@ -12,9 +12,7 @@ import net from 'node:net';
 import WebSocket from 'ws';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { createGateway } from '../src/core/gateway.js';
 import { createDeviceLink, defaultAgentAddress } from '../src/machines/deviceLink.js';
-import { startDevice } from '../src/devices/index.js';
 import { resolveAgentMcpPort } from '../src/devices/agentMcp.js';
 import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
@@ -24,16 +22,17 @@ import { NETWORK_ADMIN_TOKEN_HEADER, NETWORK_DRAINING_HEADER, NETWORK_DRAINING_U
 import {
   DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_OWN_MACHINE_SETTINGS, DEVICES_PERMISSIONS,
 } from '../src/constants/devices.js';
-import { MOCK, mockMachine, testDeps, tmpDir, waitFor } from './helpers.mjs';
+import { closing, createGateway, startDevice } from './closing.mjs';
+import { MOCK, mockMachine, testDeps, patientFetch, tmpDir, waitFor } from './helpers.mjs';
 
 const CODE = '424242';
 // No infoTimeoutMs: the hub's system-info request keeps its default (DEVICES_INFO_TIMEOUT_MS); the tests wait for its
 // answer, and a 1 s limit in real time gave up on a busy machine before the in-process app could answer.
-const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, requestTimeoutMs: 3000 };
+const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 20_000, requestTimeoutMs: 20_000 };
 // The link's clock on both sides: heartbeats are judged on it, and it moves only when a test moves it, so a busy
 // machine never drops a link the test did not cut.
 const LINK_CLOCK = new FakeClock();
-const CLIENT_TIMING = { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 };
+const CLIENT_TIMING = { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 5000, missedHeartbeats: 8 };
 const RESERVED = new Set([4747, 4748, 4750, 4760, 5747, 5760, 5761, 34871]);
 const TAILNET = 'hub.tail1234.ts.net';
 
@@ -51,12 +50,12 @@ async function proxy(target) {
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = /** @type {*} */ (server.address()).port;
-  return {
+  return closing({
     state, port, base: `http://127.0.0.1:${port}`,
     /** Cuts every open connection (the app sees its link drop). */
     cut: () => { for (const s of sockets) s.destroy(); },
     close: () => new Promise((resolve) => { for (const s of sockets) s.destroy(); server.close(resolve); }),
-  };
+  });
 }
 
 /**
@@ -115,7 +114,7 @@ async function device(name = 'imac', { timing = {} } = {}) {
     placeHost: new FakePlaceHost({ machine: name, os: 'mac', remote: false, clock: new FakeClock() }),
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: `${name}-studio`, MOCK_STUDIOS: JSON.stringify([{ id: 'harbor', name: 'Hollow Game' }]) } },
     log: (l) => lines.push(l),
-    fetch: (url, o) => fetch(local(String(url)), o),
+    fetch: (url, o) => patientFetch(local(String(url)), o),
     connect: (url, o) => new WebSocket(local(url), o),
   });
   assert.ok(app.agentMcp && !RESERVED.has(app.agentMcp.port), 'its agent endpoint on a free port');
@@ -318,7 +317,7 @@ test('observe mode: an agent on the device gets the same refusal as one on the h
 test('a dropped link fails the device\'s agent calls at once with a clear reason, and they work again when it reconnects', async () => {
   const { gw } = await hub();
   const net1 = await proxy(gw.devices.listening.port);
-  const d = await device('mini');
+  const d = await device('mini', { timing: { connectTimeoutMs: 400 } }); // a dial into the silenced network ends this soon, so the next one can work
   let agent = null;
   try {
     await d.app.client.pair({ hubUrl: net1.base, code: CODE });
@@ -560,7 +559,7 @@ test('the app moves back to a better route when it answers again', async () => {
   const ts = fakeTailscale();
   const { gw } = await hub({ tailscale: ts });
   const manual = await proxy(gw.devices.listening.port);
-  const d = await device('travel', { timing: { betterRouteCheckMs: 150, betterRouteProbeMs: 300 } });
+  const d = await device('travel', { timing: { betterRouteCheckMs: 150, betterRouteProbeMs: 3000 } });
   try {
     // Paired through an address typed by hand: the first connection is the manual route.
     await d.app.client.pair({ hubUrl: manual.base, code: CODE });

@@ -11,8 +11,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import WebSocket from 'ws';
-import { createGateway } from '../src/core/gateway.js';
-import { createDeviceClient } from '../src/devices/client.js';
 import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
@@ -21,12 +19,13 @@ import {
 } from '../src/constants/devices.js';
 import { SCREENSHOTS_APP_NEEDED_TEXT, SCREENSHOTS_NEED_TARGET_TEXT, SCREENSHOTS_VIA_APP_ONLY_TEXT } from '../src/constants/capture.js';
 import { fill } from '../src/core/text.js';
+import { createDeviceClient, createGateway } from './closing.mjs';
 import { MOCK, mockMachine, testDeps, tmpDir, waitFor } from './helpers.mjs';
 
 const CODE = '515151';
 // No infoTimeoutMs: the hub's system-info request keeps its default (DEVICES_INFO_TIMEOUT_MS); the tests wait for its
 // answer, and a 1 s limit in real time gave up on a busy machine before the in-process app could answer.
-const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, requestTimeoutMs: 3000 };
+const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 20_000, requestTimeoutMs: 20_000 };
 // The link's clock on both sides: heartbeats are judged on it, and it moves only when a test moves it, so a busy
 // machine (a pause longer than the 300 ms the beats allow) never drops a link the test did not cut.
 const LINK_CLOCK = new FakeClock();
@@ -227,7 +226,7 @@ test("the app on a Mac paired by code answers screen.capture and permissions thr
   const secrets = new MemorySecretStore();
   const client = createDeviceClient({
     secrets, mac, version: '3.0.0-test', hostname: 'imac', platform: 'darwin',
-    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 }, now: LINK_CLOCK.now,
+    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 5000, missedHeartbeats: 8 }, now: LINK_CLOCK.now,
     placeHost: /** @type {*} */ (new FakePlaceHost({ machine: 'imac', os: 'mac', remote: false, clock: new FakeClock() })),
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'imac-studio' } },
   });

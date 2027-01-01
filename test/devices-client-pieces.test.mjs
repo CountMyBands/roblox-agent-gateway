@@ -8,11 +8,11 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createDeviceClient } from '../src/devices/client.js';
 import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_LINK_PIECES_ABANDONED_MS } from '../src/constants/devices.js';
 import { HEALTH_LINK_LINES_KEPT } from '../src/constants/health.js';
+import { createDeviceClient } from './closing.mjs';
 import { tmpDir, waitFor } from './helpers.mjs';
 
 /** The higher route a pairing names (app()'s better). */

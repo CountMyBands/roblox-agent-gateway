@@ -11,10 +11,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';
 import { PLUGIN_FILE_NAMES, checkPluginName, writePluginFiles } from '../src/features/rojo/install.js';
-import { createDeviceClient } from '../src/devices/client.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
 import { ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_MANAGER_PORT } from '../src/constants/rojo.js';
+import { createDeviceClient } from './closing.mjs';
 import { tmpDir, waitFor } from './helpers.mjs';
 
 /** The secret written into a plugin's config. @param {string} text */
