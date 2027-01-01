@@ -151,18 +151,18 @@ comes when nobody is looking: **it never removes what Rojo doesn't track.**
 
 | While connected | Plain Rojo | The gateway's plugin |
 |---|---|---|
-| The project adds an item the place already has (same name, class and parent) | a second one beside it | takes it over and logs its name when it changes it. Of several, the one whose properties match best, and the first when they match equally; the others stay |
+| The project adds an item the place already has (same name, class and parent) | a second one beside it | takes it over and logs its name when it changes it. Of several, the one whose properties match best, and the first when they match equally or are more than 32; the others stay |
 | A newly mapped folder holds items the project doesn't know | left in the first of the two folders | kept, with one warning that names them, unless `$ignoreUnknownInstances` says they are expected |
-| The project drops a file, a folder or a mapping | everything in it goes | what Rojo tracks goes. Items made by hand stay in their folder, with one warning that names them |
+| The project drops a file, a folder or a mapping | everything in it goes | what Rojo tracks goes. Items made by hand stay in their folder, and items somebody moved out of it stay where they are; a warning names them |
 | It drops a script that holds items made by hand | they go too | they stay, in a Folder of the script's name; when a script of that name comes back, they move into it |
 | It drops a folder that somebody moved another project item into | that item goes too, and a later file in it fails | the item stays and goes on following the project |
-| It drops a service, or a container Studio makes itself (StarterPlayerScripts) | nothing goes, and it can't be mapped again until the next connection | nothing goes, with one warning, as on connecting: its scripts stay. A mapping that comes back takes it over |
+| It drops a service, or a container only Studio makes (`BUILT_IN` in `removeTracked.lua`, such as StarterPlayerScripts) | nothing goes, and it can't be mapped again until the next connection | nothing goes, with one warning, as on connecting: its scripts stay. A mapping that comes back takes it over |
 
 Connecting still removes what the project doesn't know, where `$ignoreUnknownInstances` is off. Dropping a mapping removes the items the
 project has, also those that were in the place before: the plugin is only told that an item is gone, not why. To keep them, disconnect first.
 
 Each update is one step for Undo. Studio doesn't undo a change of a script's source, so a script that is taken over is swapped for a copy, and
-Undo brings back the first one; when its file changes later, it is swapped again and never overwritten. An item made by hand that points at that script (an ObjectValue) points at the first one still. Code: `src/Reconciler/takeOver.lua`, `swapForCopy.lua` and `removeTracked.lua`.
+Undo brings back the first one (not for a script with `Archivable` off, which Studio neither saves nor undoes); when its file changes later, it is swapped again and never overwritten. What else Undo took back of that update (items it added, what points at the script) stays back until you connect again, as in plain Rojo. An item made by hand that points at that script (an ObjectValue) points at the first one still. Code: `src/Reconciler/takeOver.lua`, `swapForCopy.lua` and `removeTracked.lua`.
 
 ## Projects hosted on another machine (`deviceHost.js`)
 

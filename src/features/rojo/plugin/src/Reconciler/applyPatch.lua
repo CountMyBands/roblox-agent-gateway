@@ -101,10 +101,19 @@ local function applyPatch(instanceMap, patch)
 			continue
 		end
 
-		-- Undo brought back a script made by hand: it makes way again, or this would overwrite it for good.
-		if instanceMap.swappedScripts[instance] and update.changedProperties ~= nil and update.changedProperties.Source ~= nil then
-			swapForCopy(instanceMap, update.id)
-			instance = instanceMap.fromIds[update.id]
+		local swap = instanceMap.swaps[update.id]
+		if swap ~= nil and update.changedProperties ~= nil then
+			for propertyName, propertyValue in update.changedProperties do
+				swap.properties[propertyName] = propertyValue
+			end
+			-- Undo brought back the script made by hand: it makes way again, or this would overwrite it for good.
+			-- The new copy gets all that the project changed before, which Undo took back too.
+			if instanceMap.swappedScripts[instance] and update.changedProperties.Source ~= nil then
+				swapForCopy(instanceMap, update.id)
+				instance = instanceMap.fromIds[update.id]
+				update = table.clone(update)
+				update.changedProperties = table.clone(swap.properties)
+			end
 		end
 
 		-- Pause updates on this instance to avoid picking up our changes when

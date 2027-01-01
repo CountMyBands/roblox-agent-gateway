@@ -10,7 +10,15 @@ local Log = require(Packages.Log)
 local nameList = require(script.Parent.nameList)
 
 -- Studio makes these itself, once, and nothing else can. Services are the same.
-local BUILT_IN = { Terrain = true, StarterPlayerScripts = true, StarterCharacterScripts = true }
+local BUILT_IN = {
+	Terrain = true,
+	StarterPlayerScripts = true,
+	StarterCharacterScripts = true,
+	ChatWindowConfiguration = true,
+	ChatInputBarConfiguration = true,
+	BubbleChatConfiguration = true,
+	ChannelTabsConfiguration = true,
+}
 
 -- What is never saved is nobody's work, like the Rojo session lock value.
 local function isSaved(instance)
@@ -55,9 +63,34 @@ local function removeTracked(instanceMap, id)
 
 	-- All that was under it in the project, also what somebody moved out of it.
 	local droppedIds = instanceMap:idsUnder(id)
+	local name = instance:GetFullName()
 	local function forget()
 		for droppedId in droppedIds do
 			instanceMap:removeId(droppedId)
+		end
+	end
+	-- After the removal only what stays elsewhere still has its ID.
+	local function forgetAndNameTheRest()
+		local rest, names = {}, {}
+		for droppedId in droppedIds do
+			local other = instanceMap.fromIds[droppedId]
+			if other ~= nil and other:IsDescendantOf(game) then
+				rest[other] = true
+			end
+		end
+		for other in rest do
+			if not rest[other.Parent] then
+				table.insert(names, other:GetFullName())
+			end
+		end
+		forget()
+		if #names > 0 then
+			table.sort(names)
+			Log.warn(
+				"The project dropped {}. What somebody moved out of it, or brought back with Undo, stays and no longer follows the project: {}",
+				name,
+				nameList(names)
+			)
 		end
 	end
 
@@ -66,25 +99,24 @@ local function removeTracked(instanceMap, id)
 		forget()
 		Log.warn(
 			"The project dropped {}. Studio needs it, so it stays with all that is in it, and no longer follows the project.",
-			instance:GetFullName()
+			name
 		)
 		return
 	end
 
 	-- Undo brought back a script made by hand, and that is what the ID has now.
 	if instanceMap.swappedScripts[instance] then
-		forget()
+		forgetAndNameTheRest()
 		return
 	end
 
 	local dropped, staying, kept = {}, {}, {}
 	if not look(instanceMap, droppedIds, instance, dropped, staying, kept, false) then
 		instanceMap:destroyId(id)
-		forget()
+		forgetAndNameTheRest()
 		return
 	end
 
-	local name = instance:GetFullName()
 	local function prune(holder)
 		for _, child in holder:GetChildren() do
 			if staying[child] then
@@ -104,9 +136,9 @@ local function removeTracked(instanceMap, id)
 	instanceMap:removeInstance(instance)
 	table.insert(instanceMap.left, instance)
 	prune(instance)
-	forget()
 
 	Log.warn("The project dropped {}, but not everything in it was the project's. Kept: {}", name, nameList(kept))
+	forgetAndNameTheRest()
 end
 
 local function moveChildren(from, to)

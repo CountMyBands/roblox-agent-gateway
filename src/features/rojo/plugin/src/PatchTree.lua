@@ -194,6 +194,20 @@ function Tree:buildAncestryNodes(previousId: string?, ancestryIds: { string }, p
 	end
 end
 
+-- The instance's ID. One Rojo doesn't know, such as a folder made by hand, gets
+-- one, so it can be found again for the tree.
+local function idFor(instanceMap, instance)
+	if instance == nil then
+		return nil
+	end
+	local id = instanceMap.fromInstances[instance]
+	if id == nil then
+		id = HttpService:GenerateGUID(false)
+		instanceMap:insertMadeUp(id, instance)
+	end
+	return id
+end
+
 local PatchTree = {}
 
 -- Builds a new tree from a patch and instanceMap
@@ -218,7 +232,7 @@ function PatchTree.build(patch, instanceMap, changeListHeaders)
 		-- Gather ancestors from existing DOM
 		local ancestryIds = {}
 		local parentObject = instance.Parent
-		local parentId = instanceMap.fromInstances[parentObject]
+		local parentId = idFor(instanceMap, parentObject)
 		local previousId = nil
 		while parentObject do
 			if knownAncestors[parentId] then
@@ -230,7 +244,7 @@ function PatchTree.build(patch, instanceMap, changeListHeaders)
 			table.insert(ancestryIds, 1, parentId)
 			knownAncestors[parentId] = true
 			parentObject = parentObject.Parent
-			parentId = instanceMap.fromInstances[parentObject]
+			parentId = idFor(instanceMap, parentObject)
 		end
 
 		tree:buildAncestryNodes(previousId, ancestryIds, patch, instanceMap)
@@ -302,7 +316,7 @@ function PatchTree.build(patch, instanceMap, changeListHeaders)
 		-- (note that they may have no ID if they're being removed as unknown)
 		local ancestryIds = {}
 		local parentObject = instance.Parent
-		local parentId = instanceMap.fromInstances[parentObject] or HttpService:GenerateGUID(false)
+		local parentId = idFor(instanceMap, parentObject)
 		local previousId = nil
 		while parentObject do
 			if knownAncestors[parentId] then
@@ -311,23 +325,16 @@ function PatchTree.build(patch, instanceMap, changeListHeaders)
 				break
 			end
 
-			if instanceMap.fromInstances[parentObject] == nil then
-				instanceMap:insertMadeUp(parentId, parentObject) -- This ensures we can find the parent later
-			end
 			table.insert(ancestryIds, 1, parentId)
 			knownAncestors[parentId] = true
 			parentObject = parentObject.Parent
-			parentId = instanceMap.fromInstances[parentObject] or HttpService:GenerateGUID(false)
+			parentId = idFor(instanceMap, parentObject)
 		end
 
 		tree:buildAncestryNodes(previousId, ancestryIds, patch, instanceMap)
 
 		-- Add this node to tree
-		local nodeId = instanceMap.fromInstances[instance]
-		if nodeId == nil then
-			nodeId = HttpService:GenerateGUID(false)
-			instanceMap:insertMadeUp(nodeId, instance)
-		end
+		local nodeId = idFor(instanceMap, instance)
 		tree:addNode(instanceMap.fromInstances[instance.Parent], {
 			id = nodeId,
 			patchType = "Remove",
@@ -367,7 +374,7 @@ function PatchTree.build(patch, instanceMap, changeListHeaders)
 			elseif parentObject then
 				-- object is parented to an instance that exists
 				parentObject = parentObject.Parent
-				parentId = instanceMap.fromInstances[parentObject]
+				parentId = idFor(instanceMap, parentObject)
 				parentData = patch.added[parentId]
 			end
 		end

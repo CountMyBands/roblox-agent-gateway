@@ -118324,9 +118324,10 @@ function InstanceMap.new(onInstanceChanged)
 		-- hand in it (removeTracked).
 		left = {},
 
-		-- Scripts made by hand that a copy took the place of (takeOver):
-		-- {id, script, copy}.
-		swapped = {},
+		-- Scripts made by hand that a copy took the place of (swapForCopy), by
+		-- their ID: {script, copy, properties}, the last being what the project
+		-- changed since. And all such scripts, as a set.
+		swaps = {},
 		swappedScripts = {},
 
 		-- A set of all instances that updates should be paused for. This set
@@ -118448,19 +118449,17 @@ end
 	other way round: the ID goes with the one that is in the place.
 ]]
 function InstanceMap:followUndo()
-	local still = {}
-	for _, swap in self.swapped do
-		local current = self.fromIds[swap.id]
+	for id, swap in self.swaps do
+		local current = self.fromIds[id]
 		if current ~= swap.script and current ~= swap.copy then
+			self.swaps[id] = nil
 			continue
 		end
 		local other = if current == swap.copy then swap.script else swap.copy
 		if current.Parent == nil and other.Parent ~= nil then
-			self:insert(swap.id, other)
+			self:insert(id, other)
 		end
-		table.insert(still, swap)
 	end
-	self.swapped = still
 end
 
 -- Whether an instance is one of Rojo's: it has an ID the server knows.
@@ -119472,6 +119471,20 @@ function Tree:buildAncestryNodes(previousId: string?, ancestryIds: { string }, p
 	end
 end
 
+-- The instance's ID. One Rojo doesn't know, such as a folder made by hand, gets
+-- one, so it can be found again for the tree.
+local function idFor(instanceMap, instance)
+	if instance == nil then
+		return nil
+	end
+	local id = instanceMap.fromInstances[instance]
+	if id == nil then
+		id = HttpService:GenerateGUID(false)
+		instanceMap:insertMadeUp(id, instance)
+	end
+	return id
+end
+
 local PatchTree = {}
 
 -- Builds a new tree from a patch and instanceMap
@@ -119496,7 +119509,7 @@ function PatchTree.build(patch, instanceMap, changeListHeaders)
 		-- Gather ancestors from existing DOM
 		local ancestryIds = {}
 		local parentObject = instance.Parent
-		local parentId = instanceMap.fromInstances[parentObject]
+		local parentId = idFor(instanceMap, parentObject)
 		local previousId = nil
 		while parentObject do
 			if knownAncestors[parentId] then
@@ -119508,7 +119521,7 @@ function PatchTree.build(patch, instanceMap, changeListHeaders)
 			table.insert(ancestryIds, 1, parentId)
 			knownAncestors[parentId] = true
 			parentObject = parentObject.Parent
-			parentId = instanceMap.fromInstances[parentObject]
+			parentId = idFor(instanceMap, parentObject)
 		end
 
 		tree:buildAncestryNodes(previousId, ancestryIds, patch, instanceMap)
@@ -119580,7 +119593,7 @@ function PatchTree.build(patch, instanceMap, changeListHeaders)
 		-- (note that they may have no ID if they're being removed as unknown)
 		local ancestryIds = {}
 		local parentObject = instance.Parent
-		local parentId = instanceMap.fromInstances[parentObject] or HttpService:GenerateGUID(false)
+		local parentId = idFor(instanceMap, parentObject)
 		local previousId = nil
 		while parentObject do
 			if knownAncestors[parentId] then
@@ -119589,23 +119602,16 @@ function PatchTree.build(patch, instanceMap, changeListHeaders)
 				break
 			end
 
-			if instanceMap.fromInstances[parentObject] == nil then
-				instanceMap:insertMadeUp(parentId, parentObject) -- This ensures we can find the parent later
-			end
 			table.insert(ancestryIds, 1, parentId)
 			knownAncestors[parentId] = true
 			parentObject = parentObject.Parent
-			parentId = instanceMap.fromInstances[parentObject] or HttpService:GenerateGUID(false)
+			parentId = idFor(instanceMap, parentObject)
 		end
 
 		tree:buildAncestryNodes(previousId, ancestryIds, patch, instanceMap)
 
 		-- Add this node to tree
-		local nodeId = instanceMap.fromInstances[instance]
-		if nodeId == nil then
-			nodeId = HttpService:GenerateGUID(false)
-			instanceMap:insertMadeUp(nodeId, instance)
-		end
+		local nodeId = idFor(instanceMap, instance)
 		tree:addNode(instanceMap.fromInstances[instance.Parent], {
 			id = nodeId,
 			patchType = "Remove",
@@ -119645,7 +119651,7 @@ function PatchTree.build(patch, instanceMap, changeListHeaders)
 			elseif parentObject then
 				-- object is parented to an instance that exists
 				parentObject = parentObject.Parent
-				parentId = instanceMap.fromInstances[parentObject]
+				parentId = idFor(instanceMap, parentObject)
 				parentData = patch.added[parentId]
 			end
 		end
@@ -120086,10 +120092,19 @@ local function applyPatch(instanceMap, patch)
 			continue
 		end
 
-		-- Undo brought back a script made by hand: it makes way again, or this would overwrite it for good.
-		if instanceMap.swappedScripts[instance] and update.changedProperties ~= nil and update.changedProperties.Source ~= nil then
-			swapForCopy(instanceMap, update.id)
-			instance = instanceMap.fromIds[update.id]
+		local swap = instanceMap.swaps[update.id]
+		if swap ~= nil and update.changedProperties ~= nil then
+			for propertyName, propertyValue in update.changedProperties do
+				swap.properties[propertyName] = propertyValue
+			end
+			-- Undo brought back the script made by hand: it makes way again, or this would overwrite it for good.
+			-- The new copy gets all that the project changed before, which Undo took back too.
+			if instanceMap.swappedScripts[instance] and update.changedProperties.Source ~= nil then
+				swapForCopy(instanceMap, update.id)
+				instance = instanceMap.fromIds[update.id]
+				update = table.clone(update)
+				update.changedProperties = table.clone(swap.properties)
+			end
 		end
 
 		-- Pause updates on this instance to avoid picking up our changes when
@@ -121019,7 +121034,15 @@ local Log = require(Packages.Log)
 local nameList = require(script.Parent.nameList)
 
 -- Studio makes these itself, once, and nothing else can. Services are the same.
-local BUILT_IN = { Terrain = true, StarterPlayerScripts = true, StarterCharacterScripts = true }
+local BUILT_IN = {
+	Terrain = true,
+	StarterPlayerScripts = true,
+	StarterCharacterScripts = true,
+	ChatWindowConfiguration = true,
+	ChatInputBarConfiguration = true,
+	BubbleChatConfiguration = true,
+	ChannelTabsConfiguration = true,
+}
 
 -- What is never saved is nobody's work, like the Rojo session lock value.
 local function isSaved(instance)
@@ -121064,9 +121087,34 @@ local function removeTracked(instanceMap, id)
 
 	-- All that was under it in the project, also what somebody moved out of it.
 	local droppedIds = instanceMap:idsUnder(id)
+	local name = instance:GetFullName()
 	local function forget()
 		for droppedId in droppedIds do
 			instanceMap:removeId(droppedId)
+		end
+	end
+	-- After the removal only what stays elsewhere still has its ID.
+	local function forgetAndNameTheRest()
+		local rest, names = {}, {}
+		for droppedId in droppedIds do
+			local other = instanceMap.fromIds[droppedId]
+			if other ~= nil and other:IsDescendantOf(game) then
+				rest[other] = true
+			end
+		end
+		for other in rest do
+			if not rest[other.Parent] then
+				table.insert(names, other:GetFullName())
+			end
+		end
+		forget()
+		if #names > 0 then
+			table.sort(names)
+			Log.warn(
+				"The project dropped {}. What somebody moved out of it, or brought back with Undo, stays and no longer follows the project: {}",
+				name,
+				nameList(names)
+			)
 		end
 	end
 
@@ -121075,25 +121123,24 @@ local function removeTracked(instanceMap, id)
 		forget()
 		Log.warn(
 			"The project dropped {}. Studio needs it, so it stays with all that is in it, and no longer follows the project.",
-			instance:GetFullName()
+			name
 		)
 		return
 	end
 
 	-- Undo brought back a script made by hand, and that is what the ID has now.
 	if instanceMap.swappedScripts[instance] then
-		forget()
+		forgetAndNameTheRest()
 		return
 	end
 
 	local dropped, staying, kept = {}, {}, {}
 	if not look(instanceMap, droppedIds, instance, dropped, staying, kept, false) then
 		instanceMap:destroyId(id)
-		forget()
+		forgetAndNameTheRest()
 		return
 	end
 
-	local name = instance:GetFullName()
 	local function prune(holder)
 		for _, child in holder:GetChildren() do
 			if staying[child] then
@@ -121113,9 +121160,9 @@ local function removeTracked(instanceMap, id)
 	instanceMap:removeInstance(instance)
 	table.insert(instanceMap.left, instance)
 	prune(instance)
-	forget()
 
 	Log.warn("The project dropped {}, but not everything in it was the project's. Kept: {}", name, nameList(kept))
+	forgetAndNameTheRest()
 end
 
 local function moveChildren(from, to)
@@ -121272,10 +121319,11 @@ local function swapForCopy(instanceMap, id)
 	local script = instanceMap.fromIds[id]
 	local copy = script:Clone()
 	if copy == nil then
-		return -- not Archivable
+		return -- not Archivable: Studio neither saves it nor undoes anything about it
 	end
 	instanceMap:insert(id, copy)
-	table.insert(instanceMap.swapped, { id = id, script = script, copy = copy })
+	local before = instanceMap.swaps[id]
+	instanceMap.swaps[id] = { script = script, copy = copy, properties = if before then before.properties else {} }
 	instanceMap.swappedScripts[script] = true
 	copy:ClearAllChildren()
 	-- In the place before anything moves into it, or Undo doesn't bring that back.

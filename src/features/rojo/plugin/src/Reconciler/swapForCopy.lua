@@ -7,10 +7,11 @@ local function swapForCopy(instanceMap, id)
 	local script = instanceMap.fromIds[id]
 	local copy = script:Clone()
 	if copy == nil then
-		return -- not Archivable
+		return -- not Archivable: Studio neither saves it nor undoes anything about it
 	end
 	instanceMap:insert(id, copy)
-	table.insert(instanceMap.swapped, { id = id, script = script, copy = copy })
+	local before = instanceMap.swaps[id]
+	instanceMap.swaps[id] = { script = script, copy = copy, properties = if before then before.properties else {} }
 	instanceMap.swappedScripts[script] = true
 	copy:ClearAllChildren()
 	-- In the place before anything moves into it, or Undo doesn't bring that back.

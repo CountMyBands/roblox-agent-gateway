@@ -33,9 +33,10 @@ function InstanceMap.new(onInstanceChanged)
 		-- hand in it (removeTracked).
 		left = {},
 
-		-- Scripts made by hand that a copy took the place of (takeOver):
-		-- {id, script, copy}.
-		swapped = {},
+		-- Scripts made by hand that a copy took the place of (swapForCopy), by
+		-- their ID: {script, copy, properties}, the last being what the project
+		-- changed since. And all such scripts, as a set.
+		swaps = {},
 		swappedScripts = {},
 
 		-- A set of all instances that updates should be paused for. This set
@@ -157,19 +158,17 @@ end
 	other way round: the ID goes with the one that is in the place.
 ]]
 function InstanceMap:followUndo()
-	local still = {}
-	for _, swap in self.swapped do
-		local current = self.fromIds[swap.id]
+	for id, swap in self.swaps do
+		local current = self.fromIds[id]
 		if current ~= swap.script and current ~= swap.copy then
+			self.swaps[id] = nil
 			continue
 		end
 		local other = if current == swap.copy then swap.script else swap.copy
 		if current.Parent == nil and other.Parent ~= nil then
-			self:insert(swap.id, other)
+			self:insert(id, other)
 		end
-		table.insert(still, swap)
 	end
-	self.swapped = still
 end
 
 -- Whether an instance is one of Rojo's: it has an ID the server knows.
