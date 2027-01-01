@@ -5,7 +5,7 @@
 //
 //   readGameFile   that file, checked
 //   planPlaces     which place each suite plays as (the run's place, the suite's own `-- place = N` line, or the project's
-//                  own place), which suites are left out, and what is wrong with a line
+//                  own place), which suites are left out, which belong in another project, and what is wrong with a line
 //   planSettings   what is set in a copy that plays as one of those places: the place first, then the run's overrides
 //   notRead        lines that look like a suite's own but that nothing reads
 import path from 'node:path';
@@ -25,6 +25,8 @@ import { sourceError } from './layers.js';
  * @typedef {{settings: string, set: Key, name: Key, refuse: [string, string][], alsoPlays: Record<string, number[]>}} GameFile
  * @typedef {number|null} Place  a place id; null: the place is left unset
  * @typedef {{place: Place, suites: string[], units: boolean}} PlaceGroup  what plays as one place
+ * @typedef {{id: string, name: string, placeIds: number[]}} OtherProject  another project of the same checkout, and the places it serves
+ * @typedef {{project: string, name: string, suites: string[], unit?: true}} RunIn  a call to make instead: project is its id
  * @typedef {{module: string, path: string[], overrides: Override[]}} ModulePlan  what is set in one settings module
  * @typedef {{module: string, path: string[], set: Key, name: Key, place: Place}} PlacePlan  the place a copy plays as
  * @typedef {{modules: ModulePlan[], place: PlacePlan|null}} SettingsPlan  everything set in one copy
@@ -102,12 +104,13 @@ export function notRead(tests, names, units = false) {
 /**
  * Which place each suite plays as, by place, the run's own first. The run's place, when given, is every suite's; else a
  * suite's own line, else the project's own place. A suites 'all' pass leaves out a suite of a place the project does not
- * play, and one whose line cannot be read is not run (named, it ends the run).
- * @param {{game: GameFile, tests: Tests, suites: string[], units: boolean, everySuite: boolean, asked: Place|undefined, project: {name: string, file: string, placeIds: number[]}}} o
- *   everySuite: suites 'all'; asked: run_playtest's place; project.file: its .project.json's name
- * @returns {{groups: PlaceGroup[], leftOut: {suite: string, place: number}[], bad: {suite: string, why: string}[]}|{error: string}}
+ * play, and one whose line cannot be read is not run (named, it ends the run). A named suite of a place the project does not
+ * play, which exactly one of the others serves, ends the run too: runIn then has every suite asked by the project to run it in.
+ * @param {{game: GameFile, tests: Tests, suites: string[], units: boolean, everySuite: boolean, asked: Place|undefined, project: {id: string, name: string, file: string, placeIds: number[]}, others: () => OtherProject[]}} o
+ *   everySuite: suites 'all'; asked: run_playtest's place; project.file: its .project.json's name; others: looked up only for a suite of another place
+ * @returns {{groups: PlaceGroup[], leftOut: {suite: string, place: number}[], bad: {suite: string, why: string}[]}|{error: string}|{runIn: RunIn[], foreign: {suite: string, place: number}[]}}
  */
-export function planPlaces({ game, tests, suites, units, everySuite, asked, project }) {
+export function planPlaces({ game, tests, suites, units, everySuite, asked, project, others }) {
   const own = asked !== undefined ? asked : project.placeIds.length === 1 ? project.placeIds[0] : undefined;
   const plays = new Set(asked != null ? [asked] : [...project.placeIds, ...(game.alsoPlays[project.file] ?? [])]);
   /** @type {Map<Place, string[]>} */
@@ -116,6 +119,8 @@ export function planPlaces({ game, tests, suites, units, everySuite, asked, proj
   const leftOut = [];
   /** @type {{suite: string, why: string}[]} */
   const bad = [];
+  /** @type {{suite: string, place: number, to: OtherProject}[]} */
+  const foreign = [];
   let needsOwn = units;
   for (const suite of suites) {
     const line = suitePlace(tests, suite);
@@ -125,9 +130,24 @@ export function planPlaces({ game, tests, suites, units, everySuite, asked, proj
       continue;
     }
     if (everySuite && line.place !== null && !plays.has(line.place)) { leftOut.push({ suite, place: line.place }); continue; }
+    if (!everySuite && asked === undefined && line.place !== null && !plays.has(line.place)) {
+      const { place } = line;
+      const serving = others().filter((p) => p.placeIds.includes(place));
+      if (serving.length === 1) { foreign.push({ suite, place, to: serving[0] }); continue; }
+    }
     const place = asked !== undefined ? asked : line.place ?? own;
     if (place === undefined) { needsOwn = true; continue; }
     by.set(place, [...(by.get(place) ?? []), suite]);
+  }
+  if (foreign.length) {
+    const here = suites.filter((name) => !foreign.some((f) => f.suite === name));
+    /** @type {Map<string, RunIn>} */
+    const runIn = new Map();
+    for (const { suite, to } of foreign) runIn.set(to.id, { project: to.id, name: to.name, suites: [...(runIn.get(to.id)?.suites ?? []), suite] });
+    return {
+      runIn: [...runIn.values(), ...(here.length || units ? [{ project: project.id, name: project.name, suites: here, ...(units ? { unit: /** @type {const} */ (true) } : {}) }] : [])],
+      foreign: foreign.map(({ suite, place }) => ({ suite, place })),
+    };
   }
   if (needsOwn && own === undefined) return { error: fill(PLAYTESTS_SCRIPTED_PLACE_WHICH_TEXT, { project: project.name, places: project.placeIds.join(', ') || 'no place' }) };
   const groups = [...by].map(([place, names]) => ({ place, suites: names, units: units && place === own }));
