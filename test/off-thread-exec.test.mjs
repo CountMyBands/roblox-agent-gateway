@@ -1,5 +1,6 @@
 // execFileOffThread (src/core/offThreadExec.js, APP_EXEC_OFF_MAIN_THREAD): execFile's answers, with the process started
 // on a worker thread, so Windows' slow process starts never hold the main thread (2026-12-13 hub stalls).
+import './temp.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileOffThread, offThreadPending } from '../src/core/offThreadExec.js';
