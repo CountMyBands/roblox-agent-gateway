@@ -1,6 +1,7 @@
 // run_playtest's and the test copies' ref (src/features/scripted/gitRefs.js), against real git repos in temp folders: a
 // remote, the hub's checkout of it with unfinished work, and a shared framework beside it that the game links to. The code
 // is what commits hold and nothing else, every commit is named, and no checkout is written to.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
