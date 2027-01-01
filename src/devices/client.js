@@ -57,6 +57,8 @@
 //                               pinned source in pieces, a version and a commit, never a
 //                               command; the build runs on its own and the hub asks how it goes
 //   load.read                   how busy its processor and memory are (machines/load.js), for Devices
+//   studioMcp.snapshot          what this machine looks like when its StudioMCP stops working (machines/linkSnapshot.js),
+//                               for the hub's Studio link log; it only looks
 //   blender.find / blender.put / blender.start / blender.status / blender.read / blender.stop / blender.drop
 //                               a Blender job here for the hub's agents (blenderHost.js), when the app passes its Blender
 //                               host: the job's files in pieces and which one is the script, never a program; no window
@@ -99,6 +101,7 @@ import { createRojoForwards } from './rojoForward.js';
 import { createAppTunnels } from './tunnels.js';
 import { localFormFactor } from '../machines/formFactor.js';
 import { createLoadMeter } from '../machines/load.js';
+import { createLineKeeper } from '../machines/linkSnapshot.js';
 import { PinMismatch, normalPin, pinnedConnect } from '../tls/hubCert.js';
 import { firstFetch, hostPort, onLan, secureUrl, tlsFor } from './hubTls.js';
 import { dialOrder, hubBase, mergeRoutes, portOf, routeOrigin, routeRank, routesOf, validPort, withPort } from './routes.js';
@@ -175,6 +178,7 @@ export { hubBase };
  *   releaseHost?: import('./releaseHost.js').ReleaseHost|null, blenderHost?: import('./blenderHost.js').BlenderHost|null,
  *   loadMeter?: import('../machines/load.js').LoadMeter,
  *   endLeftovers?: import('../machines/leftoverStudioMcp.js').EndLeftovers|null,
+ *   linkSnapshot?: (() => Promise<import('../machines/linkSnapshot.js').Snapshot>)|null,
  *   version?: string,
  *   hostname?: string,
  *   platform?: string,
@@ -199,6 +203,7 @@ export { hubBase };
  *   releaseHost: release builds here for the hub's npm run release (releaseHost.js createReleaseHost); null: not offered
  *   blenderHost: Blender jobs here for the hub's agents (blenderHost.js createBlenderHost); null: not offered
  *   endLeftovers: ends the Studio MCP servers left over here before this app starts its own (index.js passes the real one)
+ *   linkSnapshot: what this machine looks like for the hub's Studio link log (index.js passes the real one)
  *   loadMeter: how busy this machine is (machines/load.js; tests pass a fake)
  *   (the hub then says to update the app)
  *   onAgentPort: the hub's gateway port (its welcome's agentPort), each time it says one: index.js moves this machine's agents' endpoint to it
@@ -208,7 +213,7 @@ export { hubBase };
  *   formFactor: this machine's laptop-or-desktop probe (machines/formFactor.js localFormFactor; tests: a fake)
  */
 export function createDeviceClient({
-  secrets, studioMcp, placeHost = null, mac = null, pluginsDir = null, rojoHost = null, releaseHost = null, blenderHost = null, endLeftovers = null, loadMeter = createLoadMeter(), version = '', hostname = os.hostname(), platform = process.platform,
+  secrets, studioMcp, placeHost = null, mac = null, pluginsDir = null, rojoHost = null, releaseHost = null, blenderHost = null, endLeftovers = null, linkSnapshot = null, loadMeter = createLoadMeter(), version = '', hostname = os.hostname(), platform = process.platform,
   timing = {}, log = () => {}, onState = () => {}, onAgentPort = () => {}, fetch: doFetch = fetch, connect = (url, options) => new WebSocket(url, options), now = Date.now, rojoForward = {}, tlsConnect = undefined,
   formFactor = localFormFactor, tunnels: tunnelOptions = {},
 }) {
@@ -425,6 +430,9 @@ export function createDeviceClient({
     });
   }
 
+  /** This machine's StudioMCP's last lines, kept across its restarts. */
+  const mcpLines = createLineKeeper();
+
   const host = () => {
     if (!placeHost) throw new Error('this app has no place host');
     return placeHost;
@@ -473,7 +481,9 @@ export function createDeviceClient({
         for (const line of String(chunk).split(/\r?\n/).filter(Boolean)) {
           log(`Studio MCP: ${line}`);
           // HEALTH_END_CALLS_ON_STUDIO_DISCONNECT: the hub ends the calls waiting on a Studio that dropped its connection.
-          if (HEALTH_STUDIO_DISCONNECT_PATTERNS.some((p) => p.test(line))) sendNow?.({ type: 'mcp-stderr', channel, line });
+          // A line that says the server crashed goes there too, and the ones after it that say why (HEALTH_STUDIO_MCP_CRASH_PATTERNS).
+          const crash = mcpLines.add(line);
+          if (crash || HEALTH_STUDIO_DISCONNECT_PATTERNS.some((p) => p.test(line))) sendNow?.({ type: 'mcp-stderr', channel, line });
         }
       });
     }
@@ -545,6 +555,7 @@ export function createDeviceClient({
     info: () => systemInfo(),
     // How busy this machine is now, for Devices' Overloaded (features/deviceLoad).
     'load.read': () => loadMeter.read(),
+    'studioMcp.snapshot': async () => ({ ...(linkSnapshot ? await linkSnapshot() : { problem: 'this app has nothing to take one with' }), lines: mcpLines.lines() }),
     'mcp.open': (p, asker) => { const channel = int(p.channel); return inTurn(() => openMcp(channel, asker)); },
     'mcp.close': (p) => { const channel = int(p.channel); return inTurn(async () => { if (mcp && mcp.channel === channel) await closeMcp(); return {}; }); },
     'host.listStudioProcesses': () => host().listStudioProcesses(),

@@ -126,6 +126,29 @@ export const DATA_DEVICE_ROUTES_FILE = 'device-routes.json';
 export const DATA_LOGS_DEVICES_MAX_BYTES = 2_097_152;
 
 /**
+ * The Studio link log, under the data folder's logs: what happened to each machine's Studio MCP server (connected, down,
+ * restarted and why, its tool count, what it wrote, taken out of the playtests), and a snapshot of the machine when it
+ * crashed, before a restart, and when test copies stop connecting. One JSON object per line, kept across restarts.
+ *
+ * Why: two playtest machines took no test copy for hours, and nothing on the hub's disk said why: those lines were only in
+ * the in-memory feed, and the one that named the crash was in the other machine's own log.
+ * v2: none: new in v3
+ * Learned from: the user, 2026-12-31 ("make sure theres logging so we can guess how these freezes happen and have data to act on")
+ * Applies to: every machine's Studio link (src/machines/linkLog.js)
+ */
+export const DATA_LOGS_STUDIO_LINK_FILE = 'studio-link.jsonl';
+
+/**
+ * Move the Studio link log to one .old copy past (bytes).
+ *
+ * Why: Checked when the log opens and on every append, so the log never grows without bound. Studio MCP servers write a
+ * few thousand lines a day, so this keeps about two weeks with the .old copy.
+ * v2: none: new in v3
+ * Applies to: the Studio link log
+ */
+export const DATA_LOGS_STUDIO_LINK_MAX_BYTES = 8_388_608;
+
+/**
  * The playtest pipeline log, under the data folder's logs: one JSON object per measured step of a test copy's life
  * (kind: hub-save, download, slot, play-start, units-answer), kept across restarts.
  *

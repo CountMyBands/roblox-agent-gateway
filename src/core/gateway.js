@@ -34,6 +34,8 @@ import { DATA_DEVICE_ROUTES_FILE, DATA_LOGS_DEVICES_FILE, DATA_LOGS_DEVICES_MAX_
 import { Backend } from '../machines/backend.js';
 import { createStudioMcpResolver } from '../machines/studioMcpPath.js';
 import { createEndLeftovers } from '../machines/leftoverStudioMcp.js';
+import { createLinkLog } from '../machines/linkLog.js';
+import { createLinkSnapshot } from '../machines/linkSnapshot.js';
 import { Router, machineBasics } from './router.js';
 import { startServer } from './server.js';
 import { stopStep } from './stopStep.js';
@@ -152,9 +154,18 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const rojoSyncLog = createActivityLog({ dataDir, file: DATA_LOGS_ROJO_SYNC_FILE, match: isRojoEntry, maxBytes: DATA_LOGS_ROJO_SYNC_MAX_BYTES });
   // Paired machines' links (every 'device'/'app-error' line and devices.* Decision): <data>/logs/devices.jsonl (DATA_LOGS_DEVICES_FILE).
   const deviceLog = createActivityLog({ dataDir, file: DATA_LOGS_DEVICES_FILE, match: isDeviceEntry, maxBytes: DATA_LOGS_DEVICES_MAX_BYTES });
+  // Each machine's Studio MCP server, and a snapshot of the machine when one stops working: <data>/logs/studio-link.jsonl (DATA_LOGS_STUDIO_LINK_FILE).
+  /** @type {((machine: string) => *[])|null} how busy a machine was lately: filled in below, once deviceLoad exists */
+  let loadsRef = null;
+  /** @type {import('../machines/deviceLink.js').DeviceLink|null} */
+  let devicesRef = null;
+  const linkLog = createLinkLog({
+    dataDir, local: deps.run ? createLinkSnapshot({ run: deps.run }) : null,
+    devices: () => devicesRef, loads: (machine) => loadsRef?.(machine) ?? [], ...(deps.now ? { now: deps.now } : {}),
+  });
   // Problems with the gateway itself (Activity's Problems): what agents report, and every event marked serious.
   const problemStore = createProblemStore({ dataDir, ...(deps.now ? { now: deps.now } : {}) });
-  const activity = new Activity(rules, { history: createCallHistory({ dataDir }), logs: [rojoSyncLog, deviceLog, problemStore] });
+  const activity = new Activity(rules, { history: createCallHistory({ dataDir }), logs: [rojoSyncLog, deviceLog, linkLog, problemStore] });
   if (problemStore.error) activity.event({ type: 'problems', message: problemStore.error.message, serious: problemStore.error.serious });
   const cacheDir = path.join(dataDir, 'cache');
   // Test copies' and run_playtest's measured steps (hub saves, downloads, slot holders, Play starts): <data>/logs/playtest-pipeline.jsonl (DATA_LOGS_PLAYTEST_PIPELINE_FILE).
@@ -246,6 +257,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     updateChanged: () => machinesChangedRef?.(),
   });
 
+  devicesRef = devices;
+
   const pattern = new RegExp(MACHINES_NAME_PATTERN);
   const seen = new Set();
   /** @type {Backend[]} */
@@ -258,7 +271,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       continue;
     }
     // A local machine follows Studio updates; with a real runner the roblox-studio: registry key is read too (MACHINES_FOLLOW_STUDIO_UPDATES).
-    backends.push(new Backend(m, { rules, activity, cacheDir, clientVersion: VERSION, deviceLink: devices, ...(deps.run ? { studioMcp: createStudioMcpResolver({ run: deps.run }), endLeftovers: createEndLeftovers({ run: deps.run }) } : {}) }));
+    backends.push(new Backend(m, { rules, activity, cacheDir, clientVersion: VERSION, deviceLink: devices, snapshot: linkLog.snapshot, ...(deps.run ? { studioMcp: createStudioMcpResolver({ run: deps.run }), endLeftovers: createEndLeftovers({ run: deps.run }) } : {}) }));
   }
   const router = new Router({ rules, activity, backends, ...(mode ? { mode } : {}) });
   routerRef = router;
@@ -314,6 +327,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     ...ctx,
     deps: {
       ...shared, placeHost, signIn: signIn.watch,
+      // TEST_COPIES_NOT_CONNECTING_AFTER: what that machine looks like, for the Studio link log.
+      onCopiesNotConnecting: (machine) => { const b = router.backends.get(machine); if (b) void linkLog.snapshot(b, 'its test copies are not connecting', b.stderrLines.lines()); },
       placeOf: (fullId) => S.place(fullId)?.place?.placeId ?? null,
       // Restart's last resort: the place or file the window's own Studio process shows (command line, or its Studio
       // log for one opened from the Start Page), when Studio can't be asked (no execute_luau) or the name says nothing.
@@ -548,6 +563,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
 
   // How busy each machine is, for Devices' Overloaded and where a Blender job goes.
   const deviceLoad = createDeviceLoad({ rules, router, ...(deps.now ? { now: deps.now } : {}), deps: { devices, ...fd.deviceLoad } });
+  loadsRef = deviceLoad.recentOf;
 
   // run_blender: Blender jobs on the machines that may open it, in test copies' own line for room.
   const blender = createBlender({
@@ -716,7 +732,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const auth = createAuth({ secrets, adminToken, machines: () => [...router.backends.keys()], renamed: (n) => router.resolveMachine(n, { any: true })?.id ?? null });
   // Add a machine: a device paired by code (a new machine, or the app of one already listed).
   const am = deps.addMachines ?? {};
-  machineRegistryRef = createMachineRegistry({ router, rules, activity, cacheDir, clientVersion: VERSION, file: machinesFile, deviceLink: devices, store, ...(am.start ? { start: am.start } : {}) });
+  machineRegistryRef = createMachineRegistry({ router, rules, activity, cacheDir, clientVersion: VERSION, file: machinesFile, deviceLink: devices, snapshot: linkLog.snapshot, store, ...(am.start ? { start: am.start } : {}) });
   const machineRegistry = machineRegistryRef;
   const adding = {
     registry: machineRegistry,
