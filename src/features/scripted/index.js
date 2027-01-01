@@ -71,6 +71,7 @@ import {
 } from './harness.js';
 import { parseOverrides, resolveModule } from './overrides.js';
 import { gameFileOf, notRead, parsePlace, placeText, planPlaces, planSettings, readBack, readGameFile, refusedOverride, suitePlace } from './placeRows.js';
+import { refArgs, refSchema } from './gitRefs.js';
 import { createSources } from './sources.js';
 import { createCodeCheck, deliveryError } from './codeCheck.js';
 import { createScriptList, eachScript, emptyRoot, namesText, shownPath, shownScript } from './scriptList.js';
@@ -2790,7 +2791,7 @@ export function createFeature(ctx) {
     const base = { project: { id: project.id, name: project.name } };
     const halted = () => { halt(callCtx); if (stopping) throw Object.assign(new Error('the gateway is stopping'), { keep: callCtx.left?.() }); };
     // Fetching main, or another checkout's work, may take a while: the call has its answer meanwhile.
-    if (args.change || args.source_dir || args.staged_dir) callCtx.placed?.();
+    if (args.change || args.source_dir || args.staged_dir || args.ref) callCtx.placed?.();
     const held = heldPlace(project, callCtx);
     /** @type {import('./sources.js').Frozen} */
     let frozen;
@@ -2805,7 +2806,7 @@ export function createFeature(ctx) {
         kept = await read;
         halted();
       }
-      if (kept && 'code' in kept) { frozen = kept; callCtx.kept?.(id); } else frozen = await sources().freeze({ earlier: kept?.atCall ?? null, onKept: () => callCtx.kept?.(id), id, project, change: args.change ?? null, sourceDir: args.source_dir ?? null, stagedDir: args.staged_dir ?? null, halt: halted, say: callCtx.progress, line: held });
+      if (kept && 'code' in kept) { frozen = kept; callCtx.kept?.(id); } else frozen = await sources().freeze({ earlier: kept?.atCall ?? null, onKept: () => callCtx.kept?.(id), id, project, change: args.change ?? null, sourceDir: args.source_dir ?? null, stagedDir: args.staged_dir ?? null, ref: args.ref ?? null, linkedRefs: args.linked_refs ?? null, halt: halted, say: callCtx.progress, line: held });
       // Neither its code nor what the folder held at the call was on the disk yet when the gateway stopped.
       if (callCtx.resumed && !kept) frozen.code.changed_since_call = fill(PLAYTESTS_SCRIPTED_CALL_CODE_UNKNOWN_TEXT, { time: clockOf(frozen.code.taken_at) });
       held.settled();
@@ -3350,13 +3351,13 @@ export function createFeature(ctx) {
    * @param {string} projectRef @param {string} target
    * @returns {Promise<{ok: true, units: number, suites: string[], note: string}|{ok: false, error: string}>}
    */
-  async function injectHarness(projectRef, target) {
+  async function injectHarness(projectRef, target, from = null) {
     const found = deps.projects?.find(projectRef);
     if (!found || !('project' in found)) return { ok: false, error: found && 'error' in found ? found.error : `No Rojo project '${projectRef}'.` };
     const project = found.project;
     const away = hostedElsewhere(project);
     if (away) return { ok: false, error: away };
-    const repoDir = path.dirname(project.projectPath);
+    const repoDir = from ?? path.dirname(project.projectPath);
     const tests = discoverTests(repoDir, files);
     if (!hasHarness(tests)) return { ok: false, error: `${project.name} has no PlayTest harness with a ${RUNNER_MODULE} (looked for PlayTest/${SERVER_MODULE}.lua, ${CLIENT_MODULE}.lua and ${RUNNER_MODULE}.lua under ${repoDir}/src).` };
     try {
@@ -3366,7 +3367,32 @@ export function createFeature(ctx) {
       return { ok: false, error: `writing the harness into the copy failed: ${e instanceof Error ? e.message : e}` };
     }
     activity.event({ type: 'run-playtest', machine: machineOf(target), studio: target, message: `wrote ${project.name}'s PlayTest harness and tests into ${target} (open_test_copy harness: true)` });
-    return { ok: true, units: unitModules(tests).length, suites: suiteNames(tests), note: "The harness and tests were written in from disk; the game code is the copy's (the saved place)." };
+    return { ok: true, units: unitModules(tests).length, suites: suiteNames(tests), note: from ? 'The harness and tests are those of the ref.' : "The harness and tests were written in from disk; the game code is the copy's (the saved place)." };
+  }
+
+  /**
+   * A project's code at a git ref, frozen and served for one test copy (open_test_copy and sync_test_copy ref). Throws,
+   * saying why, when there is no such code; whoever asked closes it once the copy has it.
+   * @param {string} projectRef @param {{ref: string, linkedRefs: Record<string, string>}} at
+   * @returns {Promise<{id: string, ready: () => Promise<unknown>, repoDir: string, code: import('./sources.js').CodeInfo, close: () => Promise<void>}>}
+   */
+  async function codeAt(projectRef, { ref, linkedRefs }) {
+    const found = need('projects').find(projectRef);
+    const error = 'error' in found ? found.error : hostedElsewhere(found.project);
+    if (error) throw Object.assign(new Error(error), { fault: 'yours' });
+    const { project } = found;
+    const id = `copy_${crypto.randomUUID()}`;
+    const frozen = await sources().freeze({ id, project, ref, linkedRefs });
+    try {
+      if (!frozen.mapsFiles) throw Object.assign(new Error(`${project.name}'s project file maps no files at ${ref}, so there is no code to put in a copy`), { fault: 'yours' });
+      const served = /** @type {import('../rojo/exports.js').Served} */ (need('exports').open({
+        id, from: { id: project.id, name: project.name, folderPath: path.dirname(project.projectPath) }, projectFile: frozen.projectFile, placeIds: frozen.placeIds, marker: frozen.marker,
+      }));
+      return {
+        id, repoDir: frozen.repoDir, code: frozen.code, ready: async () => { await Promise.all([served.use(), frozen.whole]); },
+        close: async () => { await served.close(); await frozen.drop(); },
+      };
+    } catch (e) { await frozen.drop(); throw e; }
   }
 
   /**
@@ -3660,6 +3686,14 @@ export function createFeature(ctx) {
       if (offLimits) return refusedAnswer(offLimits);
       projects = [found.project];
     }
+    // ref: which commits (gitRefs.js). Whether they are there is found as the run starts.
+    const at = refArgs(args);
+    if (at && 'error' in at) return refusedAnswer(at.error);
+    if (at) {
+      if (args.change != null || args.source_dir != null || args.staged_dir != null) return refusedAnswer('ref is tested from its commits alone: give it without change, source_dir and staged_dir.');
+      if (query.toLowerCase() === 'all') return refusedAnswer("ref names one game's code: run one project, not 'all'.");
+      args = { ...args, ref: at.ref, linked_refs: at.linkedRefs };
+    }
     // change, source_dir and staged_dir: which code (sources.js). Everything else about them is read as the run starts.
     if (args.change != null || args.source_dir != null || args.staged_dir != null) {
       if (args.change != null && args.source_dir != null) return refusedAnswer('Give change or source_dir, not both.');
@@ -3685,7 +3719,7 @@ export function createFeature(ctx) {
     let game = null;
     if (projects.length === 1 && query.toLowerCase() !== 'all') {
       // The run reads it again in its own frozen code; when that is the project folder, a mistake in it answers now.
-      const its = !args.change && !args.source_dir && !args.staged_dir;
+      const its = !args.change && !args.source_dir && !args.staged_dir && !args.ref;
       const text = files.readFile(gameFileOf(path.dirname(projects[0].projectPath)));
       try { game = text === null ? null : readGameFile(text); } catch (e) { if (its) return refusedAnswer(errorText(e)); }
       if (its && !game && playsAs.place != null) return refusedAnswer(fill(PLAYTESTS_SCRIPTED_PLACE_NEEDS_FILE_TEXT, { file: PLAYTESTS_SCRIPTED_GAME_FILE }));
@@ -3697,7 +3731,7 @@ export function createFeature(ctx) {
     if (asked) {
       if (query.toLowerCase() === 'all' || projects.length !== 1) return refusedAnswer("overrides name one game's settings: run one project, not 'all'.");
       // The run finds it in its own frozen code; when that is the project folder, a wrong path answers now.
-      const where = args.change || args.source_dir || args.staged_dir ? null : resolveModule(projects[0].projectPath, String(args.overrides_module), files);
+      const where = args.change || args.source_dir || args.staged_dir || args.ref ? null : resolveModule(projects[0].projectPath, String(args.overrides_module), files);
       if (where && 'error' in where) return refusedAnswer(where.error);
       const settingsAt = game && where ? resolveModule(projects[0].projectPath, game.settings, files) : null;
       // The game's own words on a key no run may pass, before anything is frozen or opened.
@@ -3921,6 +3955,7 @@ export function createFeature(ctx) {
         change: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'The files this run is about, as paths in the project folder: it then tests the newest main plus only these, leaving out everything else unfinished there. List every file you added, edited or deleted. Default: the whole project folder as it is now.' },
         source_dir: { type: 'string', description: "Only when your task tells you to test a git worktree: its folder on the hub. The run tests that worktree's files as they are (commits, uncommitted edits and new files) merged with the newest main; a conflict ends it before anything opens, naming the files. A linked repo beside the worktree is used in place of the project folder's. Your worktree is not changed. Default: the registered project folder." },
         staged_dir: { type: 'string', description: `A folder on the hub with work that is not in the project folder yet: the run tests the newest main plus its code and its Roblox model files, in its own copies only. Its ${PLAYTESTS_SCRIPTED_STAGED_LIST} says what to take: {"code": "src" (the folder in it whose files lie by their path in the repo), "gone": [repo files to leave out], "models": [{"file", "parent": "ReplicatedStorage.Assets", "roots": [names of its top instances], "instances": how many it holds with them, "replace": true to take out what has those names there}]}. Models go in in that order and hold no scripts. Anything that is not as the list says leaves the run untested. With change: each file in one of the two.` },
+        ...refSchema('Test a branch, pull request or commit instead of the project folder.'),
         device: { type: 'string', description: 'Emulated device during Play, as set_emulated_device.' },
         orientation: { type: 'string', enum: ['portrait', 'landscape'] },
         clip: { type: 'boolean', description: 'Record one clip of the suite run.' },
@@ -4015,7 +4050,7 @@ export function createFeature(ctx) {
       /** A finished run's whole answer (the compact one leaves out timings and lines past the budget), or null. @param {string} id */
       answer: (id) => (answers.has(id) ? structuredClone(answers.get(id)) : null),
     },
-    injectHarness,
+    injectHarness, codeAt,
     /** An agent's execute_luau, for the router's agentLuau hook: a multi-client test it starts waits its turn (PLAYTESTS_AGENT_TESTS_TAKE_TURN). */
     agentLuau: agentTests.run,
     /** run_playtest network: beforeStart for the launcher (each launch on a machine where a run plays with delay). */

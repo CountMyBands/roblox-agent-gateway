@@ -234,6 +234,42 @@ test("codeFrom: a run's frozen code is synced into the copy instead of the proje
   await s.close(failed.opened.target_studio_id);
 });
 
+test('ref: open_test_copy and sync_test_copy put the code at a commit in the copy and name it, harness included, and let go of it after; a ref that is not there opens nothing', async () => {
+  /** @type {*[]} */
+  const said = [];
+  const code = { source: 'ref', what: 'feat/x at abc1234, merged with main at def5678', ref: 'feat/x', ref_commit: 'abc1234' };
+  const codeAt = async (/** @type {string} */ project, /** @type {*} */ at) => {
+    said.push(['code', project, at]);
+    if (at.ref === 'gone') throw Object.assign(new Error("game's remote has no gone"), { fault: 'yours' });
+    return { id: 'copy_1', code, repoDir: 'frozen', ready: async () => { said.push('ready'); if (at.ref === 'broken') throw new Error('Rojo could not serve it'); }, close: async () => { said.push('closed'); } };
+  };
+  const s = await setup({ deps: {
+    codeAt, gitState: async () => ({ commit: 'hub', branch: 'main', uncommittedFiles: 2 }), injectHarness: async (/** @type {*[]} */ ...a) => { said.push(['harness', a[0], a[2]]); return { ok: true }; },
+    copySync: async (/** @type {*[]} */ ...a) => { said.push(['sync', a[0]]); return { ok: true, method: 'once' }; },
+  } });
+  const made = await s.open({ project: 'harbor', ref: 'feat/x', linked_refs: { '../framework': 'feat/y' }, harness: true });
+  assert.deepEqual(said, [['code', 'harbor', { ref: 'feat/x', linkedRefs: { '../framework': 'feat/y' } }], 'ready', ['sync', 'copy_1'], ['harness', 'harbor', 'frozen'], 'closed']);
+  assert.match(made.code, /^feat\/x at abc1234, merged with main at def5678, synced once/);
+  assert.deepEqual([made.code_at, made.repo], [code, undefined], "the hub's own commit is not what is in it");
+
+  const sync = async (/** @type {*} */ args) => (await s.tc.tools.find((/** @type {*} */ t) => t.name === 'sync_test_copy').handler({ target_studio_id: made.opened.target_studio_id, ...args })).structuredContent;
+  said.length = 0;
+  const again = await sync({ ref: 'feat/x' });
+  assert.deepEqual([again.ok, again.code, again.code_at, again.commit], [true, code.what, code, undefined]);
+  assert.deepEqual(said, [['code', 'harbor', { ref: 'feat/x', linkedRefs: {} }], 'ready', ['sync', 'copy_1'], 'closed']);
+  said.length = 0;
+  const broken = await sync({ ref: 'broken' });
+  assert.deepEqual([broken.ok, broken.error, said.slice(1)], [false, 'Rojo could not serve it', ['ready', 'closed']]);
+  assert.deepEqual([(await sync({ ref: 'gone' })).error, (await sync({ linked_refs: { a: 'b' } })).ok], ["game's remote has no gone", false]);
+  await s.close(made.opened.target_studio_id);
+
+  said.length = 0;
+  const gone = await s.open({ project: 'harbor', ref: 'gone' });
+  assert.deepEqual([gone.ok, gone.stage, gone.fault, gone.error, gone.opened], [false, 'code', 'yours', "game's remote has no gone", undefined]);
+  for (const args of [{ open: false }, { place_file: 'C:/x.rbxl' }]) assert.match((await s.open({ project: 'harbor', ref: 'feat/x', ...args })).error, /leave out place_file and open/);
+  assert.equal(said.length, 1, 'nothing else was read');
+});
+
 test("sync_test_copy (the user 2026-12-11): syncs only a gateway test copy, of its own project and place, and answers the commit, uncommitted files and seconds; any other Studio is refused with nothing asked", async () => {
   /** @type {*[]} */
   const asked = [];
