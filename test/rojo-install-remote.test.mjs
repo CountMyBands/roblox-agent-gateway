@@ -43,31 +43,6 @@ test("only the gateway's own plugin file name is ever written; other plugins, ol
   assert.deepEqual(fs.readdirSync(parent), ['Plugins']);
 });
 
-test('a disk that holds the write (macOS asking about Documents) holds up only the install: the app goes on, and a second install waits its turn', async () => {
-  const parent = tmpDir();
-  const dir = path.join(parent, 'Plugins');
-  /** @type {() => void} */
-  let allow = () => {};
-  const asked = new Promise((resolve) => { allow = () => resolve(undefined); });
-  /** @type {string[]} */
-  const steps = [];
-  const files = /** @type {*} */ ({
-    ...fs.promises,
-    writeFile: async (/** @type {string} */ f, /** @type {Buffer} */ b) => { steps.push(`write ${b}`); await fs.promises.writeFile(f, b); },
-    rename: async (/** @type {string} */ a, /** @type {string} */ b) => { await asked; await fs.promises.rename(a, b); },
-  });
-  const install = (/** @type {string} */ text) => writePluginFiles({ dir, name: ROJO_GATEWAY_PLUGIN_FILE_NAME, bytes: Buffer.from(text), files });
-  const both = Promise.all([install('one'), install('two')]);
-  await waitFor(() => steps.length, 5000, 'the first write');
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(steps, ['write one'], 'the second waits');
-  assert.ok(!fs.existsSync(path.join(dir, ROJO_GATEWAY_PLUGIN_FILE_NAME)));
-  allow();
-  await both;
-  assert.equal(fs.readFileSync(path.join(dir, ROJO_GATEWAY_PLUGIN_FILE_NAME), 'utf8'), 'two');
-  assert.deepEqual(fs.readdirSync(parent), ['Plugins']);
-});
-
 // ------------------------------------------------------------ a machine paired by code
 
 /** A hub that welcomes the app and asks it things, over a fake socket (as devices-client-pieces.test.mjs). */

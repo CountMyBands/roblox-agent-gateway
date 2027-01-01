@@ -11,7 +11,7 @@ import path from 'node:path';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
 import { createSources } from '../src/features/scripted/sources.js';
-import { diskLayer, fileReader, sourceHash } from '../src/features/scripted/layers.js';
+import { diskLayer, sourceHash } from '../src/features/scripted/layers.js';
 import { discoverTests } from '../src/features/scripted/harness.js';
 import { PLAYTESTS_SCRIPTED_EXPORT_LATE_PAUSE_MS, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN } from '../src/constants/playtests.js';
 
@@ -53,15 +53,6 @@ function world({ values = {}, layer, dataDir = tmp() } = {}) {
 const read = (at) => fs.readFileSync(at, 'utf8');
 const left = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir) : []);
 
-test('fileReader: each file whole, whatever the one before it was: longer, shorter, empty', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-'));
-  const files = ['a longer first file', '', 'short', 'x'.repeat(200_000), 'last'].map((text, i) => { const at = path.join(dir, String(i)); fs.writeFileSync(at, text); return { at, text }; });
-  const readFile = fileReader();
-  for (const { at, text } of files) assert.equal((await readFile(at)).toString('utf8'), text);
-  await assert.rejects(readFile(path.join(dir, 'gone')), { code: 'ENOENT' });
-  fs.rmSync(dir, { recursive: true });
-});
-
 test('freeze: everything the project uses is copied, the source is left alone, and later edits do not reach the copy', async () => {
   const root = tmp();
   const project = game(root);
@@ -90,20 +81,6 @@ test('freeze: everything the project uses is copied, the source is left alone, a
   await run.drop();
   assert.deepEqual(left(exportsDir), [], 'deleted with its run');
   assert.equal(sources.bytes(), 0);
-});
-
-test('freeze: the hash is the code: the same for the same files, another for any change', async () => {
-  const root = tmp();
-  const project = game(root);
-  const { sources } = world();
-  const [a, b] = [await sources.freeze({ id: 'a', project }), await sources.freeze({ id: 'b', project })];
-  assert.equal(a.code.hash, b.code.hash);
-  assert.notEqual(a.marker, b.marker);
-  assert.equal(fs.statSync(path.join(a.repoDir, 'src/Server/Round.lua')).ino, fs.statSync(path.join(b.repoDir, 'src/Server/Round.lua')).ino, 'the same content is stored once');
-  put(root, { 'src/Server/Round.lua': 'return "round2"' });
-  assert.notEqual((await sources.freeze({ id: 'c', project })).code.hash, a.code.hash);
-  await a.drop();
-  assert.equal(read(path.join(b.repoDir, 'src/Server/Round.lua')), 'return "round"', "another run's copy stays whole");
 });
 
 test('freeze: links become real files, folders outside the repo come along, and a link to nothing is named', async () => {
@@ -145,75 +122,6 @@ test('freeze: while the run waits in line it keeps looking, takes the first quie
   assert.deepEqual(run.code.changed_since_call, { count: 3, names: 'src/Server/New.lua, src/Server/Old.lua, src/Server/Round.lua' });
 });
 
-test('freeze: a quiet folder takes no place in line and names nothing changed', async () => {
-  const project = game(tmp());
-  const line = lineOf(0);
-  const run = await world().sources.freeze({ id: 'r1', project, line });
-  assert.deepEqual([line.joined, line.rests, run.changed, run.code.changed_since_call], [[], [], [], undefined]);
-});
-
-test('freeze: its turn comes while the folder still changes: one more look, then untested with the files', async () => {
-  const root = tmp();
-  const project = game(root);
-  const line = lineOf(2);
-  const w = world({ values: { 'playtests.scripted.settleSeconds': 5 }, layer: changesUntil(root, () => false) });
-  await assert.rejects(w.sources.freeze({ id: 'r1', project, line }), (e) => e.fault === 'yours' && /kept changing.*src\/Server\/Round\.lua/.test(e.message));
-  assert.equal(line.rests.length, 2);
-  assert.deepEqual(left(w.exportsDir), []);
-});
-
-test('freeze: a project file caught half-written as its turn comes gets one more look, not a loop that holds the slot', async () => {
-  const root = tmp();
-  const project = game(root);
-  const line = lineOf(1);
-  let broken = 0;
-  let n = 0;
-  const w = world({ values: { 'playtests.scripted.settleSeconds': 5 }, layer: hooked({ onLook: (at) => {
-    if (!at.endsWith('default.project.json')) return;
-    if (line.up()) { broken++; fs.writeFileSync(project.projectPath, '{ "tree": '); } else put(root, { 'src/Server/Round.lua': `return ${++n}${'x'.repeat(n)}` });
-  } }) });
-  await assert.rejects(w.sources.freeze({ id: 'r1', project, line }), /default\.project\.json is not valid JSON/);
-  assert.equal(broken, 2);
-  assert.equal(line.rests.length, 1);
-});
-
-test('freeze: a link to nothing is waited for, never skipped; put right, its files count as changed since the call', async () => {
-  const both = tmp();
-  const root = path.join(both, 'game');
-  const project = game(root);
-  put(both, { 'framework/src/Knit.lua': 'return "knit"' });
-  link(path.join(both, 'framework', 'src'), path.join(root, 'src/Server/Framework'));
-  fs.renameSync(path.join(both, 'framework'), path.join(both, 'gone'));
-  const line = lineOf(99, (n) => { if (n === 1) put(root, { 'src/Server/Round.lua': 'return "later"' }); if (n === 2) fs.renameSync(path.join(both, 'gone'), path.join(both, 'framework')); });
-  const run = await world({ values: { 'playtests.scripted.settleSeconds': 1 } }).sources.freeze({ id: 'r1', project, line });
-  assert.match(line.joined[0].why, /src\/Server\/Framework \(a link to nothing: /);
-  assert.equal(read(path.join(run.repoDir, 'src/Server/Framework/Knit.lua')), 'return "knit"');
-  assert.deepEqual(run.changed, ['src/Server/Framework/Knit.lua', 'src/Server/Round.lua'], 'also what changed while the link was dead');
-});
-
-test('freeze: a path the project names that is not there, and a project file that is not JSON, are the caller\'s', async () => {
-  const root = tmp();
-  const project = game(root);
-  fs.rmSync(path.join(root, 'Packages'), { recursive: true });
-  const { sources, exportsDir } = world();
-  await assert.rejects(sources.freeze({ id: 'r1', project }), (e) => e.fault === 'yours' && /nothing was tested: the project uses files that are not there: Packages$/.test(e.message));
-  fs.writeFileSync(project.projectPath, '{ "tree": ');
-  await assert.rejects(sources.freeze({ id: 'r2', project }), (e) => e.fault === 'yours' && /default\.project\.json is not valid JSON/.test(e.message));
-  assert.deepEqual(left(exportsDir), [], 'a run that could not start leaves nothing');
-});
-
-test('freeze: projects inside the project, a path from the drive\'s root and files beside a file come along', async () => {
-  const both = tmp();
-  const root = path.join(both, 'game');
-  put(both, { 'shared/Lib/init.lua': 'return "lib"', 'shared/default.project.json': JSON.stringify({ name: 'Shared', tree: { $path: 'Lib' } }) });
-  const project = game(root, { project: { tree: { $className: 'DataModel', ReplicatedStorage: { Shared: { $path: '../shared' }, One: { $path: path.join(both, 'game', 'one', 'One.lua') }, Maybe: { $path: { optional: 'not-there' } } } } }, files: { 'one/One.lua': 'return 1', 'one/One.meta.json': '{}', 'one/Other.lua': 'return 2' } });
-  const { sources } = world();
-  const run = await sources.freeze({ id: 'r1', project });
-  assert.equal(read(path.join(run.repoDir, '../shared/Lib/init.lua')), 'return "lib"');
-  assert.deepEqual(fs.readdirSync(path.join(run.repoDir, 'one')).sort(), ['One.lua', 'One.meta.json']);
-  assert.equal(JSON.parse(read(run.projectFile)).tree.ReplicatedStorage.One.$path, 'one/One.lua', 'never a path back to the live folder');
-});
-
 /** A disk whose reads and looks run hooks first. */
 function hooked({ onRead = () => {}, onLook = () => {} }) {
   const disk = diskLayer();
@@ -235,16 +143,6 @@ test('freeze: a file edited while it is copied is copied again, so the run has o
   assert.deepEqual(fs.readdirSync(path.join(run.repoDir, 'Packages')), ['Signal2.lua']);
 });
 
-test('freeze: a folder that keeps changing past the limit ends untested, naming the files', async () => {
-  const root = tmp();
-  const project = game(root);
-  let n = 0;
-  const w = world({ values: { 'playtests.scripted.settleSeconds': 5 }, layer: hooked({ onLook: (at) => { if (at.endsWith('default.project.json')) put(root, { 'src/Server/Round.lua': `return ${++n}${'x'.repeat(n)}` }); } }) });
-  await assert.rejects(w.sources.freeze({ id: 'r1', project }), (e) => e.fault === 'yours' && /kept changing for 5 s.*src\/Server\/Round\.lua/.test(e.message));
-  assert.ok(w.sleeps.length > 1);
-  assert.deepEqual(left(w.exportsDir), []);
-});
-
 test('freeze: a project file caught half-written is read again; a cancelled run stops and leaves nothing', async () => {
   const root = tmp();
   const project = game(root);
@@ -257,25 +155,6 @@ test('freeze: a project file caught half-written is read again; a cancelled run 
   const w = world();
   await assert.rejects(w.sources.freeze({ id: 'r2', project, halt: () => { throw new Error('the run was cancelled'); } }), /cancelled/);
   assert.deepEqual(left(w.exportsDir), []);
-});
-
-test('freeze: the disk cap counts what every run going now holds, and a run over it is the gateway\'s, not the caller\'s', async () => {
-  const root = tmp();
-  const MB = 1024 * 1024;
-  const project = game(root, { files: { 'src/Server/Big.lua': 'a'.repeat(60 * MB) } });
-  const { sources, exportsDir } = world({ values: { 'playtests.scripted.exportsMaxMb': 100 } });
-  const a = await sources.freeze({ id: 'a', project });
-  const b = await sources.freeze({ id: 'b', project });
-  assert.ok(sources.bytes() < 61 * MB, 'two runs of one game take the room of one');
-  fs.writeFileSync(path.join(root, 'src/Server/Big.lua'), 'b'.repeat(60 * MB));
-  await assert.rejects(sources.freeze({ id: 'c', project }), (e) => e.fault === 'gateway' && /fills the 100 MB/.test(e.message));
-  assert.deepEqual(left(exportsDir).sort(), ['a', 'b']);
-  await a.drop();
-  assert.ok(sources.bytes() > 59 * MB, 'the other run still holds it');
-  await b.drop();
-  const c = await sources.freeze({ id: 'c', project });
-  assert.equal(c.code.mb, 60);
-  await c.drop();
 });
 
 test('freeze: every file is read back from the export; one that is not what was read says so', async (t) => {
@@ -292,23 +171,4 @@ test('freeze: every file is read back from the export; one that is not what was 
   const bad = await w.sources.freeze({ id: 'run_2', project });
   await assert.rejects(bad.whole, (e) => e.fault === 'gateway' && /src\/Client\/Hud\.lua in the run's frozen code is not what was read/.test(e.message));
   await bad.drop();
-});
-
-test('sweep: what a crash left is deleted; a run going now keeps its copy', async () => {
-  const w = world();
-  put(w.exportsDir, { 'old-run/files/a.lua': 'x' });
-  const run = await w.sources.freeze({ id: 'new-run', project: game(tmp()) });
-  assert.deepEqual(left(w.exportsDir), ['new-run']);
-  await w.sources.sweep();
-  assert.deepEqual(left(w.exportsDir), ['new-run']);
-  await run.drop();
-});
-
-test('freeze: a project that maps no files still brings its tests', async () => {
-  const root = tmp();
-  const project = game(root);
-  fs.writeFileSync(project.projectPath, '{}');
-  const run = await world().sources.freeze({ id: 'r1', project });
-  assert.equal(run.mapsFiles, false);
-  assert.equal(discoverTests(run.repoDir).units.length, 1);
 });

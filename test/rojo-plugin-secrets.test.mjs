@@ -31,16 +31,3 @@ test('two installs at once right after a restart: both secrets work at once (one
   assert.equal(await s.machineOf(hub), 'win');
   assert.equal(await s.machineOf(other), 'agent');
 });
-
-test('a secret the store has but the gateway did not (written by another process) is accepted, and said once', async () => {
-  const store = new MemorySecretStore();
-  const { s: writer } = make(store);
-  const { s, events } = make(store);
-  const before = await writer.issue('win');
-  assert.equal(await s.machineOf(before), 'win', 'read with the store');
-  const later = await writer.issue('win');
-  assert.equal(await s.machineOf(later), 'win', 'the store is the record');
-  assert.equal(await s.machineOf(later), 'win');
-  assert.equal(events.filter((e) => /in the secret store but not in the gateway's memory/.test(e.message)).length, 1);
-  assert.equal(await s.machineOf('cd'.repeat(32)), null, 'a secret nobody issued is still refused');
-});

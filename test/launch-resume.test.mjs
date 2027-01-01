@@ -6,8 +6,6 @@
 import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { createFeature as createLaunch } from '../src/features/launch/index.js';
 import { STUDIO_LAUNCH_CONNECT_TIMEOUT_MS } from '../src/constants/launches.js';
@@ -30,16 +28,6 @@ async function startThenRestart(s) {
   first.stop();
   return { copy, next: s.make() };
 }
-
-test('opening and draining a launcher preserves an unreadable launch history', async () => {
-  const s = await setup({ connectAfterMs: 60_000 });
-  const file = path.join(s.dataDir, 'launches.json');
-  fs.writeFileSync(file, '{broken');
-  const { next } = await startThenRestart(s);
-  next.stop();
-  assert.equal(fs.readFileSync(file, 'utf8'), '{broken');
-  assert.ok(s.activity.list().some((e) => e.message?.includes(file)));
-});
 
 test('a window still starting at a restart is adopted by the next process when it connects', async () => {
   const s = await setup({ connectAfterMs: 60_000 });

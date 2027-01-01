@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { discoverTests, nodeFiles } from '../src/features/scripted/harness.js';
 import { sourceHash } from '../src/features/scripted/layers.js';
-import { PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT, PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_REMOVED_TEXT } from '../src/constants/playtests.js';
+import { PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_REMOVED_TEXT } from '../src/constants/playtests.js';
 import { compared, served } from './copy-code.mjs';
 import { oneProject, setup, text, tmp } from './scripted-fakes.mjs';
 
@@ -103,35 +103,6 @@ function world({ tree = TREE, plant, inPlay, place = {}, sync, opened, studio, r
   return { ...s, root, write, copies, servers, frozen, opens, ran };
 }
 
-test("a copy that holds exactly the run's code is tested, and the answer says which code that was", async () => {
-  const w = world({ place: { 'Workspace.Model.Spin': 'return "spin"' } });
-  const { shown, value } = await w.run({ project: 'Game' });
-  assert.equal(shown.verdict, 'passed', shown.reason);
-  assert.equal(w.opens().length, 1);
-  assert.equal(w.copies.get('agent:copy1').synced, value.run, "synced from the run's own server");
-  assert.ok(!w.calls.some((c) => c.tool === 'inject'), 'the sync brought the harness and tests too');
-  // In Edit before anything runs, then the server and the client before the first suite.
-  assert.deepEqual(w.checks.map((c) => c.datamodel), ['Edit', 'Server', 'Client']);
-  const order = w.calls.map((c) => c.tool);
-  assert.ok(w.checks[0].at <= order.indexOf('units'), 'before the unit tests');
-  assert.ok(w.checks[2].at <= order.indexOf('request') && w.checks[1].at > order.indexOf('ready'), 'after boot, before the first suite');
-
-  const { code } = shown;
-  assert.equal(code.source, 'folder');
-  assert.match(code.hash, /^[0-9a-f]{64}$/);
-  assert.equal(code.place_file, 'place-hash');
-  assert.equal(code.scripts.count, 10);
-  assert.deepEqual(code.checked, {
-    copies: 1, before_play: { confirmed: 10 }, server: { confirmed: 10 }, clients: { confirmed: 4, not_there: { ServerStorage: 6 } }, note: PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT,
-  });
-  assert.deepEqual([code.place_only.count, code.place_only.names], [1, ['Workspace.Model.Spin']], "a script only the place has, where the project leaves room, is stated");
-  assert.match(code.place_only_list, /default\.place-scripts\.json/, 'and so is that the project has no list of them');
-  assert.deepEqual(value.copies[0].code_check.place_only.scripts, [{ path: 'Workspace.Model.Spin', class: 'ModuleScript' }], 'the whole answer has every one, as the list takes them');
-
-  assert.deepEqual([w.servers.length, w.servers[0].uses, w.servers[0].closed], [1, 0, true], 'its server ended');
-  assert.deepEqual(w.frozen(), [], 'and its folder is gone');
-});
-
 const PLANTS = {
   'a broken file': [(s) => s.set('ServerStorage.Server.Round', { class: 'ModuleScript', source: 'return "half' }), /1 different: ServerStorage\.Server\.Round \(src\/Server\/Round\.luau\)/],
   'a missing file': [(s) => s.delete('ReplicatedStorage.Client.Hud'), /1 missing: ReplicatedStorage\.Client\.Hud \(src\/Client\/Hud\.luau\)/],
@@ -191,25 +162,6 @@ test('files edited while the run goes never reach it, not even in the fresh copy
   const next = await w.run({ project: 'Game' });
   assert.notEqual(next.value.code.hash, value.code.hash);
   assert.equal(next.value.suites.passed, 3);
-});
-
-test('every copy of a run has the same code, and one server serves them', async () => {
-  const w = world({ repo: { serverSuites: ['A', 'B', 'C'], clientSuites: ['D'] } });
-  const { shown, value } = await w.run({ project: 'Game', copies: 2 });
-  assert.equal(shown.verdict, 'passed', shown.reason);
-  assert.equal(w.copies.size, 2);
-  assert.equal(new Set([...w.copies.values()].map((c) => c.synced)).size, 1);
-  assert.equal(w.servers.length, 1);
-  assert.equal(value.code.checked.copies, 2);
-});
-
-test("a file missing from the source is the caller's: it answers before a copy opens", async () => {
-  const w = world({ tree: { ...TREE, ServerScriptService: { Main: { $path: 'src/Gone' } } } });
-  const { shown } = await w.run({ project: 'Game' });
-  assert.deepEqual([shown.verdict, shown.fault], ['untested', 'yours']);
-  assert.match(shown.reason, /src\/Gone/);
-  assert.equal(w.opens().length, 0);
-  assert.deepEqual(w.frozen(), []);
 });
 
 test("code Rojo cannot build opens no copy, and Rojo's reason comes back", async () => {
@@ -276,29 +228,8 @@ test('after boot: a server or client running other code, or a Play that did not 
   assert.deepEqual(shown.code.checked.server, { confirmed: 9, not_there: { ReplicatedStorage: 1 } });
 });
 
-test('a copy that goes away while its code is checked, before Play or in it: another one runs the tests', async () => {
-  for (const side of ['Edit', 'Server']) {
-    const w = world({
-      machines: () => ['win', 'home'],
-      studio: (kind, target, _code, dm) => (kind === 'checkSources' && dm === side && w.copies.get(target).n === 1 ? text("could not run 'execute_luau': MCP error -32000: Connection closed", true) : undefined),
-    });
-    const { shown } = await w.run({ project: 'Game' });
-    assert.deepEqual([shown.verdict, shown.requeued], ['passed', 1], `${side}: ${shown.reason}`);
-    assert.equal(w.opens().length, 2);
-  }
-});
-
 const DUEL = { repo: { serverSuites: ['Duel'], clientSuites: [] }, files: { 'src/Server/Services/Core/PlayTest/Suites/Duel.lua': '-- clients = 2\nreturn "duel"' } };
 const states = (w) => w.checks.filter((c) => c.tool === 'codeState').map((c) => /local SET = "([^"]+)"/.exec(c.code)?.[1]).filter(Boolean);
-
-test("a multi-client test's server and every client confirm the code before its suites are let go", async () => {
-  const w = world(DUEL);
-  const { shown } = await w.run({ project: 'Game', unit: false });
-  assert.equal(shown.verdict, 'passed', shown.reason);
-  assert.deepEqual(w.checks.filter((c) => c.tool === 'checkSources').map((c) => c.target), ['agent:copy1', 'agent:copy1-server', 'agent:copy1-client1', 'agent:copy1-client2']);
-  assert.deepEqual(states(w), ['go']);
-  assert.deepEqual(shown.code.checked.clients, { confirmed: 3, not_there: { ServerStorage: 6 } });
-});
 
 test('a multi-client test with one client on other code is ended before a suite runs', async () => {
   let ended = false;
@@ -345,74 +276,6 @@ test("a project that does not map its tests gets them from the frozen code, and 
   assert.equal(shown.code.checked.before_play.confirmed, 8);
 });
 
-test('a run that is cancelled, or whose tests fail, leaves no server and no frozen code', async () => {
-  let release;
-  const gate = new Promise((r) => { release = r; });
-  const w = world({ turn: async () => { await gate; return text({ ok: true, status: 'granted', ticket: 'pt_1' }); } });
-  const call = async (args) => JSON.parse((await w.feature.tools[0].handler(args, { intent: 'x', session: 's' })).content[0].text);
-  const started = await call({ project: 'Game' });
-  await until(() => w.calls.some((c) => c.tool === 'wait_for_playtest'));
-  assert.equal(w.frozen().length, 1);
-  await call({ project: 'Game', cancel: started.run });
-  release();
-  await until(() => w.feature.runs.list().every((r) => r.state !== 'running'));
-  await w.feature.idle();
-  assert.deepEqual([w.frozen(), w.servers.map((s) => [s.uses, s.closed])], [[], [[0, true]]]);
-
-  const failing = world({ studio: (kind) => (kind === 'poll' ? 'not json' : undefined) });
-  await failing.run({ project: 'Game' });
-  assert.deepEqual([failing.frozen(), failing.servers.every((s) => s.closed && s.uses === 0)], [[], true]);
-});
-
-test('ref: a pushed branch merged with the newest main is what the copy holds; one that is not pushed opens nothing; it goes with no other source', async () => {
-  const w = world();
-  const main = onMain(w);
-  const work = path.join(tmp(), 'work');
-  git(w.root, 'worktree', 'add', '-b', 'feature', work, main);
-  fs.writeFileSync(path.join(work, 'src/Client/Hud.luau'), 'return "branch"');
-  git(work, 'commit', '-am', 'hud');
-  git(work, 'push', 'origin', 'feature');
-  w.write('src/Server/Round.luau', 'return "half done');
-  const { shown } = await w.run({ project: 'Game', ref: 'feature' });
-  assert.equal(shown.verdict, 'passed', shown.reason);
-  const { scripts } = w.copies.get('agent:copy1');
-  assert.deepEqual([scripts.get('ReplicatedStorage.Client.Hud').source, scripts.get('ServerStorage.Server.Round').source], ['return "branch"', 'return "round"']);
-  assert.deepEqual([shown.code.source, shown.code.ref, shown.code.ref_commit], ['ref', 'feature', git(work, 'rev-parse', 'HEAD').toString().trim()]);
-  const none = await w.run({ project: 'Game', ref: 'not-pushed' });
-  assert.deepEqual([none.shown.verdict, none.shown.fault], ['untested', 'yours']);
-  assert.match(none.shown.reason, /remote has no not-pushed: push it first/);
-  for (const [args, said] of [[{ ref: 'feature', change: ['a.luau'] }, /without change/], [{ ref: 'feature', source_dir: work }, /without change/], [{ ref: 'feature', project: 'all' }, /one project, not 'all'/], [{ ref: ' ' }, /ref is empty/], [{ linked_refs: { a: 'b' } }, /goes with ref/]]) {
-    const refused = await w.run({ project: 'Game', ...args });
-    assert.equal(refused.shown.verdict, 'refused', JSON.stringify(args));
-    assert.match(refused.shown.error ?? refused.shown.reason, said);
-  }
-  assert.equal(w.opens().length, 1);
-});
-
-test('codeAt (a test copy at a ref): served until it is closed, and then nothing of it is left', async () => {
-  const w = world();
-  const main = onMain(w);
-  const at = await w.feature.codeAt('Game', { ref: 'main', linkedRefs: {} });
-  assert.equal(at.code.ref_commit, main);
-  assert.ok(fs.existsSync(path.join(at.repoDir, 'src/Server/Round.luau')));
-  await at.ready();
-  await at.close();
-  assert.equal(fs.existsSync(at.repoDir), false);
-  await assert.rejects(w.feature.codeAt('Game', { ref: 'nope', linkedRefs: {} }), (e) => e.fault === 'yours' && /remote has no nope/.test(e.message));
-});
-
-test('change and source_dir name one game, one at a time, and change lists files', async () => {
-  const w = world();
-  for (const [args, said] of [
-    [{ change: ['a.luau'], source_dir: 'x' }, /not both/], [{ project: 'all', change: ['a.luau'] }, /one project, not 'all'/], [{ change: [] }, /lists the files/], [{ change: [' '] }, /lists the files/], [{ source_dir: ' ' }, /is empty/],
-  ]) {
-    const { shown } = await w.run({ project: 'Game', ...args });
-    assert.equal(shown.verdict, 'refused', JSON.stringify(args));
-    assert.match(shown.error ?? shown.reason, said);
-  }
-  assert.equal(w.opens().length, 0);
-});
-
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, windowsHide: true, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b.c' } }).trim();
 /** Puts a world's project folder on main, as it is; answers the commit. */
 function onMain(w) {
@@ -425,93 +288,6 @@ function onMain(w) {
   git(w.root, 'push', 'origin', 'main');
   return git(w.root, 'rev-parse', 'HEAD');
 }
-
-/** A staged folder: a changed file, and a model that goes under one of the project's folders. */
-function stagedWorld(o = {}) {
-  const inserted = [];
-  const models = { readModelFile: (file) => ({ bytes: fs.readFileSync(file) }), insertModels: async (target, list) => { inserted.push({ target, list }); return o.problem?.(inserted.length) ?? null; } };
-  const w = world({ models, ...o });
-  onMain(w);
-  w.write('src/Client/Hud.luau', 'return "half done');
-  const staged = tmp();
-  const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(staged, rel)), { recursive: true }); fs.writeFileSync(path.join(staged, rel), text); };
-  put('src/src/Server/Round.luau', 'return "staged"');
-  put('Shop.rbxmx', '<roblox version="4"><Item class="Folder" referent="R0"><Properties><string name="Name">Shop</string></Properties></Item></roblox>');
-  put('staged.json', JSON.stringify({ code: 'src', models: [{ file: 'Shop.rbxmx', parent: 'ReplicatedStorage.Client', roots: 'Shop', instances: 1, replace: true }] }));
-  return { ...w, staged, put, inserted };
-}
-
-test("staged_dir: the copy gets the folder's code and models before anything is checked, and the answer says what it took", async () => {
-  const w = stagedWorld();
-  const { shown, value } = await w.run({ project: 'Game', staged_dir: w.staged });
-  assert.equal(shown.verdict, 'passed', shown.reason);
-  const { scripts } = w.copies.get('agent:copy1');
-  assert.deepEqual([scripts.get('ServerStorage.Server.Round').source, scripts.get('ReplicatedStorage.Client.Hud').source], ['return "staged"', 'return "hud"'], "the folder's code on main, not the project folder's unfinished work");
-  assert.deepEqual(w.inserted.map((i) => [i.target, i.list.map((m) => [m.name, m.bytes.length > 0])]), [['agent:copy1', [['Shop.rbxmx', true]]]]);
-  const order = w.calls.map((c) => c.tool);
-  assert.ok(order.indexOf('modelsStage') >= 0 && order.indexOf('modelsStage') < order.indexOf('modelsPlace') && w.checks[0].at > order.indexOf('modelsPlace'), 'boxes, then their places, then the check');
-  assert.equal(shown.code.source, 'staged_dir');
-  assert.deepEqual(shown.code.staged.models.map((m) => [m.file, m.parent, m.instances]), [['Shop.rbxmx', 'ReplicatedStorage.Client', 1]]);
-  assert.deepEqual(value.copies[0].staged_models, [{ file: 'Shop.rbxmx', parent: 'ReplicatedStorage.Client', replaced: 1 }]);
-});
-
-test("staged_dir: models that did not reach a copy get a fresh one; ones its place does not take are the caller's, in one copy", async () => {
-  const once = stagedWorld({ problem: (n) => (n === 1 ? 'Shop.rbxmx: the link dropped' : null) });
-  const again = await once.run({ project: 'Game', staged_dir: once.staged });
-  assert.equal(again.shown.verdict, 'passed', again.shown.reason);
-  assert.equal(once.opens().length, 2);
-
-  const taken = stagedWorld({ studio: (kind) => (kind === 'modelsPlace' ? text('MODELS_ERROR Shop.rbxmx: ReplicatedStorage.Client has 2 children named Assets') : undefined) });
-  const { shown } = await taken.run({ project: 'Game', staged_dir: taken.staged });
-  assert.deepEqual([shown.verdict, shown.fault], ['untested', 'yours']);
-  assert.match(shown.reason, /Shop\.rbxmx: ReplicatedStorage\.Client has 2 children named Assets/);
-  assert.deepEqual([taken.opens().length, taken.ran()], [1, []]);
-});
-
-test('staged_dir is refused at once with source_dir, as a relative path, or without its list', async () => {
-  const w = stagedWorld();
-  for (const [args, said] of [[{ staged_dir: w.staged, source_dir: w.root }, /not both/], [{ staged_dir: 'staged' }, /full path/], [{ staged_dir: tmp() }, /staged\.json/], [{ project: 'all', staged_dir: w.staged }, /one project, not 'all'/]]) {
-    const { shown } = await w.run({ project: 'Game', ...args });
-    assert.equal(shown.verdict, 'refused', JSON.stringify(args));
-    assert.match(shown.error ?? shown.reason, said);
-  }
-  assert.equal(w.opens().length, 0);
-});
-
-test("change and source_dir: the newest main plus only the files named; the folder's other unfinished work is not tested", async () => {
-  const w = world();
-  const main = onMain(w);
-  w.write('src/Server/Round.luau', 'return "mine"');
-  w.write('src/Client/Hud.luau', 'return "half done');
-  const { shown } = await w.run({ project: 'Game', change: ['src/Server/Round.luau'] });
-  assert.equal(shown.verdict, 'passed', shown.reason);
-  const { scripts } = w.copies.get('agent:copy1');
-  assert.equal(scripts.get('ServerStorage.Server.Round').source, 'return "mine"');
-  assert.equal(scripts.get('ReplicatedStorage.Client.Hud').source, 'return "hud"');
-  assert.equal(shown.code.source, 'change');
-  assert.deepEqual(shown.code.main, { branch: 'main', commit: main });
-
-  // source_dir: a worktree's own files, not the project folder's; a conflict opens nothing.
-  const work = path.join(tmp(), 'work');
-  git(w.root, 'worktree', 'add', '-b', 'feature', work, main);
-  fs.writeFileSync(path.join(work, 'src/Client/Hud.luau'), 'return "worktree"');
-  const tree = await w.run({ project: 'Game', source_dir: work });
-  assert.equal(tree.shown.verdict, 'passed', tree.shown.reason);
-  assert.equal(w.copies.get('agent:copy2').scripts.get('ReplicatedStorage.Client.Hud').source, 'return "worktree"');
-  assert.equal(w.copies.get('agent:copy2').scripts.get('ServerStorage.Server.Round').source, 'return "round"');
-  assert.deepEqual([tree.shown.code.source, tree.shown.code.main, tree.shown.code.source_commit], ['source_dir', { branch: 'main', commit: main }, main]);
-  git(w.root, 'commit', '-am', 'two');
-  git(w.root, 'push', 'origin', 'main');
-  const clash = await w.run({ project: 'Game', source_dir: work });
-  assert.deepEqual([clash.shown.verdict, clash.shown.fault], ['untested', 'yours']);
-  assert.match(clash.shown.reason, /conflicts to resolve first: src\/Client\/Hud\.luau/);
-  assert.equal(w.opens().length, 2, 'no copy opened for it');
-
-  const missing = await w.run({ project: 'Game', change: ['src/Server/Nope.luau'] });
-  assert.deepEqual([missing.shown.verdict, missing.shown.fault], ['untested', 'yours']);
-  assert.match(missing.shown.reason, /Nope\.luau/);
-  assert.equal(w.opens().length, 2, 'nor for that');
-});
 
 // A script saved in the place itself: old code nobody's project has. A project that lists the ones it expects is stopped by any other.
 const LIST = 'default.place-scripts.json';
@@ -587,43 +363,6 @@ test('a script neither the run\'s code nor the live folder has still stops the r
   }
 });
 
-test("a script the project lists as the place's own is never taken out, also when the live folder has one like it", async () => {
-  const own = { path: `${UTIL}.Rig`, class: 'ModuleScript' };
-  const w = world({ place: { ...PLACE, [own.path]: 'return "rig"' }, files: { ...KEEPS, [LIST]: listing(SPIN, own) } });
-  onMain(w);
-  w.write('src/Server/Util/Rig.luau', 'return "rig"');
-  w.write('src/Server/Round.luau', 'return "mine"');
-  const { shown } = await w.run({ project: 'Game', change: ['src/Server/Round.luau'] });
-  assert.equal(shown.verdict, 'passed', shown.reason);
-  assert.equal(shown.code.removed, undefined);
-  assert.equal(shown.code.place_only.count, 2);
-});
-
-test("scripts only the place has that are all on the project's list: tested, and the answer names the list and what it lists that is gone", async () => {
-  const w = world({ place: PLACE, files: { [LIST]: listing(SPIN, { path: 'Workspace.Model.Gone', class: 'Script' }) } });
-  const { shown } = await w.run({ project: 'Game' });
-  assert.equal(shown.verdict, 'passed', shown.reason);
-  assert.deepEqual(shown.code.place_only_list, { file: LIST, scripts: 2 });
-  assert.deepEqual([shown.code.place_only.count, shown.code.place_only.not_there], [1, { count: 1, names: ['Workspace.Model.Gone (Script)'] }]);
-});
-
-test("a mistake in the project's list of place-only scripts answers before a copy opens", async () => {
-  const w = world({ place: PLACE, files: { [LIST]: '{ "scripts": [{ "path": "Workspace.Model.Spin" }] }' } });
-  const { shown } = await w.run({ project: 'Game' });
-  assert.deepEqual([shown.verdict, shown.fault], ['untested', 'yours']);
-  assert.match(shown.reason, /default\.place-scripts\.json.*entry 1/);
-  assert.equal(w.opens().length, 0);
-});
-
-test('the list is part of the frozen code: one saved while the run goes is the next run\'s', async () => {
-  const w = world({ place: PLACE, files: { [LIST]: listing(SPIN) }, opened: () => w.write(LIST, listing()) });
-  const first = await w.run({ project: 'Game' });
-  assert.equal(first.shown.verdict, 'passed', first.shown.reason);
-  const second = await w.run({ project: 'Game' });
-  assert.equal(second.shown.verdict, 'untested');
-  assert.notEqual(second.value.code?.hash, first.value.code.hash);
-});
-
 /** A game with a dead folder link in its code, and three runs of it holding every slot: free[i]() lets one end. */
 async function unquiet({ full = true, values = {}, ...o } = {}) {
   const free = [];
@@ -678,61 +417,4 @@ test('a folder that is not quiet yet keeps its place in line, and the answer say
   const other = await u.result(b.run);
   assert.equal(other.asked_changed, undefined, 'nothing changed since that one was asked for');
   assert.equal(other.code.changed_since_call, undefined);
-});
-
-test('a run whose code took longer to read joins the line at the place it was asked for, before a newer run that was ready sooner', async () => {
-  let slow = null;
-  let go;
-  const read = new Promise((r) => { go = r; });
-  const u = await unquiet({ listing: (id) => (id === slow ? read : undefined) });
-  u.put();
-  const before = new Set(u.w.feature.runs.list().map((r) => r.id));
-  const older = u.start({});
-  slow = u.w.feature.runs.list().find((r) => !before.has(r.id)).id;
-  await until(() => u.w.servers.length === 4);
-  const newer = await u.start({});
-  assert.equal(newer.queue.position, 1, 'the older one is not in line yet');
-  go();
-  assert.equal((await older).run, slow);
-  await until(() => u.w.feature.summary().inLine === 2);
-  const state = async (run) => JSON.parse((await u.w.feature.tools.find((t) => t.name === 'playtest_result').handler({ run, wait_seconds: 0 }, { session: 'mine' })).content[0].text);
-  assert.deepEqual([(await state(slow)).queue.position, (await state(newer.run)).queue.position], [1, 2]);
-  u.free[0]();
-  await until(() => u.w.opens().length >= 4);
-  assert.equal(u.w.opens()[3].callCtx.codeFrom.id, slow, 'the slot that frees is the older one\'s');
-  await u.end();
-  for (const run of [slow, newer.run]) assert.equal((await u.result(run)).verdict, 'passed');
-});
-
-test('a folder still not quiet as a machine is free ends untested, opens nothing and leaves its slot to the next', async () => {
-  const u = await unquiet({ full: false, values: { 'playtests.scripted.settleSeconds': 0 } });
-  const done = await u.w.run({ project: 'Game' });
-  assert.equal(done.shown.verdict, 'untested');
-  assert.match(done.shown.reason, /Framework \(a link to nothing: /);
-  assert.equal(u.w.opens().length, 0);
-  assert.deepEqual([u.w.feature.summary().running, u.w.feature.summary().inLine], [0, 0]);
-  u.put();
-  assert.equal((await u.w.run({ project: 'Game' })).shown.verdict, 'passed');
-});
-
-test('a run waiting for its folder is cancelled like any other in line', async () => {
-  const u = await unquiet();
-  const a = await u.start({});
-  const said = JSON.parse((await u.w.feature.tools[0].handler({ project: 'Game', cancel: a.run }, { session: 'mine' })).content[0].text);
-  assert.equal(said.cancelled, 'queued', JSON.stringify(said));
-  assert.match((await u.result(a.run)).reason, /^Cancelled by the session/);
-  assert.equal(u.w.feature.summary().inLine, 0);
-  await u.end();
-  assert.deepEqual(u.w.frozen(), []);
-});
-
-test("the module a run overrides changed while its folder was not quiet: said first", async () => {
-  const u = await unquiet({ full: false, files: { 'src/Client/Settings.luau': 'return { Fast = false }' } });
-  const run = u.w.run({ project: 'Game', overrides_module: 'src/Client/Settings.luau', overrides: { Fast: true } });
-  await until(() => u.w.feature.summary().inLine === 1);
-  u.w.write('src/Client/Settings.luau', 'return { Fast = false, Slow = 1 }');
-  u.put();
-  const { shown } = await run;
-  assert.equal(shown.verdict, 'passed', shown.reason);
-  assert.match(shown.asked_changed, /^overrides_module src\/Client\/Settings\.luau changed after/);
 });

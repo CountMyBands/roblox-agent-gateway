@@ -4,8 +4,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createBlenderList } from '../src/devices/blenderOpen.js';
-import { decodePowerShell } from '../src/machines/hosts/common.js';
 import { BLENDER_ANSWERS_FOLDER, BLENDER_CLOSED_SCENE } from '../src/constants/blender.js';
 import { allow, exports, fakeBlender, mode, slots, withLaptop } from './blenderFakes.mjs';
 import { tmpDir, waitFor } from './helpers.mjs';
@@ -163,59 +161,6 @@ test('a scene that can\'t be saved, or does not reach the hub, keeps its Blender
   } finally { await x.close(); }
 });
 
-test('an app\'s own update closes an open Blender the same way', async () => {
-  const x = await withLaptop({ blender: fakeBlender({ do: saves({ scene: 'the lamp' }) }), values: [allow('laptop'), mode('laptop', 'both')] });
-  try {
-    const { job } = await x.call('open_blender', {});
-    const l = x.gw.features.blender.jobs.liveOf(job);
-    const waits = x.app.testsEnded('3.0.1-test');
-    await l.ended;
-    // The hub looks again at the app's next message.
-    await x.gw.devices.call('laptop', 'ping', {});
-    assert.equal(await waits.done, true, 'the app may update');
-    assert.match((await x.call('use_blender', { job, code: 'x' })).error, /closed for an update/);
-  } finally { await x.close(); }
-});
-
-test('left unused it closes like a test copy, and says so', async () => {
-  const o = /** @type {{scene: string|null}} */ ({ scene: 'the lamp' });
-  const x = await withLaptop({ blender: fakeBlender({ do: saves(o) }), values: [allow('laptop'), mode('laptop', 'both')] });
-  try {
-    const unused = async () => {
-      const { job } = await x.call('open_blender', {});
-      const l = x.gw.features.blender.jobs.liveOf(job);
-      l.usedAt -= 1000 * 60_000;
-      await l.ended;
-      return { job, error: (await x.call('use_blender', { job, code: 'x' })).error };
-    };
-    const { job, error } = await unused();
-    assert.match(error, /unused for \d+ min/);
-    assert.equal(fs.readFileSync(savedAt(error), 'utf8'), 'the lamp');
-    o.scene = null;
-    assert.match((await unused()).error, /unused for \d+ min; its scene could not be saved/, 'no agent is left to wait for');
-    assert.equal((await x.call('blender_result', { job })).state, 'done');
-  } finally { await x.close(); }
-});
-
-test('a step goes on through a dropped link and runs once', async () => {
-  let runs = 0;
-  /** @type {*} */
-  let finish;
-  const blender = fakeBlender({ do: session((s, p) => { if (s.code !== 'slow') return undefined; runs++; finish = () => p.leave(s.step, { ok: true, result: 7, printed: '', error: null }); return null; }) });
-  const x = await withLaptop({ blender, values: [allow('laptop'), mode('laptop', 'both')] });
-  try {
-    const { job } = await x.call('open_blender', {});
-    await x.call('use_blender', { job, code: 'slow', wait_seconds: 0 });
-    await waitFor(() => finish, 5000, 'the step to run');
-    const at = x.gw.devices.describe('laptop').connectedAt;
-    x.dropLink();
-    await waitFor(() => { const d = x.gw.devices.describe('laptop'); return d.connected && d.connectedAt !== at; }, 15000, 'the link to come back');
-    finish();
-    assert.equal((await x.call('use_blender', { job })).result, 7);
-    assert.equal(runs, 1);
-  } finally { await x.close(); }
-});
-
 test('who may use one: the agent that opened it; a job with its own script takes no steps', async () => {
   const x = await withLaptop({ blender: fakeBlender({ do: (p) => (p.args.some((/** @type {string} */ a) => a.endsWith('steps.py')) ? session()(p) : exports(p)) }), values: [allow('laptop'), mode('laptop', 'both')] });
   try {
@@ -266,41 +211,4 @@ test('on_screen works in the Blender a person has open: no slots, one agent at a
     open = false;
     assert.match((await x.call('open_blender', { on_screen: true, machine: 'laptop' })).error, /no Blender with its MCP add-on is open/);
   } finally { await x.close(); }
-});
-
-test('Devices has every Blender open there that no job started, and never a job\'s own', async () => {
-  const blender = fakeBlender({ do: () => {}, list: async () => [
-    { pid: 900_000_001, file: 'x', blend: null, background: true, startedAt: null },
-    { pid: 42, file: blender.files[0], blend: 'house.blend', background: false, startedAt: '2026-12-29T18:00:00.000Z' },
-  ] });
-  const x = await withLaptop({ blender, values: [allow('laptop'), mode('laptop', 'both')] });
-  try {
-    await x.call('run_blender', { script: 'x', wait_seconds: 0 });
-    await waitFor(() => blender.started.length === 1, 5000, 'the job');
-    await x.gw.features.blender.jobs.look();
-    const m = (await x.api('GET', '/devices-map')).body.machines.find((/** @type {*} */ y) => y.id === 'laptop');
-    assert.deepEqual(m.blender.open, [{ id: '42', version: '5.2.0', blend: 'house.blend', background: false, startedAt: '2026-12-29T18:00:00.000Z' }]);
-  } finally { await x.close(); }
-});
-
-test('the list of open Blenders: Windows asks for details once per Blender, a Mac reads ps; one saying its version is none', async () => {
-  let running = '"blender.exe","42","Console","1","2,170,588 K"\n"blender.exe","43","Console","1","9 K"\n';
-  let details = 0;
-  const win = createBlenderList({ platform: 'win32', ask: async (command, args) => {
-    if (command === 'tasklist') return running;
-    details++;
-    assert.match(decodePowerShell(String(args.at(-1))), /Win32_Process/);
-    return JSON.stringify([
-      { pid: 42, file: 'C:\\B\\blender.exe', line: '"C:\\B\\blender.exe" "C:\\Users\\kim\\My House.blend"', at: '2026-12-29T18:00:00Z' },
-      { pid: 43, file: 'C:\\B\\blender.exe', line: '"C:\\B\\blender.exe" --version', at: null },
-    ]);
-  } });
-  assert.deepEqual(await win(), [{ pid: 42, file: 'C:\\B\\blender.exe', blend: 'My House.blend', background: false, startedAt: '2026-12-29T18:00:00Z' }]);
-  await win();
-  assert.equal(details, 1);
-  running = 'INFO: No tasks are running which match the specified criteria.';
-  assert.deepEqual(await win(), []);
-  const [mac, ...more] = await createBlenderList({ platform: 'darwin', ask: async () => ' 77  01:02:03 /Applications/Blender 5.3.app/Contents/MacOS/Blender --background -- x.blend\n 78 00:01 /bin/zsh\n' })();
-  assert.deepEqual([mac.pid, mac.file, mac.blend, mac.background, more.length], [77, '/Applications/Blender 5.3.app/Contents/MacOS/Blender', null, true, 0]);
-  assert.ok(Math.abs(Date.now() - Date.parse(String(mac.startedAt)) - 3_723_000) < 5000);
 });

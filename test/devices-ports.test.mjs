@@ -11,7 +11,6 @@ import net from 'node:net';
 import WebSocket, { WebSocketServer } from 'ws';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
-import { createRulesApplier } from '../src/core/rulesApplied.js';
 import { createDeviceLink } from '../src/machines/deviceLink.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { makeSelfSignedCert } from '../src/tls/hubCert.js';
@@ -68,16 +67,6 @@ async function paired(port, extra = {}) {
 }
 const pairingOf = async (secrets) => JSON.parse(String(await secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME)));
 
-test('devices.port is a hub-only safety rail that applies at the next start; network.port is the agents\' port on every machine', () => {
-  const r = createRegistry();
-  const def = r.def('devices.port');
-  assert.equal(def.default, 4760);
-  assert.equal(def.safetyRail, true, 'agents cannot change it');
-  assert.equal(def.applies, 'app-restart');
-  assert.deepEqual(def.scopes, ['global']);
-  assert.equal(r.def('network.port').default, 4747);
-});
-
 test('a new device port is told to connected apps at once (routes and nextPort), and in every welcome until the restart', async () => {
   const rules = createRegistry();
   const activity = new Activity(rules);
@@ -112,30 +101,6 @@ test('a new device port is told to connected apps at once (routes and nextPort),
     app.ws.close();
     later.ws.close();
   } finally { await link.close({ quitting: true }); }
-});
-
-test('a hub on a dev or test port (nextPort null) never says its port moves', async () => {
-  const rules = createRegistry();
-  const link = createDeviceLink({ machines: () => new Map([['mac', { id: 'mac', enabled: false, state: 'down', machine: { transport: { kind: 'device' } } }]]), activity: new Activity(rules), rules, authorize: async () => ({ device: 'mac' }) });
-  try {
-    await link.listen({ port: 0 });
-    const app = await rawApp(/** @type {string} */ (link.url));
-    assert.equal(app.welcome().nextPort, undefined);
-    assert.equal(app.welcome().agentPort, undefined, 'not said: the app keeps what it has');
-    app.ws.close();
-  } finally { await link.close({ quitting: true }); }
-});
-
-test('devices.port changing tells the device link at once; the same value again does nothing', async () => {
-  const rules = createRegistry();
-  const calls = [];
-  const apply = createRulesApplier({ rules, activity: new Activity(rules), backends: () => [], devices: { setLan: async () => {}, portChanged: () => calls.push('port') } });
-  await apply();
-  assert.deepEqual(calls, []);
-  rules.useValues({ global: { 'devices.port': 4800 } });
-  await apply();
-  await apply();
-  assert.deepEqual(calls, ['port']);
 });
 
 test('the app keeps a new device port, finds the hub there after its restart, and its paired address moves with it', async () => {

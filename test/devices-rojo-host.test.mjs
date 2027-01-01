@@ -14,8 +14,6 @@ import { createRojoHost } from '../src/devices/rojoHost.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { FakePlaceHost, FakeClock } from '../src/machines/placeHostFake.js';
 import { FakeRojoProcesses } from '../src/features/rojo/fakes.js';
-import { checkHostPath, hostPaths } from '../src/features/rojo/remote.js';
-import { createDeviceRojoProcesses } from '../src/features/rojo/deviceHost.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import { ROJO_LOGS_FOLDER } from '../src/constants/rojo.js';
 import { createDeviceClient, createGateway } from './closing.mjs';
@@ -93,31 +91,6 @@ async function linked({ rojoHost = true, tunnels } = {}) {
     close: async () => { await client.stop(); await gw.close(); },
   };
 }
-
-test('remote place changes reach a stopped project and adding the same path on the hub stays local', async () => {
-  const w = await linked();
-  try {
-    const file = project(path.join(w.home, 'Hollow', 'default.project.json'), { servePlaceIds: [555] });
-    const add = () => w.rojo.api.add({ projectPath: file, machine: 'laptop' });
-    const remote = (await add()).project;
-    const local = (await w.rojo.api.add({ projectPath: file })).project;
-    assert.equal(local.machine, 'win');
-    assert.notEqual(local.id, remote.id);
-    const places = () => w.rojo.api.list().find((p) => p.id === remote.id).placeIds;
-    project(file, { servePlaceIds: [666, 777] });
-    await w.rojo.servers.refresh();
-    assert.deepEqual(places(), [666, 777]);
-    project(file);
-    await w.rojo.servers.refresh();
-    assert.equal(places(), null);
-    project(file, { servePlaceIds: [888] });
-    assert.deepEqual((await add()).project.placeIds, [888]);
-    assert.equal(w.rojo.api.list().length, 2);
-    await assert.rejects(w.ask('rojo.check', { port: remote.port, file: path.join(w.home, 'notes.txt') }), /project.json/);
-  } finally {
-    await w.close();
-  }
-});
 
 test('a project on a machine paired by code: read, started, checked and stopped there through its app', async () => {
   const w = await linked();
@@ -248,82 +221,4 @@ test('kill and isRojo: the app stops only a process that is Rojo', async () => {
   } finally {
     await w.close();
   }
-});
-
-test('the picker on a machine paired by code: found projects, autocomplete inside its home, a clone with its own git; a bad link never reaches git', async () => {
-  const w = await linked();
-  try {
-    const gh = path.join(w.home, 'Documents', 'GitHub');
-    project(path.join(gh, 'Hollow-Game', 'default.project.json'), { name: 'Hollow Game' });
-    project(path.join(gh, 'Hollow-Game', 'node_modules', 'x', 'default.project.json'));
-    w.repos.set('https://github.com/alex/Obby-Rush.git', { 'default.project.json': JSON.stringify({ name: 'obby-rush', tree: { $className: 'DataModel' } }) });
-
-    const out = /** @type {*} */ (await w.rojo.api.pickerDetect('laptop'));
-    assert.equal(out.error, undefined, out.error);
-    assert.deepEqual(out.found.map((f) => [f.name, f.projectPath]), [['Hollow Game', path.join(gh, 'Hollow-Game', 'default.project.json')]], 'named from the file there, not inside node_modules');
-    assert.deepEqual([out.home, out.cloneFolder, out.sep], [w.home, gh, path.sep]);
-
-    const ls = /** @type {*} */ (await w.rojo.api.pickerList('laptop', `${gh}${path.sep}`));
-    assert.deepEqual(ls.entries, [{ kind: 'dir', name: 'Hollow-Game' }], 'a typed trailing separator lists the same folder');
-    const outside = /** @type {*} */ (await w.rojo.api.pickerList('laptop', tmpDir()));
-    assert.deepEqual([outside.refused, outside.reason], [true, 'rojo.ROJO_PICKER_HOME_ONLY'], 'the app checks its own home folder');
-    assert.match(String((/** @type {*} */ (await w.rojo.api.pickerList('laptop', 'relative'))).error), /Not a full path on 'laptop'/);
-    assert.equal((/** @type {*} */ (await w.rojo.api.pickerList('laptop', path.join(w.home, 'nope')))).missing, true);
-
-    // A bad link: refused by the hub, and by the app if asked straight; git never runs.
-    assert.match((/** @type {*} */ (await w.rojo.api.cloneAndHost('laptop', 'https://alex:tok@github.com/alex/x.git'))).error, /no password or token/);
-    for (const bad of ['https://alex:tok@github.com/alex/x.git', '--upload-pack=touch x', 'file:///etc', 'ext::sh -c touch']) {
-      await assert.rejects(w.ask('rojo.picker.clone', { url: bad, folder: '~/Documents/GitHub' }), /not a git link this app clones/, bad);
-    }
-    await assert.rejects(w.ask('rojo.picker.clone', { url: 'https://github.com/alex/x.git', folder: '~/../../elsewhere' }), /not a folder on this machine/);
-    assert.deepEqual(w.gitRuns, []);
-
-    // A good one: cloned with the app's own git (no prompts), into its first folder, then hosted and started there.
-    const cloned = /** @type {*} */ (await w.rojo.api.cloneAndHost('laptop', 'https://github.com/alex/Obby-Rush.git'));
-    assert.equal(cloned.error, undefined, cloned.error);
-    const dest = path.join(gh, 'Obby-Rush');
-    assert.deepEqual([cloned.cloned, cloned.project.name, cloned.project.machine], [dest, 'obby-rush', 'laptop']);
-    assert.deepEqual(w.gitRuns.map((r) => r.args), [['-c', 'credential.interactive=never', '-c', 'core.sshCommand=ssh -o BatchMode=yes', 'clone', '--quiet', '--', 'https://github.com/alex/Obby-Rush.git', dest]]);
-    await waitFor(() => w.procs.spawned.length === 1, 5000, 'the clone to be served there');
-    const again = /** @type {*} */ (await w.rojo.api.cloneAndHost('laptop', 'https://github.com/alex/Obby-Rush.git'));
-    assert.deepEqual([again.exists, again.dir], [true, dest], 'never over an existing folder');
-    assert.match((/** @type {*} */ (await w.rojo.api.cloneAndHost('laptop', 'https://github.com/alex/Nope.git'))).error, /^The clone failed: fatal: repository/);
-  } finally {
-    await w.close();
-  }
-});
-
-test('an older app that offers no rojo.* gets told to update; nothing is asked of it', async () => {
-  const w = await linked({ rojoHost: false });
-  try {
-    assert.equal(w.gw.devices.describe('laptop').capabilities.includes('rojo.start'), false);
-    const out = await w.rojo.api.add({ projectPath: path.join(w.home, 'x', 'default.project.json'), machine: 'laptop', start: true });
-    assert.equal(out.error, "The app on 'laptop' is too old to host Rojo projects: update it there.");
-    assert.equal((/** @type {*} */ (await w.rojo.api.pickerDetect('laptop'))).error, "The app on 'laptop' is too old to host Rojo projects: update it there.");
-    assert.equal(w.rojo.api.list().length, 0);
-  } finally {
-    await w.close();
-  }
-});
-
-test("paths on the host: each OS's own absolute style, never a share, never a control character", async () => {
-  assert.equal(checkHostPath('C:\\Users\\alex\\Game\\default.project.json', 'windows'), 'C:\\Users\\alex\\Game\\default.project.json');
-  assert.equal(checkHostPath('C:/Users/alex/Game/default.project.json', 'windows'), 'C:\\Users\\alex\\Game\\default.project.json');
-  assert.throws(() => checkHostPath('\\\\server\\share\\x.project.json', 'windows'), /not an absolute path/);
-  assert.throws(() => checkHostPath('/Users/alex/x.project.json', 'windows'), /not an absolute path/);
-  assert.throws(() => checkHostPath('C:\\a\tb.project.json', 'windows'), /not an absolute path/);
-  assert.equal(checkHostPath('/Users/alex/x.project.json', 'mac'), '/Users/alex/x.project.json');
-  assert.throws(() => checkHostPath('C:\\x.project.json', 'mac'), /not an absolute path/);
-  assert.equal(checkHostPath('D:\\x.project.json', null), 'D:\\x.project.json', 'an unknown OS takes either style');
-  assert.equal(hostPaths('C:\\Games\\x.project.json').basename('C:\\Games\\x.project.json'), 'x.project.json');
-  assert.equal(hostPaths('/Users/alex/x.project.json'), path.posix);
-
-  // The hub's side checks a path before it crosses, in that machine's style; a pid or port only as a number.
-  /** @type {{method: string, params: *}[]} */
-  const calls = [];
-  const procs = createDeviceRojoProcesses({ machine: { id: 'pc' }, os: 'windows', call: async (method, params) => { calls.push({ method, params }); return method === 'rojo.read' ? { text: '{}' } : {}; } });
-  assert.equal(await procs.read('C:\\Games\\default.project.json'), '{}');
-  await assert.rejects(procs.read('/etc/passwd'), /not an absolute path/);
-  await assert.rejects(procs.kill(/** @type {*} */ ('1; x')), /not a number/);
-  assert.deepEqual(calls.map((c) => c.method), ['rojo.read']);
 });

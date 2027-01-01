@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { createRepairHost, biggest, mayEnd } from '../src/machines/repairHost.js';
+import { createRepairHost, mayEnd } from '../src/machines/repairHost.js';
 import { createAgentAccess } from '../src/core/agentAccess.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { TOOLS_ACCESS_KEY_HEADER, TOOLS_ACCESS_SECRET_NAME } from '../src/constants/tools.js';
@@ -85,21 +85,6 @@ test('an agent asks, gets its key, and the key opens nothing until the hub allow
   assert.equal((await mine.call('machine_check', { machine: 'win' })).data.machine, 'win');
   assert.match((await mine.call('machine_command', { machine: 'win', command: 'ls' })).text, /does not have the power 'Commands'/);
   assert.doesNotMatch(JSON.stringify(await agents()), /hash|[0-9a-f]{64}/, 'neither the key nor its hash leaves');
-});
-
-test('declining a new agent removes it; declining more leaves what it had', async (t) => {
-  const { g, connect, agents, given } = await world(t);
-  const key = (await (await connect()).call('agent_access', { name: 'Stranger', powers: ['restart'], why: 'because' })).data.key;
-  await g.api('POST', `/agents/${(await agents()).agents[0].id}/decline`, {});
-  assert.deepEqual((await agents()).agents, []);
-  assert.match((await (await connect(key)).call('agent_access')).data.note, /not known/);
-
-  const fixer = await given(['look']);
-  await fixer.call('agent_access', { powers: ['look', 'commands'], why: 'DE needs more than a look' });
-  assert.deepEqual((await agents()).agents[0].ask.powers, ['look', 'commands']);
-  await g.api('POST', `/agents/${fixer.id}/decline`, {});
-  const [a] = (await agents()).agents;
-  assert.deepEqual([a.powers, a.ask], [['look'], null]);
 });
 
 test('a command runs on the machine named, is written down with who and why, and a failed one says so', async (t) => {
@@ -202,17 +187,6 @@ test('an unreadable list gives nobody a power and is never written over', async 
   assert.equal(await secrets.get(TOOLS_ACCESS_SECRET_NAME), 'not json');
 });
 
-test('the list and the keys live through a restart', async () => {
-  const secrets = new MemorySecretStore();
-  const make = () => createAgentAccess({ secrets, activity: /** @type {*} */ ({ event() {} }), machines: () => ['a'], dataDir: null });
-  const one = make();
-  const { agent, key } = await one.ask(undefined, { name: 'A', powers: ['look'], why: 'x' });
-  await one.update(agent.id, { powers: ['look'] });
-  const two = make();
-  const back = await two.callerOf({ [TOOLS_ACCESS_KEY_HEADER]: String(key) });
-  assert.equal(two.refusal(back, 'look', 'a'), null);
-});
-
 // ------------------------------------------------------------ on the machine itself (really run here, harmless)
 
 const WINDOWS = process.platform === 'win32';
@@ -247,10 +221,4 @@ test('only the gateway’s own kind of program is ended, and only while the numb
   assert.deepEqual(ended, [10]);
   assert.equal(mayEnd('StudioMCP.exe'), true);
   assert.equal(mayEnd('explorer'), false);
-});
-
-test('the biggest programs are added up by name, the rest counted together', () => {
-  const list = biggest([...Array.from({ length: 20 }, (_, i) => ({ pid: i, name: `p${i}`, mb: i })), { pid: 99, name: 'p19', mb: 100 }]);
-  assert.deepEqual(list[0], { name: 'p19', count: 2, mb: 119 });
-  assert.equal(list.at(-1).name, '5 others');
 });

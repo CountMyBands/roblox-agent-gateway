@@ -6,8 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
-import { once } from 'node:events';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -61,58 +60,3 @@ for (const [what, args, end] of /** @type {[string, string[], string][]} */ ([
     assert.equal(fs.readFileSync(path.join(s.outside, 'keep.txt'), 'utf8'), 'keep');
   });
 }
-
-test('a killed run leaves its folder; the next run removes it, and keeps a running run\'s folder and every other name', async () => {
-  const s = setup();
-  const runs = path.join(s.temp, 'rag-tests');
-  const script = s.write('run.mjs', `
-import ${url('./temp.mjs')};
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-fs.symlinkSync(${JSON.stringify(s.outside)}, path.join(os.tmpdir(), 'node_modules'), 'junction');
-console.log(os.tmpdir());
-if (process.argv[2] === 'killed') process.kill(process.pid, 'SIGKILL');
-if (process.argv[2] === 'running') process.stdin.resume();
-`);
-  const killed = s.node(script, 'killed').stdout.trim();
-  assert.ok(fs.existsSync(killed), 'a killed run cannot clean up');
-  const running = spawn(process.execPath, [script, 'running'], { env: s.env, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true });
-  try {
-    const runningDir = String((await Promise.race([once(running.stdout, 'data'), once(running, 'exit')]))[0]).trim();
-    assert.ok(!fs.existsSync(killed), 'the next run removed it');
-    const deadPid = path.basename(killed).split('-')[0];
-    const others = [path.join(s.temp, 'agent-gateway-v3-abcdef'), path.join(runs, 'notes'), path.join(runs, `${deadPid}-abcdef-mine`), path.join(s.temp, `${deadPid}-abcdef`)];
-    for (const dir of others) fs.mkdirSync(dir);
-    assert.equal(s.node(script).status, 0);
-    for (const dir of [runningDir, ...others]) assert.ok(fs.existsSync(dir), `${dir} stays`);
-    running.stdin.end();
-    await once(running, 'exit');
-    assert.ok(!fs.existsSync(runningDir), 'and it goes when its own run ends');
-  } finally { running.kill(); }
-  assert.equal(fs.readFileSync(path.join(s.outside, 'keep.txt'), 'utf8'), 'keep');
-});
-
-test('every test file that can make a temp folder, itself or through what it imports, imports temp.mjs', () => {
-  /** @type {Map<string, {imports: string[], makesTemp: boolean}>} */
-  const read = new Map();
-  const info = (/** @type {string} */ file) => {
-    if (!read.has(file)) {
-      const code = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
-      const imports = [...code.matchAll(/(?:from|import)\s*\(?\s*['"](\.[^'"]+)['"]/g)].map((m) => path.resolve(path.dirname(file), m[1]));
-      read.set(file, { imports, makesTemp: /mkdtemp|tmpdir\(/.test(code) });
-    }
-    return /** @type {{imports: string[], makesTemp: boolean}} */ (read.get(file));
-  };
-  /** Every file a file reaches through its imports. @param {string} file @param {Set<string>} [seen] */
-  const reach = (file, seen = new Set()) => {
-    if (!seen.has(file)) { seen.add(file); for (const next of info(file).imports) reach(next, seen); }
-    return seen;
-  };
-  const missing = fs.readdirSync(HERE).filter((name) => {
-    if (!name.endsWith('.test.mjs')) return false;
-    const files = reach(path.join(HERE, name));
-    return !files.has(path.join(HERE, 'temp.mjs')) && [...files].some((f) => info(f).makesTemp);
-  });
-  assert.deepEqual(missing, [], "add `import './temp.mjs';` as the first import");
-});

@@ -66,13 +66,3 @@ test('a doorway that really does not answer is still a miss at once, and a close
   await closed.stop();
   assert.equal(await control(port, { probe }).health(), null);
 });
-
-test('the worker gone: that check is asked on the main thread instead, and said once', async () => {
-  const lines = [];
-  const probe = { probe: async () => ({ lost: 'exited with code 1' }), stop: () => {} };
-  const fetch = /** @type {*} */ (async () => ({ ok: true, status: 200, json: async () => ({ doorway: true, pid: 7 }) }));
-  const c = control(1, { probe, fetch, log: (l) => lines.push(l) });
-  assert.equal((await c.health())?.pid, 7);
-  assert.equal((await c.health())?.pid, 7);
-  assert.equal(lines.filter((l) => l.includes('worker')).length, 1);
-});

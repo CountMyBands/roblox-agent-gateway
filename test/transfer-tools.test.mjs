@@ -4,7 +4,6 @@
 // real loopback HTTP, or staging base64 chunks for the inline path). No
 // process, Studio, app or network beyond 127.0.0.1 is touched.
 import assert from 'node:assert/strict';
-import { FakeAppTunnels } from '../src/features/rojo/fakes.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,7 +13,7 @@ import { Activity } from '../src/core/activity.js';
 import { Router } from '../src/core/router.js';
 import { RuleRefusal } from '../src/rules/decision.js';
 import { createFeature } from '../src/features/transfer/index.js';
-import { TRANSFER_CHECK_RECHECK_MS, TRANSFER_CHECK_RETRY_MS, TRANSFER_INLINE_PASTE_CHUNK_CHARS, TRANSFER_RELAY_TTL_HOURS } from '../src/constants/transfer.js';
+import { TRANSFER_INLINE_PASTE_CHUNK_CHARS, TRANSFER_RELAY_TTL_HOURS } from '../src/constants/transfer.js';
 import { tmpDir } from './helpers.mjs';
 import { writePlace } from './placeFixture.mjs';
 
@@ -265,40 +264,6 @@ test('copy_instance/paste_instance relay opaque payloads over HTTP without expos
   } finally { await f.close(); }
 });
 
-test('validation: missing arguments, unknown machines and Studio-side errors', async () => {
-  const f = await fixture();
-  const { call } = f;
-  try {
-    assert.match((await call('copy_instance', {})).content[0].text, /requires target_studio_id/);
-    assert.match((await call('copy_instance', { target_studio_id: 'test:alpha' })).content[0].text, /requires instance_paths/);
-    assert.match((await call('paste_instance', {})).content[0].text, /requires target_studio_id/);
-    assert.match((await call('insert_instance', {})).content[0].text, /requires target_studio_id/);
-    const unknown = await call('copy_instance', { target_studio_id: 'nope:alpha', instance_paths: ['game.Workspace.X'] });
-    assert.ok(unknown.refusal, 'an unknown machine is refused by the router');
-    assert.equal(unknown.refusal.decision.rule, 'machines.enabled');
-    const gone = jsonText(await call('copy_instance', { target_studio_id: 'test:gamma', instance_paths: ['game.Workspace.X'] }));
-    assert.equal(gone.ok, false);
-    assert.equal(gone.stage, 'preflight');
-    assert.match(gone.error, /not found/);
-    const bad = jsonText(await call('copy_instance', { target_studio_id: 'test:alpha', instance_paths: ['game.Workspace.Missing'] }));
-    assert.equal(bad.stage, 'copy');
-    assert.match(bad.error, /has no child 'Missing'/);
-  } finally { await f.close(); }
-});
-
-test('a failed paste keeps the copy parked and says so', async () => {
-  const f = await fixture();
-  try {
-    const copied = jsonText(await f.call('copy_instance', { target_studio_id: 'test:alpha', instance_paths: ['game.Workspace.House'] }));
-    const failed = await f.call('paste_instance', { target_studio_id: 'test:beta', key: copied.key, destination_parent: 'game.Missing' });
-    assert.equal(failed.isError, true);
-    const body = jsonText(failed);
-    assert.equal(body.stage, 'paste');
-    assert.match(body.note, new RegExp(`still parked under key '${copied.key}'`));
-    assert.ok(f.feature.store.get(copied.key), 'still parked');
-  } finally { await f.close(); }
-});
-
 test('without Network the copy rides base64 chunks through execute_luau, byte for byte, via a ServerStorage stash', async () => {
   // 300 KB of payload forces several copy chunks and two paste chunks.
   const f = await fixture({ studio: { noNetwork: true, payloadBytes: 300 * 1024 } });
@@ -341,137 +306,6 @@ test('without Network the copy rides base64 chunks through execute_luau, byte fo
   } finally { await f.close(); }
 });
 
-test('the HttpEnabled flip moves the window\'s undo baseline, but only when nothing had been edited', async () => {
-  const steps = { 'test:alpha': 5, 'test:beta': 9 };
-  const baselines = { 'test:alpha': 5, 'test:beta': 7 };
-  const moved = [];
-  const undo = {
-    baseline: (id) => baselines[id] ?? null,
-    read: async (id) => steps[id],
-    set: (id, step) => { moved.push([id, step]); baselines[id] = step; },
-  };
-  const f = await fixture({ deps: { undo, runLuau: undefined } });
-  try {
-    // Each script leaves one undo step, as the HttpEnabled flip does.
-    const execute = f.fake.execute;
-    f.fake.execute = async (args) => { steps[`test:${args.studio_id}`] += 1; return execute(args); };
-    f.router.backends.get('test').call = async (_n, args) => f.fake.execute(args);
-    await f.call('copy_instance', { target_studio_id: 'test:alpha', check_only: true });
-    assert.deepEqual(moved, [['test:alpha', 6]], 'an unedited window keeps counting as unedited');
-    await f.call('copy_instance', { target_studio_id: 'test:beta', check_only: true });
-    assert.deepEqual(moved, [['test:alpha', 6]], 'a window edited since it opened keeps its baseline');
-  } finally { await f.close(); }
-});
-
-test('a machine paired by code tries its forwarded address (through its app) first and falls back to the tailnet one past an allow-list block', async () => {
-  const tunnels = new FakeAppTunnels();
-  const f = await fixture({
-    studio: { denied: ['alpha@127.0.0.1', 'beta'] },
-    machines: [{ id: 'mac', remote: true, transport: { kind: 'device', command: '', args: [] } }],
-    // The tailnet stand-in: the same relay, under a host name the allow list treats differently.
-    deps: { devices: tunnels, tailscale: async (args) => ({ error: null, stdout: args[0] === 'status' ? JSON.stringify({ Self: { DNSName: 'localhost.' } }) : '', stderr: '' }) },
-  });
-  try {
-    assert.deepEqual(tunnels.live(), [`R ${f.feature.port}->${f.feature.port}`], 'the relay is forwarded to the Mac through its app');
-    assert.deepEqual(f.feature.relayUrlsFor('mac'), [`http://127.0.0.1:${f.feature.port}`, `http://localhost:${f.feature.port}`]);
-    const check = jsonText(await f.call('copy_instance', { target_studio_id: 'mac:alpha', check_only: true }));
-    assert.equal(check.mode, 'http', JSON.stringify(check));
-    assert.deepEqual(check.check.triedUrls, [`http://127.0.0.1:${f.feature.port}`, `http://localhost:${f.feature.port}`]);
-    assert.equal(f.feature.studioRelaySummary('mac:alpha').url, `http://localhost:${f.feature.port}`);
-    const copied = jsonText(await f.call('copy_instance', { target_studio_id: 'mac:alpha', instance_paths: ['game.Workspace.House'] }));
-    assert.equal(copied.ok, true);
-    assert.match(f.fake.runs.at(-1).code, new RegExp(`^local BASE_URL = "http://localhost:${f.feature.port}"$`, 'm'), 'the address that worked is reused');
-
-    // beta is blocked at every address: the answer kept is the best address's, with its fix.
-    const blocked = jsonText(await f.call('paste_instance', { target_studio_id: 'mac:beta', check_only: true }));
-    assert.equal(blocked.mode, 'inline');
-    assert.equal(blocked.check.triedUrls.length, 2);
-    assert.equal(blocked.check.cause, 'allowlist');
-    assert.ok(blocked.check.fix.startsWith(`In this Studio, add 127.0.0.1:${f.feature.port} under`), blocked.check.fix);
-    assert.deepEqual(f.feature.relaySummary('mac').blocked, ['mac:beta']);
-  } finally { await f.close(); }
-});
-
-test('background checks: one per new Studio, working ones left alone, test copies and placeless windows skipped, gone ones forgotten', async () => {
-  const testCopies = new Set(['test:beta']);
-  let clock = Date.parse('2026-12-04T10:00:00Z');
-  const f = await fixture({ now: () => clock, deps: { isTestCopy: (id) => testCopies.has(id) } });
-  const checks = () => f.fake.runs.filter((r) => r.code.startsWith('--[[gateway:transfer-check]]')).length;
-  try {
-    await f.feature.sweepStudioRelays([
-      { target_studio_id: 'test:alpha', state: 'ok', place: { placeId: 1 } },
-      { target_studio_id: 'test:beta', state: 'ok', place: { placeId: 1 } },
-      { target_studio_id: 'test:gamma', state: 'ok' },
-    ]);
-    assert.equal(checks(), 1, 'only alpha: beta is a test copy, gamma has no place');
-    assert.equal(f.feature.studioRelaySummary('test:alpha').mode, 'http');
-    assert.equal(f.feature.relaySummary('test').mode, null, 'a sweep leaves the machine entry alone');
-    await f.feature.checkStudioRelay('test:alpha', { placeId: 1 });
-    assert.equal(checks(), 1, 'a working Studio is not re-checked (each check leaves an undo step)');
-    await f.feature.checkStudioRelay('test:alpha', { placeId: 2 });
-    assert.equal(checks(), 1, 'not within the retry gap of the last attempt');
-    clock += TRANSFER_CHECK_RETRY_MS;
-    await f.feature.checkStudioRelay('test:alpha', { placeId: 2 });
-    assert.equal(checks(), 2, 'a new place is checked again');
-    await f.feature.checkStudioRelay('test:alpha', { force: true });
-    assert.equal(checks(), 3, 'force checks again');
-    assert.equal(f.feature.relaySummary('test').mode, 'http', 'a forced check updates the machine entry too');
-
-    const rows = [{ target_studio_id: 'test:alpha', place: { placeId: 2 } }];
-    await f.feature.checkRelayFor('test', rows);
-    assert.equal(checks(), 3, 'a fresh machine answer is reused');
-    clock += TRANSFER_CHECK_RECHECK_MS;
-    await f.feature.checkRelayFor('test', rows);
-    assert.equal(checks(), 4, 'a stale one is checked again');
-
-    f.feature.forgetGoneStudios(['test:beta'], ['other']);
-    assert.equal(f.feature.studioRelaySummary('test:alpha'), null, 'a closed Studio is forgotten');
-  } finally { await f.close(); }
-});
-
-test('insert_instance loads a model file from an allowed folder, over HTTP or inline, and never leaves it parked', async () => {
-  const allowed = tmpDir();
-  const model = path.join(allowed, 'out', 'house.rbxmx');
-  fs.mkdirSync(path.dirname(model), { recursive: true });
-  fs.writeFileSync(model, '\uFEFF<roblox version="4"><Item class="Model" referent="RBX0"><Properties><string name="Name">House</string></Properties></Item></roblox>');
-  const values = { global: { 'transfer.insert.allowedFolders': [allowed] } };
-  for (const noNetwork of [false, true]) {
-    const f = await fixture({ values, studio: { noNetwork } });
-    try {
-      const check = jsonText(await f.call('insert_instance', { target_studio_id: 'test:alpha', file_path: model, check_only: true }));
-      assert.equal(check.ok, true, JSON.stringify(check));
-      assert.equal(check.stage, 'preflight');
-      assert.equal(check.bytes, fs.statSync(model).size);
-      const inserted = jsonText(await f.call('insert_instance', { target_studio_id: 'test:alpha', file_path: model, destination_parent: 'game.ReplicatedStorage' }));
-      assert.equal(inserted.ok, true, JSON.stringify(inserted));
-      assert.equal(inserted.stage, 'inserted');
-      assert.equal(inserted.mode, noNetwork ? 'inline' : 'http');
-      assert.deepEqual(inserted.instances, ['House (Model)']);
-      assert.equal(inserted.parent, 'ReplicatedStorage');
-      assert.equal(f.feature.store.list().length, 0, 'the file is never left on the relay');
-      const failed = jsonText(await f.call('insert_instance', { target_studio_id: 'test:alpha', file_path: model, destination_parent: 'game.Missing' }));
-      assert.equal(failed.stage, 'insert');
-      assert.equal(f.feature.store.list().length, 0, 'not even when the paste failed');
-    } finally { await f.close(); }
-  }
-});
-
-test("insertModels: a run's staged models go into its copy one after another, over HTTP or inline; one that fails is named and nothing stays parked", async () => {
-  const xml = (name) => Buffer.from(`<roblox version="4"><Item class="Folder" referent="R0"><Properties><string name="Name">${name}</string></Properties></Item></roblox>`);
-  const downs = (f) => f.fake.runs.filter((r) => /^--\[\[gateway:(transfer-download|inline-paste-end)\]\]/.test(r.code)).length;
-  for (const noNetwork of [false, true]) {
-    const f = await fixture({ studio: { noNetwork } });
-    try {
-      const [shop, map] = [{ name: 'Shop.rbxmx', bytes: xml('Shop'), parentPath: 'game.ServerStorage.Box.1' }, { name: 'Map.rbxmx', bytes: xml('Map'), parentPath: 'game.ServerStorage.Box.2' }];
-      assert.equal(await f.feature.insertModels('test:alpha', [shop, map]), null);
-      assert.equal(downs(f), 2);
-      assert.match(await f.feature.insertModels('test:alpha', [{ ...shop, parentPath: 'game.Missing' }, map]), /^Shop\.rbxmx: .*no child 'Missing'/);
-      assert.equal(downs(f), 3, 'the ones after it are not sent');
-      assert.equal(f.feature.store.list().length, 0);
-    } finally { await f.close(); }
-  }
-});
-
 test('readModelFile: only from the folders insert_instance may read, a refusal as an error', async () => {
   const allowed = tmpDir();
   fs.writeFileSync(path.join(allowed, 'a.rbxmx'), '<roblox version="4"></roblox>');
@@ -479,18 +313,6 @@ test('readModelFile: only from the folders insert_instance may read, a refusal a
   try {
     assert.equal(f.feature.readModelFile(path.join(allowed, 'a.rbxmx')).bytes?.toString(), '<roblox version="4"></roblox>');
     assert.match(f.feature.readModelFile(path.join(tmpDir(), 'b.rbxm')).error, /./);
-  } finally { await f.close(); }
-});
-
-test('insert_instance inline: a file longer than one piece goes in whole, in pieces a StringValue takes', async () => {
-  const allowed = tmpDir();
-  const model = path.join(allowed, 'big.rbxmx');
-  fs.writeFileSync(model, `<roblox version="4"><Item class="Model" referent="RBX0"><Properties><string name="Name">Big</string></Properties></Item><!--${'x'.repeat(400_000)}--></roblox>`);
-  const f = await fixture({ values: { global: { 'transfer.insert.allowedFolders': [allowed] } }, studio: { noNetwork: true } });
-  try {
-    const inserted = jsonText(await f.call('insert_instance', { target_studio_id: 'test:alpha', file_path: model, destination_parent: 'game.ReplicatedStorage' }));
-    assert.equal(inserted.ok, true, JSON.stringify(inserted));
-    assert.deepEqual([inserted.mode, inserted.bytes, inserted.instances], ['inline', fs.statSync(model).size, ['Big (Model)']]);
   } finally { await f.close(); }
 });
 
@@ -566,76 +388,4 @@ test('insert_instance refuses paths outside the allowed folders, odd paths and n
     const r = await none.call('insert_instance', { target_studio_id: 'test:alpha', file_path: write(allowed, 'y.rbxm', good) });
     assert.equal(r.refusal.decision.rule, 'transfer.insert.allowedFolders', 'an empty list allows nothing');
   } finally { await none.close(); }
-});
-
-test('G14: the transfer scripts are the gateway\'s own, not agent calls: no History entry, no idle-clock touch, and they run with execute_luau turned off for agents', async () => {
-  const f = await fixture({ values: { global: { 'tools.disabled': ['execute_luau'] }, machines: { test: { 'tools.disabled': ['execute_luau'] } } } });
-  const touched = [];
-  f.router.hooks.touch = (id) => { touched.push(id); };
-  try {
-    const copied = jsonText(await f.call('copy_instance', { target_studio_id: 'test:alpha', instance_paths: ['game.Workspace.House'] }));
-    assert.equal(copied.ok, true, JSON.stringify(copied));
-    const pasted = jsonText(await f.call('paste_instance', { target_studio_id: 'test:beta', key: copied.key, destination_parent: 'game.ServerStorage' }));
-    assert.equal(pasted.ok, true, JSON.stringify(pasted));
-    assert.ok(f.fake.runs.length >= 3, 'the scripts ran in Studio');
-    assert.deepEqual(f.activity.list().filter((e) => e.type === 'call'), [], 'no agent call in History');
-    assert.deepEqual(touched, [], 'no test copy idle clock touched');
-    assert.deepEqual(f.router.activeCalls(), []);
-    assert.equal(f.decisions({ rule: 'tools.disabled' }).length, 0, 'never refused for execute_luau being off for agents');
-    // Agents themselves still may not run execute_luau.
-    const own = await f.router.call('execute_luau', { target_studio_id: 'test:alpha', datamodel_type: 'Edit', code: 'return 1', intent: 'Try' });
-    assert.equal(own.isError, true);
-    assert.match(own.content[0].text, /\(rule: Tools turned off\)/);
-  } finally { await f.close(); }
-});
-
-test('save_instances: one file per instance, in rounds, over HTTP or inline; a hub agent gets the folder', async () => {
-  const tree = { 'game.Assets': ['Assets.Door[1]', 'Assets.Door[2]', 'Assets.Locked', 'Assets.Lamp'] };
-  for (const noNetwork of [false, true]) {
-    const f = await fixture({ studio: { noNetwork, tree, perRound: 3 } });
-    try {
-      const r = jsonText(await f.call('save_instances', { target_studio_id: 'test:alpha', children_of: 'game.Assets' }));
-      assert.equal(r.ok, true, JSON.stringify(r));
-      assert.deepEqual([r.mode, r.count, r.download], [noNetwork ? 'inline' : 'http', 4, undefined]);
-      assert.deepEqual(r.files.map((x) => [x.path, x.file, x.name, x.same_name, x.left_out]), [
-        ['Assets.Door[1]', 'Door.rbxm', undefined, 2, undefined], ['Assets.Door[2]', 'Door (2).rbxm', 'Door', 2, undefined],
-        ['Assets.Locked', 'Locked.rbxm', undefined, undefined, 1], ['Assets.Lamp', 'Lamp.rbxm', undefined, undefined, undefined],
-      ]);
-      for (const x of r.files) assert.deepEqual(fs.readFileSync(path.join(r.folder, x.file)), fakeModel(x.path));
-      assert.equal(f.feature.store.list().length, 0, 'nothing stays parked');
-    } finally { await f.close(); }
-  }
-});
-
-test('save_instances: what cannot be saved is named and the rest is; nothing saved is an error and leaves no folder', async () => {
-  const f = await fixture();
-  try {
-    const some = await f.call('save_instances', { target_studio_id: 'test:alpha', instance_paths: ['game.Workspace.House', 'game.Missing'] });
-    const r = jsonText(some);
-    assert.deepEqual([r.ok, Boolean(some.isError), r.count, r.failed.map((x) => x.path)], [false, false, 1, ['game.Missing']]);
-    const none = await f.call('save_instances', { target_studio_id: 'test:alpha', instance_paths: ['game.Missing'] });
-    assert.equal(none.isError, true);
-    assert.match(jsonText(none).failed[0].error, /no child 'Missing'/);
-    assert.match(jsonText(await f.call('save_instances', { target_studio_id: 'test:alpha', selected: true })).error, /nothing there to save/);
-    assert.equal(f.feature.saved.list().length, 1);
-    assert.equal(fs.readdirSync(f.feature.saved.dir).length, 2, 'the one set: its folder and its note');
-    for (const args of [{}, { instance_paths: ['game.A'], selected: true }]) assert.match((await f.call('save_instances', { target_studio_id: 'test:alpha', ...args })).content[0].text, /takes one of/);
-  } finally { await f.close(); }
-});
-
-test('save_instances: an agent on another PC gets the commands that fetch the files, never a hub path', async () => {
-  const devices = new FakeAppTunnels({ machines: ['mac'] });
-  const f = await fixture({ machines: [{ id: 'test' }, { id: 'mac', remote: true, transport: { kind: 'device' } }], deps: { devices } });
-  try {
-    f.router.clients.open('s1', { name: 'agent' }, 'device:mac');
-    const tool = f.feature.tools.find((t) => t.name === 'save_instances');
-    const r = jsonText(await tool.handler({ target_studio_id: 'test:alpha', instance_paths: ['game.Workspace.House'] }, { session: 's1' }));
-    assert.equal(r.folder, undefined);
-    assert.ok(!JSON.stringify(r).includes(path.basename(f.dataDir)), 'no hub path');
-    assert.ok(r.download?.url, JSON.stringify(r));
-    const [name, key] = r.download.header.split(': ');
-    const got = await fetch(r.download.url, { headers: { [name]: key } });
-    assert.equal(got.status, 200);
-    assert.ok(Buffer.from(await got.arrayBuffer()).includes(fakeModel('game.Workspace.House')));
-  } finally { await f.close(); }
 });

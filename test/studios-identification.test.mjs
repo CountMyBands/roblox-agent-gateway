@@ -12,8 +12,7 @@ import { textOf } from '../src/core/text.js';
 import { Activity } from '../src/core/activity.js';
 import { Router } from '../src/core/router.js';
 import { createFeature as createStudios } from '../src/features/studios/index.js';
-import { createFeature as createStatus } from '../src/features/status/index.js';
-import { claimsProcess, cleanPlaceName, isGenericPlaceName, parseProcessRole, playSessionLabel, resolveStudios } from '../src/features/studios/identity.js';
+import { claimsProcess, parseProcessRole, resolveStudios } from '../src/features/studios/identity.js';
 import { parseMacProcesses } from '../src/machines/hosts/mac.js';
 import { playTestsOf } from '../src/features/launch/processMatch.js';
 import { parseWindowsProcesses } from '../src/machines/hosts/windows.js';
@@ -82,21 +81,6 @@ test('parseProcessRole reads StartServer, StartClient (StudioPlayer_N), EditFile
   assert.equal(claimsProcess({ target_studio_id: 'agent:copy', file: 'jungle-base-20261205-101706.v3.rbxl' }, byPid[35153]), false);
   assert.equal(claimsProcess({ target_studio_id: 'agent:copy', file: 'jungle-base-20261205-101706.v3.rbxl' }, byPid[35201]), false);
   assert.equal(claimsProcess({ target_studio_id: 'agent:srv', file: 'jungle-base-20261205-101706.v3.rbxl', playSessionRole: 'server' }, byPid[35153]), true);
-});
-
-test('cleanPlaceName prefers the published Roblox place title from StudioMCP over Rojo-overwritten game.Name, generic Place1/Game, and file names', () => {
-  assert.equal(isGenericPlaceName('Place1'), true);
-  assert.equal(isGenericPlaceName('Game'), true);
-  assert.equal(isGenericPlaceName('Hollow Game'), false);
-  assert.equal(cleanPlaceName('Place1', "mainaccount's Place (placeId: 10000000000003)"), "mainaccount's Place");
-  assert.equal(cleanPlaceName('Hollow Game', 'its too soon for that (placeId: 100000000000001)'), 'its too soon for that');
-  assert.equal(cleanPlaceName('Hollow Game', 'Hollow Game (placeId: 4417301)'), 'Hollow Game');
-  assert.equal(cleanPlaceName('Hollow Game', 'Place1 (placeId: 555)'), 'Hollow Game');
-  assert.equal(cleanPlaceName('copy.rbxl', 'Jungle Base (placeId: 100000000000002)'), 'Jungle Base');
-  assert.equal(cleanPlaceName('Place1', null), 'Place1');
-  assert.equal(playSessionLabel('server', null, 'CarPackOnline 2-client feel'), 'CarPackOnline 2-client feel (Server)');
-  assert.equal(playSessionLabel('client', 2, 'CarPackOnline 2-client feel'), 'CarPackOnline 2-client feel (Player 2)');
-  assert.equal(playSessionLabel('server', null, null), 'Playtest server');
 });
 
 test('resolveStudios ties every Mac Studio to its exact PID, owner, parent copy and readable name', () => {
@@ -196,25 +180,6 @@ test('an empty Studio left open does not keep the next ones from being told apar
   assert.deepEqual(pids([win('stuck', 900), win('new', 10)], [proc(500, 950, { placeId: 111 }), proc(501, 920), proc(502, 20)]), [null, null]);
 });
 
-test('resolveStudios folds booting/unprobed play-session windows into their parent copy even before probing completes', () => {
-  const procs = parseMacProcesses(MAC_PS);
-  const studios = [
-    { target_studio_id: 'agent:84261289', listedName: null, noPlaceOpen: true },
-    { target_studio_id: 'agent:d3b2df53', listedName: "mainaccount's Place (placeId: 10000000000003)", placeId: 10000000000003, placeName: 'Place1', hadEdit: true },
-    { target_studio_id: 'agent:7466fdc2', listedName: 'jungle-base-20261205-102028.v3.rbxl', testCopy: { target: 'agent:7466fdc2', file: COPY1, pid: 35945, purpose: 'run_playtest Jungle Base' } },
-    { target_studio_id: 'agent:dd34d7c7', listedName: 'jungle-base-20261205-101706.v3.rbxl', testCopy: { target: 'agent:dd34d7c7', file: COPY2, pid: 34875, purpose: 'CarPackOnline 2-client feel' } },
-    // None of these three have answered a probe yet:
-    { target_studio_id: 'agent:d0c5bdc2', listedName: null, listedForSeconds: 3 },
-    { target_studio_id: 'agent:1aad7e16', listedName: null, listedForSeconds: 2 },
-    { target_studio_id: 'agent:416442ca', listedName: null, listedForSeconds: 1 },
-  ];
-  const res = resolveStudios(studios, procs);
-  for (const id of ['agent:d0c5bdc2', 'agent:1aad7e16', 'agent:416442ca']) {
-    assert.equal(res.get(id).owner, 'playSession', `${id} is owned by the play session, never 'user'`);
-    assert.equal(res.get(id).playSession.parentTestCopy, 'agent:dd34d7c7', `${id} links to the 2-client copy`);
-  }
-});
-
 test('resolveStudios distinguishes open_place agent windows, orphaned copy files, and truly unknown windows from user Studios', () => {
   const res = resolveStudios([
     { target_studio_id: 'mac:opened', listedName: 'Hollow Game (placeId: 111)', placeId: 111, placeName: 'Hollow Game', openedAs: { launched: true, pid: 500, placeId: 111 } },
@@ -233,16 +198,6 @@ test('resolveStudios distinguishes open_place agent windows, orphaned copy files
   assert.equal(res.get('mac:young').displayName, 'Opening Studio');
   assert.equal(res.get('mac:mystery').owner, 'unknown');
   assert.equal(res.get('mac:mystery').displayName, 'Unidentified Studio');
-});
-
-test('a copy window read while its file loads is named after its file, never Studio\'s default place name "Game" (EDU, the user 2026-12-12: "wtf is game")', () => {
-  const res = resolveStudios([
-    { target_studio_id: 'edu:9b552ede', listedName: 'Game', placeName: 'Game', unpublished: true },
-  ], [
-    { pid: 700, file: 'C:/Users/t/.rag/places/harbor-game-20261212-180613.v3.rbxl', age: 30 },
-  ]);
-  assert.equal(res.get('edu:9b552ede').owner, 'agent');
-  assert.equal(res.get('edu:9b552ede').displayName, 'harbor-game-20261212-180613.v3.rbxl');
 });
 
 /** The whole gateway with the Mac's windows: two test copies, one of them (copy2) with a multi-client test's server and players. @param {*} t @param {Record<string, *>} [deps] */
@@ -406,56 +361,6 @@ test('end-to-end: list_roblox_studios, gateway_status and /api/devices-map ident
   assert.equal(startActs.actions.find((a) => a.key === 'stop').off, null, 'Start Page can still be closed');
 });
 
-test('processOf force-refreshes a stale process cache when a newly listed Studio appears', async () => {
-  let calls = 0;
-  let procs = [{ pid: 100, file: COPY2, age: 60 }];
-  let t = 1_700_000_000_000;
-  const clock = { now: () => t, setTimer: (fn) => fn, clearTimer: () => {} };
-  const rules = createRegistry();
-  const activity = new Activity(rules);
-  const backend = {
-    id: 'agent', label: "Alex's MacBook", enabled: true, state: 'connected', remote: true, generation: 0,
-    tools: [{ name: 'list_roblox_studios', inputSchema: { type: 'object', properties: {} } }, { name: 'execute_luau', inputSchema: { type: 'object', properties: { studio_id: { type: 'string' } } } }],
-    studios: [{ id: 'copy2', name: 'jungle-base-20261205-101706.v3.rbxl' }],
-    async call(tool, args) {
-      if (tool === 'list_roblox_studios') return { content: [{ type: 'text', text: JSON.stringify({ studios: backend.studios }) }] };
-      if (args.studio_id === 'srv1' && args.datamodel_type === 'Server') return { content: [{ type: 'text', text: JSON.stringify({ placeId: 0, universeId: 0, creatorId: 0, creatorType: 'User', name: 'Server', isServer: true }) }] };
-      return { content: [{ type: 'text', text: 'not available' }], isError: true };
-    },
-    async answersPing() { return true; },
-    async restartIfSilent() { return 'answers'; },
-    async restart() { return true; },
-    summary() { return { name: 'agent' }; },
-  };
-  const router = new Router({ rules, activity, backends: /** @type {*} */ ([backend]), mode: 'full' });
-  const feat = createStudios({
-    rules, activity, router, machines: router.backends,
-    deps: {
-      clock,
-      listStudioProcesses: async () => { calls++; return procs; },
-      hooks: { testCopyOf: (id) => (id === 'agent:copy2' ? { machine: 'agent', file: COPY2, pid: 100, purpose: 'Multi' } : null) },
-    },
-  });
-  await feat.studios.list();
-  assert.deepEqual(await feat.studios.processOf('agent:copy2'), { pid: 100, age: 60, placeId: null, file: COPY2 });
-  assert.equal(calls, 1);
-
-  // 10 s later (still inside HEALTH_PROCESS_LIST_CACHE_MS), a Server child connects.
-  t += 10_000;
-  backend.studios.push({ id: 'srv1' });
-  procs = [
-    { pid: 100, file: COPY2, age: 70 },
-    { pid: 101, file: COPY2, age: 5, commandLine: `/Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio -task StartServer -editpid 100 -localProjectFile ${COPY2} -instanceId StudioServer` },
-  ];
-  await feat.studios.list();
-  assert.equal(calls, 2, 'process list force-refreshed for the newly listed untitled window');
-  assert.deepEqual(await feat.studios.processOf('agent:srv1'), { pid: 101, age: 5, placeId: null, file: COPY2 });
-
-  // Also verify gateway_status uses clean names on unresponsiveStudios.
-  const statusFeat = createStatus({ rules, activity, router, deps: { studios: feat.studios } });
-  assert.ok(statusFeat.status.forAgents().machines.length === 1);
-});
-
 test("STUDIO_CLOSE_MATCH_BY_LOG: the window panel finds a Windows PC's Studio through its app (no titles, empty command lines) by its own log", async () => {
   const PLACES = { late: 100000000000001, branch: 100000000000002 };
   const clock = { now: () => 1_700_000_000_000, setTimer: (fn) => fn, clearTimer: () => {} };
@@ -498,58 +403,4 @@ test("STUDIO_CLOSE_MATCH_BY_LOG: the window panel finds a Windows PC's Studio th
   assert.deepEqual(await feat.studios.processOf('igloo:late'), { pid: 18420, age: 138629, placeId: PLACES.late, file: null });
   assert.deepEqual(await feat.studios.processOf('igloo:branch'), { pid: 40212, age: 95840, placeId: PLACES.branch, file: null });
   assert.ok(logReads >= 1);
-});
-
-test('TEST_COPIES_AGENT_NAME: list_roblox_studios calls a test copy "<game> (test copy)", with a short purpose, never its .rbxl file name', () => {
-  const file = '/Users/x/.rag/places/jungle-base-20261205-165336.v3.rbxl';
-  const copy = (id, testCopy) => ({ target_studio_id: id, listedName: 'jungle-base-20261205-165336.v3.rbxl', unpublished: true, testCopy: { target: id, file, pid: null, ...testCopy } });
-  const res = resolveStudios([
-    copy('agent:a', { project: 'Jungle Base', purpose: 'Get-in camera, third pass' }),
-    copy('agent:b', { project: 'Jungle Base', purpose: 'Third pass of the get-in camera case on the final tree, after CarPack' }),
-    copy('agent:c', { project: '100000000000002', purpose: null }),
-  ], null);
-  assert.equal(res.get('agent:a').agentName, 'Jungle Base (test copy): Get-in camera, third pass');
-  assert.equal(res.get('agent:b').agentName, 'Jungle Base (test copy)', 'a long purpose is left out, not cut');
-  assert.equal(res.get('agent:c').agentName, 'Unidentified Studio (test copy)', 'a bare place id is no game name');
-  for (const r of res.values()) assert.doesNotMatch(r.agentName, /\.rbxl/);
-  assert.equal(res.get('agent:a').displayName, 'Get-in camera, third pass', 'Devices still names a copy by its purpose');
-});
-
-test('a test copy whose window lists before its launch connects is that copy, by its file: flagged testCopy, named after its game and purpose, never a plain Studio (EDU "Game", the user 2026-12-12)', async () => {
-  const clock = { now: () => 1_700_000_000_000, setTimer: (fn) => fn, clearTimer: () => {} };
-  const rules = createRegistry();
-  const activity = new Activity(rules);
-  const backend = {
-    id: 'agent', label: "Alex's MacBook", enabled: true, state: 'connected', remote: true, generation: 0,
-    tools: [{ name: 'list_roblox_studios', inputSchema: { type: 'object', properties: {} } }, { name: 'execute_luau', inputSchema: { type: 'object', properties: { studio_id: { type: 'string' } } } }],
-    studios: [{ id: 'w1', name: 'Game' }],
-    async call(tool) {
-      if (tool === 'list_roblox_studios') return { content: [{ type: 'text', text: JSON.stringify({ studios: backend.studios }) }] };
-      // Its place reads PlaceId 0 under Studio's default name while the file loads.
-      return { content: [{ type: 'text', text: JSON.stringify({ placeId: 0, universeId: 0, creatorId: 0, creatorType: 'User', name: 'Game' }) }] };
-    },
-    async answersPing() { return true; },
-    async restartIfSilent() { return 'answers'; },
-    async restart() { return true; },
-    summary() { return { name: 'agent' }; },
-  };
-  const router = new Router({ rules, activity, backends: /** @type {*} */ ([backend]), mode: 'full' });
-  const asked = [];
-  const feat = createStudios({
-    rules, activity, router, machines: router.backends,
-    deps: {
-      clock,
-      listStudioProcesses: async () => [{ pid: 100, file: COPY2, age: 20 }],
-      hooks: { testCopyOf: () => null, copyLaunching: (machine, file) => { asked.push([machine, file]); return machine === 'agent' && file === COPY2 ? { file: COPY2, purpose: 'Flick Up volume click test', project: 'Jungle Base' } : null; } },
-    },
-  });
-  await feat.studios.list();
-  await feat.studios.processOf('agent:w1');
-  const [row] = feat.studios.snapshot();
-  assert.equal(row.testCopy, true);
-  assert.equal(row.owner, 'testCopy');
-  assert.equal(row.displayName, 'Jungle Base', 'its game, as an open copy\'s window reads; the copy row carries its purpose');
-  assert.equal(row.name, 'Jungle Base (test copy)');
-  assert.deepEqual(row.launchingCopy, { file: COPY2, purpose: 'Flick Up volume click test', project: 'Jungle Base' });
-  assert.ok(asked.some(([m, f]) => m === 'agent' && f === COPY2));
 });

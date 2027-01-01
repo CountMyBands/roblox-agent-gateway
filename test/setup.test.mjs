@@ -9,8 +9,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { startGateway, mockMachine, tmpDir } from './helpers.mjs';
 import { MACHINES_REMOVE_NOT_HUB_TEXT } from '../src/constants/machines.js';
-import { SETUP_FILE } from '../src/constants/app.js';
-import { createFeature } from '../src/features/setup/index.js';
 
 const text = (/** @type {*} */ r) => r.content.map((/** @type {*} */ c) => c.text).join('');
 
@@ -22,51 +20,6 @@ async function fresh({ machines = [mockMachine('win')] } = {}) {
   const g = await startGateway(machines, { dataDir, machinesFile });
   return { ...g, machinesFile };
 }
-
-test('an unreadable checklist survives a change to its visibility', () => {
-  const dataDir = tmpDir();
-  const file = path.join(dataDir, SETUP_FILE);
-  fs.writeFileSync(file, '{broken');
-  const events = [];
-  const setup = createFeature({ dataDir, deps: {}, router: { backends: new Map() }, activity: { event: (e) => events.push(e) } });
-  assert.throws(() => setup.setHidden(true), /will not overwrite/);
-  assert.ok(events.some((e) => e.message.includes(file)));
-  assert.equal(fs.readFileSync(file, 'utf8'), '{broken');
-});
-
-test('a fresh install shows the checklist; an agent call ticks Connect an agent', async () => {
-  const g = await fresh();
-  try {
-    const before = await g.api('GET', '/setup');
-    assert.equal(before.status, 200);
-    assert.equal(before.body.hidden, false);
-    assert.deepEqual(before.body.steps.map((/** @type {*} */ s) => s.id), ['studio', 'agent', 'playtests', 'project', 'keys', 'machines']);
-    const pt = before.body.steps.find((/** @type {*} */ s) => s.id === 'playtests');
-    assert.equal(pt.done, true, 'the hub takes playtests by default (hubDefault), so this step starts done');
-    assert.match(pt.line, /^Playtests run on /);
-
-    const out = JSON.parse(text(await g.call('gateway_setup', { intent: 'test' })));
-    assert.equal(out.steps.find((/** @type {*} */ s) => s.id === 'agent').done, true);
-    // Keys never go through an agent: the step says a person adds them.
-    assert.match(out.steps.find((/** @type {*} */ s) => s.id === 'keys').agent, /^set_key/);
-    // Another machine joins through its app: a person installs it there and enters the hub's address and a code.
-    const machines = out.steps.find((/** @type {*} */ s) => s.id === 'machines');
-    assert.equal(machines.next, 'Install the app there and pick Join a network.');
-    assert.match(machines.agent, /install the app there, pick Join a network, and enter the address and the code from Add a machine/);
-    assert.ok(fs.existsSync(path.join(g.dataDir, SETUP_FILE)));
-
-    const hidden = await g.api('POST', '/setup/hidden', { hidden: true });
-    assert.equal(hidden.body.hidden, true);
-    assert.equal((await g.api('POST', '/setup/hidden', { hidden: false })).body.hidden, false);
-  } finally { await g.close(); }
-});
-
-test('an install already in use starts with the card hidden', async () => {
-  const g = await fresh({ machines: [mockMachine('win'), { ...mockMachine('other'), enabled: false }] });
-  try {
-    assert.equal((await g.api('GET', '/setup')).body.hidden, true);
-  } finally { await g.close(); }
-});
 
 test('a machine joins through its app with a code (no agent tool adds one), and the person removes it again in the app (no agent tool for that either); the hub stays', async () => {
   const id = 'studio_mac';

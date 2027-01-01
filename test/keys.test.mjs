@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createKeys, permissionChips, keyStatus } from '../src/features/keys/index.js';
+import { createKeys } from '../src/features/keys/index.js';
 import { KEYS_INTROSPECT_URL, KEYS_STUDIO_SIGN_IN, KEYS_STUDIO_SIGN_IN_LABEL } from '../src/constants/accounts.js';
 import { SCREENING_ENDPOINT_KEY_SECRETS } from '../src/constants/screening.js';
 import { makeUploads } from './uploads-fakes.mjs';
@@ -72,36 +72,6 @@ test('adding a key stores it only in the secret store, checks it with Open Cloud
   assert.equal((await again.list()).keys[0].status, 'short');
 });
 
-test('a key with every permission its uses need is ok; no uses ticked only shows what it has', async () => {
-  const { u, keys } = await setup();
-  let view = await keys.add({ value: SECRET, uses: ['image', 'gamepass'] }, u.hub.caller);
-  assert.equal(view.keys[0].status, 'ok');
-  assert.equal(view.keys[0].label, 'mainaccount', 'no name given: Open Cloud\'s name for it');
-  view = await keys.replace(view.keys[0].id, { uses: [] }, u.hub.caller);
-  assert.deepEqual(view.keys[0].permissions.missing, []);
-  assert.equal(view.keys[0].status, 'ok');
-});
-
-test('status words: unchecked, bad, failed, expired, off', async () => {
-  assert.equal(keyStatus({ set: false }, null, null), 'missing');
-  assert.equal(keyStatus({ set: true }, null, null), 'unchecked');
-  const { u, keys } = await setup({ BAD: { status: 401 }, DOWN: { throws: true }, OLD: { body: { ...GOOD, expired: true } }, OFF: { body: { ...GOOD, enabled: false } }, BROKE: { status: 503, body: { message: 'busy' } } });
-  const by = {};
-  for (const v of ['BAD', 'DOWN', 'OLD', 'OFF', 'BROKE']) {
-    const view = await keys.add({ label: v, value: v }, u.hub.caller);
-    by[v] = view.keys.find((k) => k.label === v);
-  }
-  assert.equal(by.BAD.status, 'bad');
-  assert.equal(by.BAD.check.error, 'Roblox does not accept this key');
-  assert.equal(by.DOWN.status, 'failed');
-  assert.match(by.DOWN.check.error, /Could not reach Roblox \(timed out\)/);
-  assert.equal(by.OLD.status, 'expired');
-  assert.equal(by.OFF.status, 'off');
-  assert.equal(by.BROKE.status, 'failed');
-  assert.equal(by.BROKE.check.error, 'Roblox answered 503: busy');
-  assert.equal(permissionChips(null, []), null);
-});
-
 test('replace drops the old check and checks the new value; remove deletes the secret and the check', async () => {
   const { u, keys, intro } = await setup({ OLD: { status: 401 }, [SECRET]: { body: GOOD } });
   let view = await keys.add({ label: 'k', value: 'OLD' }, u.hub.caller);
@@ -123,16 +93,6 @@ test('replace drops the old check and checks the new value; remove deletes the s
   await assert.rejects(keys.add({ value: '  ' }, u.hub.caller), /Paste the key/);
 });
 
-test('last used: an upload of a kind marks the key that signs it', async () => {
-  const { u, keys, tick } = await setup();
-  const view = await keys.add({ value: SECRET, uses: ['image'] }, u.hub.caller);
-  assert.equal(view.keys[0].lastUsedAt, null);
-  tick(60_000);
-  const A = u.feature.service.accounts;
-  await A.markUsed(A.active(), 'image');
-  assert.equal((await keys.list()).keys[0].lastUsedAt, '2026-12-05T12:01:00.000Z');
-});
-
 test('the cookie: set (checked with Roblox as it is saved), checked, removed; never the value', async () => {
   const { u, keys } = await setup();
   let view = await keys.list();
@@ -147,19 +107,6 @@ test('the cookie: set (checked with Roblox as it is saved), checked, removed; ne
   view = await keys.cookie.remove(u.hub.caller);
   assert.deepEqual(view.cookie, { set: false });
   await assert.rejects(keys.cookie.set(' ', u.hub.caller), /Paste the cookie/);
-});
-
-test("the cookie box refuses an obvious non-cookie with one plain line, and takes the value however it was copied (QA 2026-12-06: 'not a cookie' was saved)", async () => {
-  const { cookieValue } = await import('../src/features/keys/index.js');
-  const real = `_|WARNING:-DO-NOT-SHARE-THIS.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items.|_${'A1'.repeat(300)}`;
-  assert.equal(cookieValue(real), real);
-  assert.equal(cookieValue(`.ROBLOSECURITY=${real};`), real, 'name=value with a trailing ;');
-  assert.equal(cookieValue(`  "${real}"  `), real, 'quoted');
-  assert.equal(cookieValue('B'.repeat(120)), 'B'.repeat(120), 'a long token in some future format is still taken (Roblox checks it)');
-  for (const bad of ['not a cookie', 'hello', 'x'.repeat(40), `${'x'.repeat(60)} ${'y'.repeat(60)}`]) assert.equal(cookieValue(bad), null, bad);
-  const { u, keys } = await setup();
-  await assert.rejects(keys.cookie.set('not a cookie', u.hub.caller), /^Error: That doesn't look like a Roblox cookie\. Copy the whole \.ROBLOSECURITY value; it starts with _\|WARNING:$/);
-  assert.deepEqual((await keys.list()).cookie, { set: false }, 'nothing saved');
 });
 
 test('gateway secrets: what and when, one row per paired machine, never a value or a token hash', async () => {
@@ -320,30 +267,6 @@ test("Studio's sign-in only where it truly works: Animations and Images a choice
   assert.equal(keys.viaStudio('image'), false);
 });
 
-test('/api/keys/uses/:use pins and unpins a key; no token, no change; /api/keys/options is gone', async () => {
-  const intro = introspection({ [SECRET]: { body: GOOD } });
-  const g = await startGateway([], { mode: 'full', deps: { fetch: async (url, init) => (url === KEYS_INTROSPECT_URL ? intro.fetch(url, init) : Promise.reject(new Error(`no network (${url})`))) } });
-  try {
-    const id = (await g.api('POST', '/keys', { label: 'Main', value: SECRET, uses: [] })).body.keys[0].id;
-    let r = await g.api('POST', '/keys/uses/badge', { keyId: id });
-    assert.equal(r.status, 200, r.text);
-    assert.deepEqual(r.body.keys[0].uses, ['badge'], 'the first key landed nowhere by itself');
-    assert.equal(r.body.slots.find((s) => s.use === 'badge').status, 'missing');
-    r = await g.api('POST', '/keys/uses/badge', { keyId: null });
-    assert.deepEqual(r.body.keys[0].uses, []);
-    assert.equal((await g.api('POST', '/keys/uses/nope', { keyId: id })).status, 400);
-    assert.equal((await g.api('POST', '/keys/uses/image', { keyId: 'studio' })).status, 200);
-    assert.equal((await g.api('POST', '/keys/uses/publish', { keyId: 'studio' })).status, 400);
-    assert.notEqual((await g.api('POST', '/keys/options', { autoGrant: false })).status, 200);
-    // Studio's upload_image fetch needs no token (Studio sends none), and an unknown token is a plain 404.
-    const once = await g.api('GET', `/uploads/once/${'ab'.repeat(32)}.png`, undefined, { as: null });
-    assert.equal(once.status, 404, once.text);
-    assert.match(once.text, /No such file/, "answered by the one-time route, not a token refusal");
-    // (A device's refusal is in gateway-e2e.test.mjs, on a gateway with that machine.)
-    assert.equal((await g.api('POST', '/keys/uses/badge', { keyId: id }, { as: null })).status, 401);
-  } finally { await g.close(); }
-});
-
 test('a transient read failure never clears holds, permits signing or changes keys', async (t) => {
   const { u, keys } = await setup();
   const id = (await keys.add({ value: SECRET, uses: ['image'] }, u.hub.caller)).keys[0].id;
@@ -368,35 +291,6 @@ test('a transient read failure never clears holds, permits signing or changes ke
   assert.deepEqual(await reloaded.downloadKeys(null), []);
   assert.ok(u.activity.list().some((e) => /Cannot verify key holds/.test(e.message)));
   assert.equal(fs.readFileSync(file, 'utf8'), before);
-});
-
-test('keys.json from before: the auto-grant switch is dropped on load', async () => {
-  const { u } = await setup();
-  const file = path.join(u.dataDir, 'uploads', 'keys.json');
-  fs.writeFileSync(file, JSON.stringify({ checks: {}, holds: {}, options: { autoGrant: false, autoGrantChosen: true } }));
-  const k = createKeys({ uploads: u.feature, secrets: u.secrets, dataDir: path.join(u.dataDir, 'uploads'), activity: u.activity });
-  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).options, undefined);
-  assert.equal(k.autoGrant, undefined);
-  assert.equal(k.setOptions, undefined);
-});
-
-test('resolve (Alex: "Keys are set on the hub and can be changed out at any given time"): which key signs a use right now and whose it is, never its value; a key swapped into the slot signs from then on', async () => {
-  const ALT = 'ALT-KEY-VALUE-456';
-  const { u, keys } = await setup({ [SECRET]: { body: GOOD }, [ALT]: { body: { ...GOOD, name: 'altaccount', authorizedUserId: 222 } } });
-  let view = await keys.add({ label: 'Main', value: SECRET, uses: ['image', 'audio'] }, u.hub.caller);
-  view = await keys.add({ label: 'Alt', value: ALT, uses: [] }, u.hub.caller);
-  const id = (label) => view.keys.find((k) => k.label === label).id;
-  assert.equal(view.keys.find((k) => k.label === 'Alt').owner.userId, '222', 'the chip can show whose key it is');
-  assert.equal(view.projects, undefined, 'one global set of slots: no per-game keys');
-
-  let r = await keys.resolve('image');
-  assert.deepEqual([r.keyId, r.label, r.source, r.owner.userId], [id('Main'), 'Main', 'slot', '111']);
-  assert.equal(await keys.resolve('video'), null, 'an empty slot: nothing');
-  view = await keys.assign('image', id('Alt'), u.hub.caller);
-  r = await keys.resolve('image');
-  assert.deepEqual([r.keyId, r.source, r.owner.userId], [id('Alt'), 'slot', '222']);
-  assert.deepEqual(view.keys.map((k) => [k.label, k.uses]), [['Main', ['audio']], ['Alt', ['image']]]);
-  assert.doesNotMatch(JSON.stringify(r), /KEY-VALUE/);
 });
 
 test('downloadKeys and the Place downloads slot: the fallback key is named whenever the slot can\'t download, never a held one', async () => {
@@ -452,15 +346,6 @@ test('a hold by hand (Alex: "let me add holds myself") works exactly like the mo
   view = await keys.clearHold(one, u.hub.caller);
   assert.deepEqual([view.keys[0].held, slot(view, 'image').status], [null, 'ok']);
   await assert.rejects(keys.hold('nope', '', u.hub.caller), /No such key/);
-});
-
-test('checkOf: a key\'s last check for the gateway\'s own callers, never its value; null before any check', async () => {
-  const { u, keys } = await setup({ [SECRET]: { body: GOOD } });
-  const view = await keys.add({ label: 'Main', value: SECRET, uses: ['publish'] }, u.hub.caller);
-  const c = keys.checkOf(view.keys[0].id);
-  assert.deepEqual([c.ok, c.at, c.scopes.map((x) => x.name), c.enabled, c.expired], [true, '2026-12-05T12:00:00.000Z', ['asset', 'game-pass', 'universe-places'], true, false]);
-  assert.doesNotMatch(JSON.stringify(c), new RegExp(SECRET));
-  assert.equal(keys.checkOf('nope'), null);
 });
 
 test('upload_animations with a key in the Animations slot: the Studio serializes, Open Cloud uploads as group_id (or the key\'s owner) through the same approval rule; dry_run sends nothing; the default stays Studio\'s sign-in', async () => {

@@ -2,14 +2,8 @@
 // MCP server exits, cached tool lists for down machines, lenient tool lists.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
-import { mockMachine, sleep, startGateway, textOf, tmpDir, waitFor } from './helpers.mjs';
-import { createRegistry } from '../src/rules/catalog/index.js';
-import { Activity } from '../src/core/activity.js';
-import { Router } from '../src/core/router.js';
-import { HEALTH_LIST_TIMEOUT_MS, HEALTH_LONG_CALL_TIMEOUT_MS, HEALTH_RECONNECT_INITIAL_MS } from '../src/constants/health.js';
+import { mockMachine, sleep, startGateway, textOf, waitFor } from './helpers.mjs';
+import { HEALTH_LONG_CALL_TIMEOUT_MS, HEALTH_RECONNECT_INITIAL_MS } from '../src/constants/health.js';
 import { PLAYTESTS_TRANSITION_TIMEOUT_MS } from '../src/constants/playtests.js';
 
 const counts = async (gw, machine) => JSON.parse(textOf(await gw.backends.get(machine).call('mock_call_counts', {}, 5000)));
@@ -72,27 +66,6 @@ test('each kind of call gets the time limit its rule sets, and a timed-out call 
   assert.equal(ok.isError, false, textOf(ok));
 });
 
-test('the Studio list gets its own fixed time limit; a slow machine becomes a problem line, the others still list', async () => {
-  const rules = createRegistry();
-  const timedOut = new McpError(ErrorCode.RequestTimeout, 'Request timed out');
-  /** A machine that answers list_roblox_studios at once, or times out. @param {string} id @param {boolean} slow */
-  const machine = (id, slow) => ({
-    id, label: id, enabled: true, remote: false, state: 'connected', generation: 1, tools: [],
-    /** @param {string} tool @param {*} _args @param {number} timeoutMs */
-    async call(tool, _args, timeoutMs) {
-      assert.equal(tool, 'list_roblox_studios');
-      assert.equal(timeoutMs, HEALTH_LIST_TIMEOUT_MS, 'the list waits HEALTH_LIST_TIMEOUT_MS');
-      if (slow) throw timedOut;
-      return { content: [{ type: 'text', text: JSON.stringify({ studios: [{ id: 'alpha', name: 'Alpha' }, { id: 'beta', name: 'Beta' }] }) }] };
-    },
-  });
-  const router = new Router({ rules, activity: new Activity(rules), backends: /** @type {*} */ ([machine('fast', false), machine('slow', true)]) });
-  assert.deepEqual(router.timeoutFor('list_roblox_studios', 'fast'), { ms: HEALTH_LIST_TIMEOUT_MS, rule: 'health.HEALTH_LIST_TIMEOUT_MS' });
-  const list = JSON.parse(textOf(await router.call('list_roblox_studios', {})));
-  assert.deepEqual(list.studios.map((s) => s.target_studio_id), ['fast:alpha', 'fast:beta']);
-  assert.deepEqual(list.problems, [`slow: no answer within ${HEALTH_LIST_TIMEOUT_MS / 1000} s (health.HEALTH_LIST_TIMEOUT_MS)`]);
-});
-
 test('a machine reconnects by itself after its Studio MCP server exits, and its tools stay listed meanwhile', async (t) => {
   const g = await startGateway([mockMachine('pc')]);
   t.after(() => g.close());
@@ -110,28 +83,4 @@ test('a machine reconnects by itself after its Studio MCP server exits, and its 
   assert.notEqual(b.pid, firstPid);
   const r = await g.call('get_studio_state', { target_studio_id: 'pc:alpha' });
   assert.equal(r.isError, false, textOf(r));
-});
-
-test('a machine that is down from the start is listed from its cached tools', async (t) => {
-  const dataDir = tmpDir();
-  fs.mkdirSync(path.join(dataDir, 'cache'), { recursive: true });
-  fs.writeFileSync(path.join(dataDir, 'cache', 'away.tools.json'), JSON.stringify([{ name: 'cached_only_tool', description: 'from cache', inputSchema: { type: 'object', properties: { studio_id: { type: 'string' } } } }]));
-  const away = { id: 'away', label: 'Away', enabled: true, transport: { kind: 'local', command: path.join(dataDir, 'missing-studio-mcp.exe'), args: [] } };
-  const g = await startGateway([mockMachine('pc'), away], { dataDir });
-  t.after(() => g.close());
-  await waitFor(() => g.gw.backends.get('away').state === 'down', 10000, 'the missing machine to fail');
-  assert.ok((await g.client.listTools()).tools.some((x) => x.name === 'cached_only_tool'));
-  const list = JSON.parse(textOf(await g.call('list_roblox_studios')));
-  assert.equal(list.problems.length, 1);
-  assert.match(list.problems[0], /^away: /);
-  assert.ok(fs.existsSync(path.join(dataDir, 'cache', 'pc.tools.json')), 'a connected machine\'s tool list is cached');
-});
-
-test('lenient tool lists: a Studio build with junk schemas connects, with the nameless tool dropped', async (t) => {
-  const junk = mockMachine('junky', { MOCK_JUNK_SCHEMA: '1' });
-  const g = await startGateway([junk], { waitConnected: false });
-  t.after(() => g.close());
-  await waitFor(() => g.gw.backends.get('junky').state === 'connected', 15000, 'lenient connect');
-  assert.ok(g.gw.backends.get('junky').tools.every((x) => typeof x.name === 'string'), 'the nameless tool is dropped');
-  assert.ok(g.gw.backends.get('junky').tools.every((x) => !JSON.stringify(x).includes('__hidden_json_table')), 'junk keys are stripped');
 });

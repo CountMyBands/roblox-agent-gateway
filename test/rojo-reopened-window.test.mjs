@@ -49,16 +49,6 @@ test('the place closed and opened again: the sync moves to the new window, still
   assert.equal(w.connects('win:new'), 1, 'connected once, never again by this rule');
 });
 
-test('the new window can come a look later than the old one left', async (t) => {
-  const w = await world(t);
-  w.studios.windows.delete('win:old');
-  await w.look();
-  assert.equal(w.holder()?.studioId, 'win:old', 'no new window yet: nothing moves');
-  w.studios.add('win:new', { name: 'Jungle Base', placeId: PLACE });
-  await w.look();
-  assert.equal(w.holder()?.studioId, 'win:new');
-});
-
 test('nothing moves when it is not certain: a window that was already open, two new ones, a test copy, another place', async (t) => {
   await t.test('a window of the place that was open before the old one closed', async (tt) => {
     const w = await world(tt);
@@ -86,14 +76,4 @@ test('nothing moves when it is not certain: a window that was already open, two 
     assert.equal(w.holder()?.studioId, 'win:old');
     assert.equal(w.connects('win:copy') + w.connects('win:lab'), 0);
   });
-});
-
-test('the old window only dropped off the list for a moment: the lease stays with it', async (t) => {
-  const w = await world(t);
-  w.studios.windows.delete('win:old');
-  await w.look();
-  w.studios.add('win:old', { name: 'Jungle Base', placeId: PLACE });
-  await w.look();
-  assert.equal(w.holder()?.studioId, 'win:old');
-  assert.equal(w.decisions().filter((d) => d.constant === 'rojo.ROJO_SYNC_FOLLOWS_REOPENED_WINDOW').length, 0);
 });

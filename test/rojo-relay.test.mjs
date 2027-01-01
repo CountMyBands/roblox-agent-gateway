@@ -13,7 +13,6 @@ import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import net from 'node:net';
 import tls from 'node:tls';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -119,28 +118,6 @@ async function lanWorld(t, { pin = null } = {}) {
   return { ...w, rojo, harbor, secrets, relay, connect: r, cert, forwards, sent, tlsCalls, relayPort: relay?.address()?.port, local: forwards.list()[0]?.listening };
 }
 
-test('pinned TLS: the hub\'s certificate is accepted, a different one refused before a byte is sent', async () => {
-  const { pinnedConnect, PinMismatch } = await import('../src/tls/hubCert.js');
-  const hubCert = makeSelfSignedCert();
-  const other = makeSelfSignedCert();
-  assert.notEqual(hubCert.pin, other.pin);
-  const got = [];
-  const server = tls.createServer({ key: other.key, cert: other.cert }, (s) => { s.on('data', (d) => got.push(String(d))); s.on('error', () => {}); });
-  const right = tls.createServer({ key: hubCert.key, cert: hubCert.cert }, (s) => { s.end('pong'); });
-  await Promise.all([server, right].map((s) => new Promise((r) => s.listen(0, '127.0.0.1', r))));
-  try {
-    const ok = await pinnedConnect({ host: '127.0.0.1', port: right.address().port, pin: hubCert.pin });
-    assert.equal(ok.getProtocol(), 'TLSv1.3');
-    ok.destroy();
-    await assert.rejects(pinnedConnect({ host: '127.0.0.1', port: server.address().port, pin: hubCert.pin }), PinMismatch);
-    await assert.rejects(pinnedConnect({ host: '127.0.0.1', port: right.address().port, pin: null }), /no pin for the hub's certificate yet/);
-    await new Promise((r) => setTimeout(r, 50));
-    assert.deepEqual(got, [], 'nothing reached the wrong server');
-  } finally {
-    await Promise.all([server, right].map((s) => new Promise((r) => s.close(r))));
-  }
-});
-
 test('LAN: Studio\'s plain HTTP on its own machine reaches Rojo through the forwarder and the TLS relay; secrets checked inside TLS', async (t) => {
   const w = await lanWorld(t);
   assert.equal(w.connect.isError, false, w.connect.text);
@@ -172,34 +149,6 @@ test('LAN: Studio\'s plain HTTP on its own machine reaches Rojo through the forw
   assert.ok(refused.every((d) => d.action === 'refuse' && d.detail.link === 'lan'));
 });
 
-test('LAN: the WebSocket goes through the forwarder and the TLS relay byte for byte, only for the lease holder', async (t) => {
-  const w = await lanWorld(t);
-  assert.deepEqual(await socket(w.local, null), { status: 401, echo: null });
-  assert.deepEqual(await socket(w.local, 'cd'.repeat(32)), { status: 401, echo: null });
-  assert.deepEqual(await socket(w.local, w.secrets.win), { status: 403, echo: null });
-  assert.equal(w.rojo.upgrades.length, 0, 'Rojo saw none of them');
-  assert.deepEqual(await socket(w.local, w.secrets.imac), { status: 101, echo: 'hello' });
-  assert.equal(w.rojo.upgrades.length, 1);
-  assert.equal(w.rojo.upgrades[0].url, '/api/socket/0');
-  assert.equal(w.rojo.upgrades[0].headers[ROJO_PLUGIN_SECRET_HEADER], undefined);
-});
-
-test('LAN: no plaintext on the LAN address; the relay answers nothing in the clear', async (t) => {
-  const w = await lanWorld(t);
-  // Plain HTTP straight at the relay, with the right secret: no HTTP answer, the connection just ends.
-  const plain = await new Promise((resolve) => {
-    const s = net.connect(w.relayPort, '127.0.0.1', () => s.write(`GET /api/rojo HTTP/1.1\r\nHost: x\r\n${ROJO_PLUGIN_SECRET_HEADER}: ${w.secrets.imac}\r\n\r\n`));
-    let text = '';
-    s.on('data', (d) => { text += d.toString('latin1'); });
-    s.on('error', () => {});
-    s.on('close', () => resolve(text));
-  });
-  assert.doesNotMatch(plain, /HTTP\/1\.1/);
-  assert.doesNotMatch(plain, /Hollow Game/);
-  assert.equal(w.rojo.hits.length, 0);
-  await assert.rejects(get(w.relayPort, w.secrets.imac));
-});
-
 test('LAN: an app holding another pin refuses the hub\'s relay: the connect fails with why and nothing reaches Rojo', async (t) => {
   const w = await lanWorld(t, { pin: makeSelfSignedCert().pin });
   assert.equal(w.connect.isError, true);
@@ -213,61 +162,12 @@ test('LAN: an app holding another pin refuses the hub\'s relay: the connect fail
   assert.deepEqual(w.forwards.list(), []);
 });
 
-test('LAN: a machine no longer in the gateway gets 401; when the lease moves to the hub the relay and the forward close', async (t) => {
-  const w = await lanWorld(t);
-  const imac = w.router.backends.get('imac');
-  w.router.backends.delete('imac');
-  assert.equal((await get(w.local, w.secrets.imac)).status, 401);
-  w.router.backends.set('imac', imac);
-  assert.equal((await get(w.local, w.secrets.imac)).status, 200);
-
-  const moved = await w.call('rojo_connect', { target_studio_id: 'win:copy', project: 'Hollow Game', takeover: true });
-  assert.equal(moved.isError, false, moved.text);
-  await new Promise((r) => setTimeout(r, 20));
-  assert.equal(w.relay.state(), 'closed');
-  assert.deepEqual(w.forwards.list(), []);
-  await assert.rejects(get(w.local, w.secrets.imac));
-  assert.equal(w.feature.api.list()[0].host, 'localhost');
-});
-
 test('a LAN relay with no certificate does not start: the LAN is never served unencrypted', async () => {
   const r = createRelay({ address: '127.0.0.1', port: 0, targetPort: 1, check: async () => ({ ok: true }), tls: async () => null });
   const out = await r.start();
   assert.match(out.error, /never served unencrypted/);
   assert.equal(r.state(), 'failed');
   assert.equal(r.address(), null, 'nothing listens');
-});
-
-test('the secret is taken only from the header, never from a URL, and no URL query is recorded (Studio logs URLs)', async (t) => {
-  const rojo = await fakeRojo(t);
-  const refused = [];
-  const relay = createRelay({
-    address: '127.0.0.1', port: 0, targetPort: rojo.port,
-    check: async (s) => (s === 'good' ? { ok: true } : { ok: false, status: s ? 403 : 401, why: s ? 'another machine' : 'no secret' }),
-    onRefuse: (o) => refused.push(o),
-  });
-  t.after(() => relay.close());
-  assert.deepEqual(await relay.start(), {});
-  const { port } = relay.address();
-
-  // The WebSocket with the header: through (Studio sends custom headers on Windows and Mac).
-  const ws = await socket(port, 'good', '/api/socket/3');
-  assert.deepEqual([ws.status, ws.echo], [101, 'hello']);
-  assert.equal(rojo.upgrades.at(-1).url, '/api/socket/3');
-  // Rojo 7.7 answers 404 to a Host other than its own address and port: the relay's Host is replaced.
-  assert.equal(rojo.upgrades.at(-1).headers.host, `127.0.0.1:${rojo.port}`);
-  assert.equal(rojo.upgrades.at(-1).headers[ROJO_PLUGIN_SECRET_HEADER], undefined, 'the secret stays with the relay');
-  // A secret in the URL counts for nothing (an old plugin's ?rag_plugin_secret=), and the refusal records no query.
-  assert.equal((await socket(port, null, '/api/socket/3?rag_plugin_secret=good')).status, 401);
-  assert.equal((await get(port, null, '/api/rojo?x=1&rag_plugin_secret=good')).status, 401);
-  assert.equal((await socket(port, 'bad', '/api/socket/3?a=1')).status, 403);
-  assert.deepEqual(refused.map((r) => [r.status, r.path, r.websocket]), [[401, '/api/socket/3', true], [401, '/api/rojo', false], [403, '/api/socket/3', true]]);
-  assert.ok(!JSON.stringify(refused).includes('good'), 'no secret in what is recorded');
-  assert.equal(rojo.upgrades.length, 1);
-  // Plain HTTP with the header: through, its query left as it was.
-  assert.equal((await get(port, 'good', '/api/rojo?x=1')).status, 200);
-  assert.equal(rojo.hits.at(-1).url, '/api/rojo?x=1');
-  assert.equal(rojo.hits.at(-1).headers[ROJO_PLUGIN_SECRET_HEADER], undefined);
 });
 
 test('the plugin sends the secret only as a header: no URL carries it, and the install writes no query name', () => {

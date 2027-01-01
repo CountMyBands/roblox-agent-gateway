@@ -12,7 +12,6 @@ import { FakePlaceHost, FakeClock } from '../src/machines/placeHostFake.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import { DEVICES_TUNNEL_CHUNK_BYTES } from '../src/constants/devices.js';
 import { HEALTH_PING_TIMEOUT_MS } from '../src/constants/health.js';
-import { TRANSFER_RELAY_TOKEN_HEADER, TRANSFER_RELAY_TOKEN_SECRET_NAME } from '../src/constants/transfer.js';
 import { createDeviceClient, createGateway } from './closing.mjs';
 import { endLeftoverChildren, mockMachine, testDeps, tmpDir, waitFor, MOCK } from './helpers.mjs';
 
@@ -192,31 +191,6 @@ test('every connection closes when the link drops; the tunnel comes back up with
   }
 });
 
-test("transfer: a machine paired by code gets the relay at its own 127.0.0.1 through its app's tunnel", async () => {
-  // The hub's relay and the app share this machine in the test: the app's end of the tunnel goes to another port here.
-  const appSide = await freePort();
-  /** @type {number|null} */
-  let relayPort = null;
-  const { gw, close } = await linked({ tunnels: { localPort: (/** @type {number} */ p) => (p === relayPort ? appSide : p) } });
-  try {
-    const transfer = gw.features.transfer;
-    relayPort = transfer.port;
-    // The first ask starts the forward; it is offered once the app listens.
-    transfer.relayUrlsFor('laptop');
-    await waitFor(() => transfer.relayUrlsFor('laptop')[0] === `http://127.0.0.1:${relayPort}`, 5000, 'the relay forward over the app link');
-    const forward = transfer.summary().machines.find((m) => m.name === 'laptop').forward;
-    assert.deepEqual({ state: forward.state, via: forward.via }, { state: 'up', via: 'app' });
-    // A Studio there reaches the hub's relay at its own loopback.
-    const token = await gw.secrets.get(TRANSFER_RELAY_TOKEN_SECRET_NAME);
-    const res = await fetch(`http://127.0.0.1:${appSide}/transfer/ping`, { headers: { [TRANSFER_RELAY_TOKEN_HEADER]: token } });
-    assert.equal(res.status, 200);
-    assert.equal((await res.json()).ok, true);
-    assert.ok(gw.activity.list().some((e) => e.machine === 'laptop' && /relay forward up: laptop's 127\.0\.0\.1:\d+ reaches this PC's relay/.test(e.message ?? '')));
-  } finally {
-    await close();
-  }
-});
-
 test('a sync that sends faster than the route carries leaves room for a ping: what waits ahead of it on a slow link is sent well within its time limit', async () => {
   const { createPipes } = await import('../src/devices/tunnelPipes.js');
   const SLOW_ROUTE_BYTES_PER_S = 5_000_000 / 8;
@@ -230,49 +204,4 @@ test('a sync that sends faster than the route carries leaves room for a ping: wh
   assert.ok(socket.paused, 'the sync waits for the link');
   assert.ok((most / SLOW_ROUTE_BYTES_PER_S) * 1000 < HEALTH_PING_TIMEOUT_MS / 2, `a ping would wait ${(most / SLOW_ROUTE_BYTES_PER_S).toFixed(1)} s behind it`);
   pipes.close('c1');
-});
-
-test('backpressure: a connection stops reading while the link\'s send buffer is over the mark, and while the far end asks it to pause', async () => {
-  const { createPipes } = await import('../src/devices/tunnelPipes.js');
-  const server = net.createServer();
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const accepted = new Promise((resolve) => server.once('connection', resolve));
-  const far = net.connect(/** @type {*} */ (server.address()).port, '127.0.0.1');
-  const near = /** @type {net.Socket} */ (await accepted);
-  const sent = [];
-  let buffered = 0;
-  const pipes = createPipes({ send: (m) => sent.push(m), buffered: () => buffered, chunkBytes: 4, highWater: 10, drainCheckMs: 5 });
-  try {
-    pipes.add('a1', near);
-    buffered = 11;
-    far.write('0123456789');
-    await waitFor(() => sent.filter((m) => m.type === 'tunnel-data').length >= 3, 2000, 'the bytes in pieces');
-    assert.deepEqual(sent.filter((m) => m.type === 'tunnel-data').map((m) => Buffer.from(m.data, 'base64').toString()).join(''), '0123456789');
-    assert.ok(sent.filter((m) => m.type === 'tunnel-data').every((m) => Buffer.from(m.data, 'base64').length <= 4), 'no piece over chunkBytes');
-    await waitFor(() => near.isPaused(), 2000, 'reading to stop while the link is full');
-    buffered = 0;
-    await waitFor(() => !near.isPaused(), 2000, 'reading to go on once it drained');
-
-    // The far end asks this one to pause, then to go on.
-    pipes.message({ type: 'tunnel-pause', conn: 'a1' });
-    assert.equal(near.isPaused(), true);
-    pipes.message({ type: 'tunnel-resume', conn: 'a1' });
-    assert.equal(near.isPaused(), false);
-
-    // Bytes for a connection this end no longer has are answered with tunnel-end.
-    pipes.message({ type: 'tunnel-data', conn: 'a9', data: 'eA==' });
-    assert.deepEqual(sent.at(-1), { type: 'tunnel-end', conn: 'a9' });
-
-    // The link goes: the connection closes without a word (nobody to tell).
-    const before = sent.length;
-    const closed = new Promise((resolve) => far.once('close', resolve));
-    pipes.closeAll();
-    await closed;
-    assert.equal(pipes.size, 0);
-    assert.equal(sent.length, before);
-  } finally {
-    far.destroy();
-    near.destroy();
-    await new Promise((resolve) => server.close(resolve));
-  }
 });

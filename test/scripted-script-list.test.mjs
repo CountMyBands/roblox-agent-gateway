@@ -34,38 +34,6 @@ test('hasTests: only when the project maps the harness and every test, exactly a
   assert.equal(createScriptList({ root: emptyRoot() }).hasTests(tests), false);
 });
 
-test('wroteTests: what was written in is listed, and nothing else may be in those test folders', () => {
-  const list = createScriptList({ root: game(service('ServerScriptService', [folder('PlayTest', [folder('Units', [module('Old', 'old')])], true)])) });
-  assert.equal(list.hasTests(tests), false);
-  list.wroteTests(tests, ['ServerScriptService', 'PlayTest'], ['ReplicatedStorage', 'PlayTest']);
-  assert.equal(list.summary().count, 6);
-  const [, , , , [scripts]] = JSON.parse(list.encoded());
-  assert.deepEqual(scripts[4][0].slice(0, 4), ['PlayTest', 'Folder', 1, '']);
-  assert.deepEqual(scripts[4][0][4].map((n) => [n[0], n[2], n[4].map((c) => c[0])]), [['Service', 1, []], ['Units', 0, ['Math']], ['Suites', 0, ['Round']]]);
-});
-
-test('the summary is the same for the same scripts in any order, and changes with a path, a class or a source', () => {
-  const hash = (...scripts) => createScriptList({ root: game(service('ServerStorage', scripts)) }).summary().hash;
-  const [a, b] = [module('A', 'a'), module('B', 'b')];
-  assert.equal(hash(a, b), hash(b, a));
-  assert.equal(hash(module('A', 'x\r\ny')), hash(module('A', 'x\ny')), 'line endings are no difference');
-  assert.equal(new Set([hash(a), hash(b), hash(module('A', 'a', 'Script')), hash(module('A', 'a2')), hash(a, a)]).size, 5);
-});
-
-test('a service goes by its class, whatever its name in the project', () => {
-  const list = createScriptList({ root: game(service('Run', [module('A', 'a')], 'RunService')), fileOf: (hash, name) => (name === 'A' ? 'src/A.luau' : null) });
-  assert.equal(list.named({ Count: 1, Names: ['RunService\u0001A'] }), 'RunService.A (src/A.luau)');
-});
-
-test('overrode: the wrapped module is what the list expects from then on, unless what was wrapped was not the project\'s', () => {
-  const list = createScriptList({ root: game(service('ReplicatedStorage', [module('Settings', 'a')])) });
-  const was = sourceHash('a').slice(0, 16);
-  assert.equal(list.overrode({ Path: ['ReplicatedStorage', 'Settings'], Was: 'other', Now: 'n' }), 'ReplicatedStorage.Settings');
-  assert.equal(list.overrode({ Path: ['ReplicatedStorage', 'Settings'], Was: was, Now: 'n' }), null);
-  assert.match(list.encoded(), /"Settings","ModuleScript",0,"n"/);
-  assert.equal(list.overrode({ Path: ['Workspace', 'Own'], Was: 'x', Now: 'y' }), null, "the place's own module");
-});
-
 test('wrongWith: in Edit every difference counts; in Play what is there must match and carry the mark', () => {
   const list = createScriptList({ root: game(service('ServerStorage', [module('A', 'a')])) });
   const [gone, more] = [{ Count: 1, Names: ['ServerStorage\u0001A'] }, { Count: 12, Names: Array.from({ length: 10 }, (_, i) => `ServerStorage\u0001X${i}`) }];

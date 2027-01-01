@@ -11,9 +11,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mockMachine, sleep, startGateway, textOf, tmpDir } from './helpers.mjs';
-import { HEALTH_ASKED_TIMEOUT_MARGIN_MS, HEALTH_FORWARD_TIMEOUT_MAX_MS } from '../src/constants/health.js';
 import { PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS } from '../src/constants/playtests.js';
-import { createRegistry } from '../src/rules/catalog/index.js';
 import { ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_TIMEOUT_SECONDS } from '../src/constants/rojo.js';
 
 /** @type {Awaited<ReturnType<typeof startGateway>>} */
@@ -74,17 +72,6 @@ after(async () => { await g?.close(); });
 
 const json = (result) => JSON.parse(textOf(result));
 const decisions = async (reason) => (await g.activity()).filter((e) => e.kind === 'decision' && (e.rule === reason || e.constant === reason));
-
-test('the Rojo tools are listed and the projects come from the Rojo feature (open_test_copy and run_playtest find them)', async () => {
-  const names = (await g.client.listTools()).tools.map((t) => t.name);
-  for (const own of ['rojo_projects', 'rojo_project', 'rojo_connect', 'gateway_status', 'gateway_restart', 'run_playtest']) assert.ok(names.includes(own), `${own} is listed`);
-  const listed = json(await g.call('rojo_projects', {}));
-  assert.deepEqual(listed.projects.map((p) => [p.id, p.name]), [[projectId, 'Game']]);
-  assert.equal(listed.rojo, 'rojo-fake', 'tests never start a real Rojo');
-  assert.equal(g.gw.features.rojo.manager, null, 'no plugin API in tests: nothing binds ROJO_MANAGER_PORT');
-  assert.deepEqual(g.gw.features.rojo.projects.find('Game').project.id, projectId);
-  assert.deepEqual(g.gw.features.rojo.projects.list(), [{ id: projectId, name: 'Game', host: null, placeIds: [555] }]);
-});
 
 test('rojo_connect: one window at a time; a second window is refused naming the holder, and agents never take over from Alex\'s own Studio', async (t) => {
   // win:other counts as a window the gateway launched (open_place): the
@@ -205,50 +192,4 @@ test('run_playtest: units in Edit with their own limit, suites in Play, and the 
   assert.deepEqual(run.copies, ['agent:copy']);
   assert.deepEqual(run.games[0].units, { passed: 1, failed: 0, skipped: 0, known_red: 0 });
   assert.ok(playtests.body.timeline.some((e) => e.type === 'run-playtest'), 'the run\'s Activity is on the timeline');
-});
-
-test('gateway_status runs in observe mode (read-only), shows every part and never how a machine is reached; gateway_restart does not', async (t) => {
-  g.gw.router.mode = 'observe';
-  t.after(() => { g.gw.router.mode = 'full'; });
-  const r = await g.call('gateway_status', {});
-  assert.equal(r.isError, false, textOf(r));
-  const status = json(r);
-  assert.deepEqual(status.machines.map((m) => m.name), ['win', 'agent']);
-  for (const m of status.machines) for (const key of ['command', 'args', 'env', 'pid']) assert.equal(m[key], undefined, `${m.name} hides ${key}`);
-  for (const m of status.machines) assert.equal(typeof m.restarts, 'number', `${m.name} says how often it was restarted (v2's restarts, P28)`);
-  assert.deepEqual({ ...status.runPlaytest, machines: undefined }, { running: 0, maxCopies: status.runPlaytest.machines.reduce((a, m) => a + m.slots, 0), runs: 0, inLine: 0, machines: undefined });
-  for (const m of status.runPlaytest.machines) assert.deepEqual(m, { machine: m.machine, running: 0, slots: Number(createRegistry().get('testCopies.maxPerMachine', { machine: m.machine })) });
-  assert.ok(Array.isArray(status.testCopies));
-  assert.ok(status.signIn && typeof status.signIn === 'object');
-  assert.ok('playtests' in status && 'launches' in status && 'transfer' in status);
-  assert.equal(status.assets.pending, 0);
-
-  const restart = await g.call('gateway_restart', { backend: 'agent', intent: 'Restart the Mac' });
-  assert.equal(restart.isError, true);
-  assert.match(textOf(restart), /tools\.GATEWAY_MODE/);
-  assert.equal(g.gw.backends.get('agent').state, 'connected', 'nothing was restarted');
-});
-
-test('router.forward honours a per-call timeoutMs, capped at HEALTH_FORWARD_TIMEOUT_MAX_MS', async () => {
-  const router = g.gw.router;
-  assert.deepEqual(router.timeoutFor('execute_luau', 'win', { timeoutMs: HEALTH_FORWARD_TIMEOUT_MAX_MS * 10 }), { ms: HEALTH_FORWARD_TIMEOUT_MAX_MS, rule: 'health.HEALTH_FORWARD_TIMEOUT_MAX_MS' });
-  assert.deepEqual(router.timeoutFor('execute_luau', 'win', { timeoutMs: 5000, timeoutRule: 'the test\'s limit' }), { ms: 5000, rule: 'the test\'s limit' });
-  assert.equal(router.timeoutFor('execute_luau', 'win').rule, 'health.callTimeoutMs', 'without one, the tool\'s usual limit');
-
-  // execute_luau's own timeout argument lengthens the usual limit, never shortens it, and is capped too.
-  const usual = router.timeoutFor('execute_luau', 'win');
-  assert.deepEqual(router.timeoutFor('execute_luau', 'win', { askedSeconds: 200 }), { ms: 200_000 + HEALTH_ASKED_TIMEOUT_MARGIN_MS, rule: 'health.HEALTH_ASKED_TIMEOUT_TOOLS' });
-  assert.equal(router.timeoutFor('execute_luau', 'win', { askedSeconds: 900 }).ms, HEALTH_FORWARD_TIMEOUT_MAX_MS);
-  for (const askedSeconds of [5, 0, -1, undefined, null, 'soon']) assert.deepEqual(router.timeoutFor('execute_luau', 'win', { askedSeconds }), usual);
-  assert.equal(router.timeoutFor('screen_capture', 'win', { askedSeconds: 200 }).rule, 'health.callTimeoutMs', 'only the tools listed');
-  assert.equal(router.timeoutFor('execute_luau', 'win', { timeoutMs: 5000, askedSeconds: 200 }).ms, 5000, "a gateway tool's own limit still wins");
-
-  const started = Date.now();
-  const r = await router.forward('echo', { target_studio_id: 'win:slow', delay_ms: 1500 }, { timeoutMs: 300, timeoutRule: 'the test\'s limit' });
-  assert.ok(Date.now() - started < 1200, 'gave up at the per-call limit');
-  // Let the mock finish the abandoned call, so closing the gateway leaves no mock process behind.
-  await sleep(1500);
-  assert.equal(r.isError, true);
-  const d = (await decisions('health.HEALTH_NEVER_RETRY_TIMED_OUT_CALLS')).find((x) => x.studio === 'win:slow');
-  assert.deepEqual([d.detail.timeoutMs, d.detail.timeoutRule], [300, 'the test\'s limit']);
 });

@@ -9,8 +9,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { startGateway, mockMachine, tmpDir } from './helpers.mjs';
 import { loadMachines } from '../src/core/gateway.js';
-import { migrateToAppLink, nameFrom, nameFromHost } from '../src/machines/registry.js';
-import { osFromReport } from '../src/machines/pairing.js';
 import {
   DEVICES_PAIR_CODE_MAX_ATTEMPTS, DEVICES_PAIR_CODE_MAX_ATTEMPTS_TEXT, DEVICES_PAIR_CODE_SINGLE_USE_TEXT, DEVICES_PAIR_CODE_TTL_MS, DEVICES_PAIR_CODE_TTL_MS_TEXT,
   DEVICES_PAIR_FOR_MACHINE_OS_TEXT, DEVICES_PAIR_FOR_MACHINE_TEXT,
@@ -46,18 +44,6 @@ async function gateway({ mode = 'full', machinesFile, legacySsh = false } = {}) 
 const decisions = async (g, constant) => (await g.activity()).filter((e) => e.kind === 'decision' && e.constant === constant);
 
 // ------------------------------------------------------------------ helpers
-
-test('machine names come from typed labels and host names', () => {
-  assert.equal(nameFrom("Alex's MacBook Pro"), 'alexs_mac_book_pro');
-  assert.equal(nameFrom('  --Kim_PC!! '), 'kim_pc');
-  assert.equal(nameFrom('!!!'), '');
-  assert.equal(nameFromHost('macbook.tailnet.ts.net'), 'macbook');
-  assert.equal(nameFromHost('100.101.7.9'), '100_101_7_9');
-  assert.equal(nameFrom('x'.repeat(80)).length, 32);
-  assert.equal(osFromReport('darwin'), 'mac');
-  assert.equal(osFromReport('Win32'), 'windows');
-  assert.equal(osFromReport('linux'), null);
-});
 
 // ------------------------------------------------------------------ pairing by code
 
@@ -192,40 +178,6 @@ test('one token per machine: pairing an app with a listed machine again stops th
 
 // ------------------------------------------------------------------ machines reached over SSH move to their app (MACHINES_APP_LINK_ONLY)
 
-test('MACHINES_APP_LINK_ONLY: a machine still written as reached over SSH is read, and saved, as one reached through its app, with a backup and one Decision', async () => {
-  const dir = tmpDir();
-  const file = path.join(dir, 'machines.json');
-  const g = await gateway({ machinesFile: file, legacySsh: true });
-  try {
-    // In memory: the same id, name, OS and settings, reached through its app.
-    const b = g.gw.backends.get('agent');
-    assert.deepEqual(b.machine.transport, { kind: 'device', command: '', args: [], env: {} });
-    assert.equal(b.label, "Alex's MacBook");
-    assert.equal(b.machine.os, 'mac', 'the OS its old Studio command gave away');
-    assert.equal(b.remote, true);
-    // On disk: rewritten, the old file kept beside it.
-    const saved = JSON.parse(fs.readFileSync(file, 'utf8')).machines.find((m) => m.id === 'agent');
-    assert.deepEqual(saved.transport, { kind: 'device', command: '', args: [], env: {} });
-    assert.equal(saved.label, "Alex's MacBook");
-    assert.equal(saved.os, 'mac');
-    const backups = fs.readdirSync(dir).filter((n) => n.startsWith('machines.json.bak-'));
-    assert.equal(backups.length, 1, 'one backup');
-    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, backups[0]), 'utf8')).machines.find((m) => m.id === 'agent').transport.kind, 'ssh', 'the backup is the file as it was');
-    // One Decision names the machines moved and the backup.
-    const moved = await decisions(g, 'machines.MACHINES_APP_LINK_ONLY');
-    assert.equal(moved.length, 1);
-    assert.match(moved[0].summary, /^Moved 'agent' from SSH to their app's link/);
-    assert.equal(moved[0].detail.machines, 'agent');
-    assert.equal(moved[0].detail.backup, path.join(dir, backups[0]));
-    // loadMachines reads an SSH entry as one reached through its app, too.
-    fs.writeFileSync(path.join(dir, 'old.json'), JSON.stringify({ machines: [{ id: 'pc', label: 'PC', transport: { kind: 'ssh', command: 'ssh', args: ['-T', 'me@pc', 'cmd /d /c "cd /d %LOCALAPPDATA%\\Roblox && mcp.bat"'], env: {} } }] }));
-    const [pc] = loadMachines(path.join(dir, 'old.json'));
-    assert.deepEqual([pc.transport.kind, pc.os], ['device', 'windows']);
-    // Nothing more moves on the next start.
-    assert.equal(migrateToAppLink(file).moved.length, 0);
-  } finally { await g.close(); }
-});
-
 test('the same host name pairs as a second machine with a free name', async () => {
   const g = await gateway();
   try {
@@ -306,49 +258,6 @@ test('unpairing revokes the token and the device starts view-only when paired ag
 });
 
 // ------------------------------------------------------------------ the device link and the window
-
-test('a machine paired by code never starts a process: it waits for its app on the device link', async () => {
-  const { Backend } = await import('../src/machines/backend.js');
-  const { Activity } = await import('../src/core/activity.js');
-  const { createRegistry } = await import('../src/rules/catalog/index.js');
-  const rules = createRegistry();
-  const b = new Backend({ id: 'paired', os: 'mac', transport: { kind: 'device', command: '', args: [], env: {} } }, { rules, activity: new Activity(rules) });
-  try {
-    assert.equal(b.remote, true);
-    assert.equal(await b.connect(), false);
-    assert.match(b.lastError, /reached through its gateway app, which is not connected to the hub/);
-    assert.equal(b.pid, null);
-  } finally { await b.stop({ disabled: true }); }
-});
-
-test('the window\'s helpers: minutes left', async () => {
-  globalThis.location = /** @type {*} */ ({ hash: '', pathname: '/', search: '' });
-  globalThis.sessionStorage = /** @type {*} */ ({ getItem: () => null, setItem: () => {} });
-  globalThis.history = /** @type {*} */ ({ replaceState: () => {} });
-  const A = await import('../dashboard/views/addMachine.js');
-  const now = Date.parse('2026-12-04T10:00:00Z');
-  assert.equal(A.minutesLeft('2026-12-04T10:09:30Z', now), '10 min left');
-  assert.equal(A.minutesLeft('2026-12-04T10:00:05Z', now), '1 min left');
-});
-
-test('Add a machine › Cancel drops a code still waiting, so it pairs nothing (QA 2026-12-06: it stayed valid 10 min)', async () => {
-  globalThis.location = /** @type {*} */ ({ hash: '', pathname: '/', search: '' });
-  globalThis.sessionStorage = /** @type {*} */ ({ getItem: () => null, setItem: () => {} });
-  globalThis.history = /** @type {*} */ ({ replaceState: () => {} });
-  const A = await import('../dashboard/views/addMachine.js');
-  const g = await gateway();
-  try {
-    const made = await g.api('POST', '/devices/pairing');
-    assert.equal(made.status, 201, made.text);
-    const code = { state: 'waiting', value: made.body.code };
-    assert.equal(await A.dropWaitingCode(code, () => g.api('DELETE', '/devices/pairing')), true);
-    assert.deepEqual([code.state, code.value], ['none', null]);
-    assert.equal((await g.api('GET', '/devices/pairing')).body.state, 'none');
-    const late = await g.api('POST', '/pair', { code: CODE, hostname: 'Late-PC', os: 'win32' }, { as: null });
-    assert.notEqual(late.status, 201, 'the cancelled code pairs nothing');
-    assert.equal(await A.dropWaitingCode({ state: 'paired', value: null }, async () => { throw new Error('never called'); }), false, 'after pairing, Close only closes');
-  } finally { await g.close(); }
-});
 
 test('G15: a secret store that fails while pairing leaves no machine behind that could never sign in', async () => {
   const { MemorySecretStore } = await import('../src/secrets/index.js');

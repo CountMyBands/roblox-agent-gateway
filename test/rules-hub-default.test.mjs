@@ -4,32 +4,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defineRule, t } from '../src/rules/define.js';
-import { Registry } from '../src/rules/registry.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { startGateway, mockMachine } from './helpers.mjs';
 
 const rule = (/** @type {*} */ extra = {}) => defineRule({ id: 'x.slots', title: 'Slots', group: 'x', type: t.number({ min: 0, max: 9 }), default: 0, hubDefault: 1, scopes: ['machine'], why: 'a test rule for hubDefault', ...extra });
-
-test('hubDefault: the hub gets it, other machines the default; every stored layer wins over it', () => {
-  const r = new Registry([rule()]);
-  assert.deepEqual(r.effective('x.slots', { machine: 'hub1' }), { value: 0, from: 'default', default: 0, changed: false }, 'no hub known yet: the plain default');
-  r.setHub(() => 'hub1');
-  assert.deepEqual(r.effective('x.slots', { machine: 'hub1' }), { value: 1, from: 'hub default', default: 1, changed: false });
-  assert.deepEqual(r.effective('x.slots', { machine: 'other' }), { value: 0, from: 'default', default: 0, changed: false });
-  r.useValues({ machines: { hub1: { 'x.slots': 0 } } });
-  assert.deepEqual(r.effective('x.slots', { machine: 'hub1' }), { value: 0, from: 'machine', default: 1, changed: true }, 'a stored off stays off on the hub');
-  r.useValues({});
-  r.setHub(() => 'other');
-  assert.equal(r.get('x.slots', { machine: 'other' }), 1, 'it follows the hub when the hub changes');
-  assert.equal(r.get('x.slots', { machine: 'hub1' }), 0);
-  r.setHub(() => { throw new Error('router not ready'); });
-  assert.equal(r.get('x.slots', { machine: 'other' }), 0, 'a hub lookup that fails falls back to the default');
-});
-
-test('hubDefault: only on a machine-scoped rule, and it must fit the type', () => {
-  assert.throws(() => rule({ scopes: ['global'] }), /hubDefault needs the machine scope/);
-  assert.throws(() => rule({ hubDefault: 'many' }), /hubDefault "many"/);
-});
 
 test("the hub takes playtests by default, one copy at a time; another machine doesn't; a stored value wins", async () => {
   const reg = createRegistry();

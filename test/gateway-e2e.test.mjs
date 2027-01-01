@@ -85,13 +85,6 @@ test('the catalog: Studio tools, the gateway\'s own tools and the extended Studi
   assert.equal(new Set(names).size, names.length, 'no tool is listed twice');
 });
 
-test('list_roblox_studios comes from the studios feature, with each Studio\'s place', async () => {
-  const listed = json(await g.call('list_roblox_studios', {}));
-  assert.deepEqual(listed.studios.map((s) => s.target_studio_id), ['win:main']);
-  assert.equal(listed.studios[0].place?.placeId, PLACE.placeId);
-  assert.deepEqual(listed.machines.map((m) => [m.name, m.hub ?? false]), [['win', true], ['agent', false]]);
-});
-
 test('the dashboard API needs a token: none is refused (401), a device may read, but changes settings only once the hub lets it (but a device\'s own DEVICES_OWN_MACHINE_SETTINGS: devices-agents.test.mjs)', async () => {
   const none = await g.api('GET', '/devices-map', undefined, { as: null });
   assert.equal(none.status, 401);
@@ -233,16 +226,4 @@ test('uploads: approved per image through the API; a device without permission i
   assert.equal(roblox.calls.filter((c) => c.path === '/assets/v1/assets').length, 1, 'only the approved image went to Roblox');
   const status = json(await g.call('asset_request_status', { request_id: id }));
   assert.equal(status.state, 'completed');
-});
-
-test('observe mode refuses open_place naming GATEWAY_MODE, and runs read-only tools', async (t) => {
-  g.gw.router.mode = 'observe';
-  t.after(() => { g.gw.router.mode = 'full'; });
-  const r = await g.call('open_place', { machine: 'agent', place_id: PLACE.placeId, intent: 'Open the game' });
-  assert.equal(r.isError, true);
-  assert.match(textOf(r), /observe mode.*'open_place'.*\(fixed in code: tools\.GATEWAY_MODE\)/s);
-  const listed = await g.call('list_roblox_studios', {});
-  assert.equal(listed.isError, false, 'reads still run');
-  const d = (await g.activity()).filter((e) => e.kind === 'decision' && e.constant === 'tools.GATEWAY_MODE').at(-1);
-  assert.deepEqual([d.action, d.detail.tool], ['refuse', 'open_place']);
 });

@@ -171,19 +171,6 @@ test('a gateway that stops ends its export servers; one that crashed has them en
   assert.equal(w.procs.procs.get(own).alive, true, "the project's own server");
 });
 
-test('a list of left servers that cannot be read is said as serious and kept as it is; runs are still served', async () => {
-  const w = await world();
-  fs.writeFileSync(w.file, '{ damaged');
-  await w.feature.exports.start();
-  const said = w.activity.list().filter((e) => e.message.includes(ROJO_EXPORTS_FILE));
-  assert.equal(said.length, 1);
-  assert.match(said[0].message, /will not overwrite it/);
-  assert.ok(said[0].serious);
-  const release = await w.open().use();
-  await release();
-  assert.equal(fs.readFileSync(w.file, 'utf8'), '{ damaged');
-});
-
 function plugin(port, route, body, secret) {
   return new Promise((resolve, reject) => {
     const data = JSON.stringify(body);

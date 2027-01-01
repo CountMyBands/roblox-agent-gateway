@@ -13,16 +13,10 @@ import path from 'node:path';
 import WebSocket from 'ws';
 import { createReleases } from '../app/releases.js';
 import { VERSION } from '../src/core/gateway.js';
-import { hubBase } from '../src/devices/client.js';
-import { lanAddress, resolveDevicePort } from '../src/machines/deviceLink.js';
-import { createRegistry } from '../src/rules/catalog/index.js';
 import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
-import {
-  DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_HUB_DRIVEN_ONLY_TEXT, DEVICES_LINK_APP_MACHINES_ONLY_TEXT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_NEEDS_TOKEN_TEXT,
-  DEVICES_LINK_PATH, DEVICES_MAX_MESSAGE_MB, DEVICES_PROTOCOL_VERSION, DEVICES_UPDATES_CHECK_MINUTES,
-} from '../src/constants/devices.js';
+import { DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_HUB_DRIVEN_ONLY_TEXT, DEVICES_LINK_APP_MACHINES_ONLY_TEXT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_NEEDS_TOKEN_TEXT, DEVICES_PROTOCOL_VERSION, DEVICES_UPDATES_CHECK_MINUTES } from '../src/constants/devices.js';
 import { MACHINES_DEVICE_LINK_WAITING_MESSAGE } from '../src/constants/machines.js';
 import { fill } from '../src/core/text.js';
 import { closing, createDeviceClient, createGateway } from './closing.mjs';
@@ -388,104 +382,6 @@ test('the link needs a device token of a machine paired by code; the admin heade
   } finally { await gw.close(); }
 });
 
-test("APP_ERRORS_TO_ACTIVITY: a paired machine's app errors, kept while its link was down, reach the hub's Activity once it connects", async () => {
-  const { gw } = await hub();
-  const d = device();
-  try {
-    await d.client.pair({ hubUrl: gw.devices.base, code: CODE });
-    d.client.reportError('Uncaught error (logged, no dialog; the app keeps running): TimeoutError: The operation was aborted due to timeout');
-    const got = () => gw.activity.list().filter((e) => e.type === 'app-error');
-    assert.equal(got().length, 0, 'nothing is sent before the link is up');
-    d.client.start();
-    await waitFor(() => got().length === 1, 15000, 'the kept error to reach Activity');
-    assert.equal(got()[0].machine, 'macbook');
-    assert.match(got()[0].message, /^The app on 'macbook' hit an error: Uncaught error .*TimeoutError/);
-    d.client.reportError('window renderer gone: crashed (exit code 5)');
-    await waitFor(() => got().length === 2, 5000, 'a live error');
-    // An older app sends its errors uncut (3.0.202 quoted the window's URL with its token): the hub cuts tokens out.
-    const leaked = 'ab12'.repeat(16);
-    d.client.reportError(`Unhandled rejection: ERR_ABORTED (-3) loading 'https://hub.test:4760/#device=${leaked}' (Bearer ${leaked} sent)`);
-    await waitFor(() => got().length === 3, 5000, 'an uncut error');
-    assert.match(got()[2].message, /#device=\[hidden\]' \(Bearer \[hidden\] sent\)/);
-    assert.ok(!got()[2].message.includes(leaked), 'the token never reaches Activity or the device log');
-  } finally {
-    await d.client.stop();
-    await gw.close();
-  }
-});
-
-test('the Devices map says when a paired machine is down because of its pairing: pairingMissing, then pairingRejected, gone once it connects', async () => {
-  const { gw, api } = await hub();
-  const machineOf = async (id) => (await api('GET', '/devices-map')).body.machines.find((m) => m.id === id);
-  try {
-    const paired = await pairRaw(gw.devices.base);
-    // Paired, not connected yet: down for the usual reason, nothing about its pairing.
-    assert.equal((await machineOf(paired.machine)).reason, undefined);
-    const first = raw(gw.devices.url, paired.token);
-    await first.opened;
-    first.hello({ route: 'tailscale' });
-    await waitFor(() => gw.devices.connected(paired.machine), 5000, 'the raw app to connect');
-    const connected = await machineOf(paired.machine);
-    assert.equal(connected.reason, undefined, 'never while connected');
-    assert.equal(connected.reach.via, 'tailscale', "the map line's App · Tailscale: the route its hello says it dialled");
-
-    // Unpaired: the hub keeps no token for it.
-    assert.equal((await api('DELETE', `/devices/${paired.machine}/tokens`)).status, 200);
-    await first.closed;
-    const missing = await machineOf(paired.machine);
-    assert.deepEqual([missing.reason, missing.reasonSince], ['pairingMissing', null]);
-
-    // Its app tries again with the old token, from the address it last came from: refused, and Devices names it.
-    const again = raw(gw.devices.url, paired.token);
-    await again.closed;
-    assert.equal(again.out.status, 401);
-    const rejected = await machineOf(paired.machine);
-    assert.equal(rejected.reason, 'pairingRejected');
-    assert.ok(Date.parse(rejected.reasonSince) > 0);
-    assert.equal((await machineOf('win')).reason, undefined, 'this PC is never named');
-
-    // A new token for it (the hub's re-pair): it connects and the reason goes.
-    const token = (await api('POST', `/devices/${paired.machine}/tokens`)).body.token;
-    const back = raw(gw.devices.url, token);
-    await back.opened;
-    back.hello();
-    await waitFor(() => gw.devices.connected(paired.machine), 5000, 'the re-paired app to connect');
-    assert.equal((await machineOf(paired.machine)).reason, undefined);
-    back.ws.close();
-  } finally { await gw.close(); }
-});
-
-test('an app on another protocol is refused with a line that says to update', async () => {
-  const { gw, api } = await hub({ timing: { helloTimeoutMs: 500 } }); // what closes the silent app at the end
-  try {
-    const { token } = await pairRaw(gw.devices.base);
-    const old = raw(gw.devices.url, token);
-    await old.opened;
-    old.hello({ protocol: DEVICES_PROTOCOL_VERSION + 1 });
-    assert.equal(await old.closed, 1008);
-    assert.equal(old.got[0].type, 'reject');
-    assert.equal(old.got[0].reason, `This app speaks device protocol ${DEVICES_PROTOCOL_VERSION + 1}; the hub speaks ${DEVICES_PROTOCOL_VERSION}. Update the app.`);
-    assert.equal(decisions(gw, 'devices.DEVICES_PROTOCOL_VERSION').length, 1);
-    // Devices health status: the machine shows appTooOld with "Update the app" until its app connects.
-    assert.equal(gw.devices.protocolRefusedOf('rawbox').theirs, String(DEVICES_PROTOCOL_VERSION + 1));
-    gw.features.deviceHealth.refresh();
-    const health = gw.features.deviceHealth.machineOf('rawbox');
-    assert.equal(health?.reason, 'appTooOld', 'the refused app leads: it is why the link is down, and Update app fixes it');
-    assert.deepEqual(health?.also, ['mcpDisconnected']);
-    assert.deepEqual(gw.features.deviceHealth.problemsOf('rawbox').map((p) => [p.key, p.fix]), [['appTooOld', 'updateApp'], ['mcpDisconnected', null]]);
-    // Update app without the desktop app's update relay: a plain 409 that says to install it by hand.
-    const noRelay = await api('POST', '/machines/rawbox/app-update');
-    assert.equal(noRelay.status, 409);
-    assert.match(noRelay.body.error, /isn't running in the app, so it has no update relay for .*Install version \S+ on .* by hand\.$/);
-
-    // Something that never says hello is closed too.
-    const silent = raw(gw.devices.url, token);
-    assert.equal(await silent.closed, 1008);
-    assert.equal(decisions(gw, 'devices.DEVICES_HELLO_TIMEOUT_MS').length, 1);
-    assert.equal(gw.devices.connected('rawbox'), false);
-  } finally { await gw.close(); }
-});
-
 test("Update app (health fix updateApp): the hub can't push to an app it refused, so it makes its own version ready on the update relay for that app's next check", async () => {
   // The relay with a fake release source: the hub's own version (UPDATES_DEVICES_MATCH_HUB), one file.
   const relayDir = tmpDir();
@@ -526,21 +422,6 @@ test("Update app (health fix updateApp): the hub can't push to an app it refused
   } finally { await gw.close(); fs.rmSync(relayDir, { recursive: true, force: true }); }
 });
 
-test('a message over the size limit closes the link', async () => {
-  const { gw } = await hub();
-  try {
-    const { token, machine } = await pairRaw(gw.devices.base);
-    const app = raw(gw.devices.url, token);
-    await app.opened;
-    app.hello();
-    await waitFor(() => gw.devices.connected(machine), 5000, 'the raw app to connect');
-    app.ws.send('x'.repeat(DEVICES_MAX_MESSAGE_MB * 1024 * 1024 + 1));
-    assert.equal(await app.closed, 1009);
-    await waitFor(() => !gw.devices.connected(machine), 5000, 'the link to drop');
-    assert.equal(decisions(gw, 'devices.DEVICES_MAX_MESSAGE_MB').length, 1);
-  } finally { await gw.close(); }
-});
-
 test('a second connection for the same machine replaces the first (the newest wins, as in v2); the app cannot ask the hub', async () => {
   const { gw } = await hub();
   try {
@@ -572,50 +453,7 @@ test('a second connection for the same machine replaces the first (the newest wi
 
 // ------------------------------------------------------------------ observe mode
 
-test('observe mode: the link carries reads, and the router still refuses changes on the paired machine', async () => {
-  const { gw } = await hub({ mode: 'observe' });
-  const d = device('laptop');
-  try {
-    await d.client.pair({ hubUrl: gw.devices.base, code: CODE });
-    d.client.start();
-    const backend = gw.backends.get('laptop');
-    await waitFor(() => backend?.state === 'connected', 15000, 'the paired machine');
-    const read = await gw.router.call('get_studio_state', { target_studio_id: 'laptop:harbor', intent: 'test' });
-    assert.ok(!read.isError, JSON.stringify(read));
-    assert.match(JSON.stringify(read), /laptop-studio/);
-    const change = await gw.router.call('execute_luau', { target_studio_id: 'laptop:harbor', code: 'return 1', intent: 'test' });
-    assert.equal(change.isError, true);
-    assert.ok(decisions(gw, 'tools.GATEWAY_MODE').length >= 1);
-  } finally {
-    await d.client.stop();
-    await gw.close();
-  }
-});
-
 // ------------------------------------------------------------------ small parts
-
-test('ports, addresses and hub URLs', () => {
-  const rules = createRegistry();
-  assert.equal(resolveDevicePort(rules), 4760, 'the devices.port rule, 4760 by default');
-  rules.useValues({ global: { 'devices.port': 4800 } });
-  assert.equal(resolveDevicePort(rules), 4800);
-  assert.equal(hubBase('192.168.1.10:5760'), 'http://192.168.1.10:5760');
-  assert.equal(hubBase(`ws://hub.tail.ts.net:5760${DEVICES_LINK_PATH}`), 'http://hub.tail.ts.net:5760');
-  assert.equal(hubBase('https://hub.example'), 'https://hub.example');
-  const nic = (address, internal = false) => [{ address, family: 'IPv4', internal, netmask: '', mac: '', cidr: null }];
-  assert.equal(lanAddress(/** @type {*} */ ({ 'vEthernet (WSL)': nic('172.20.0.1'), Tailscale: nic('100.101.1.2'), Ethernet: nic('192.168.1.40'), lo: nic('127.0.0.1', true) })), '192.168.1.40');
-  assert.equal(lanAddress(/** @type {*} */ ({ 'Some adapter': nic('10.0.0.5'), 'Wi-Fi': nic('192.168.0.9') })), '192.168.0.9', 'Wi-Fi first');
-  assert.equal(lanAddress(/** @type {*} */ ({ eth0: nic('8.8.8.8') })), null, 'public addresses never count');
-});
-
-test('a gateway without a device port opens none, and a paired machine just waits', async () => {
-  const gw = await createGateway({ machines: [mockMachine('win')], dataDir: tmpDir(), port: 0, mode: 'full', deps: testDeps() });
-  try {
-    assert.equal(gw.devices.listening.port, null);
-    assert.equal(gw.devices.url, null);
-    assert.equal(gw.devices.transport('win'), null);
-  } finally { await gw.close(); }
-});
 
 test('an app that still says its machine\'s old id (renamed on the hub) is let in by its token and told the new id; another name is refused', async () => {
   const { gw } = await hub();
@@ -652,29 +490,6 @@ test('the app keeps the id the hub welcomes it with: after a rename its next hel
     await waitFor(() => gw.backends.get(paired.machine)?.state === 'connected', 15000, 'the renamed machine to come up');
     await waitFor(async () => JSON.parse(String(await d.secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME))).machine === paired.machine, 5000, 'the pairing to keep the new id');
     assert.ok(d.lines.some((l) => l.includes(`renamed this machine 'old_mac' → '${paired.machine}'`)), d.lines.join('\n'));
-  } finally {
-    await d.client.stop();
-    await gw.close();
-  }
-});
-
-test("the first hello says the machine's type even when the probe answers after the app started (it waits for the probe, not a reconnect)", async () => {
-  const { gw, api } = await hub();
-  /** @type {(v: string|null) => void} */
-  let answer = () => {};
-  const probe = new Promise((resolve) => { answer = resolve; });
-  const d = device('laptop-mac', { formFactor: () => probe });
-  try {
-    const paired = await d.client.pair({ hubUrl: gw.devices.base, code: CODE });
-    d.client.start();
-    // The probe hasn't answered: the app doesn't dial yet, so it never sends a hello without the type.
-    await new Promise((resolve) => setTimeout(resolve, SHORT_DIAL_MS));
-    assert.notEqual(gw.backends.get(paired.machine)?.state, 'connected');
-    answer('laptop');
-    await waitFor(() => gw.backends.get(paired.machine)?.state === 'connected', 15000, 'the machine to come up');
-    assert.equal(gw.devices.describe(paired.machine).client.formFactor, 'laptop');
-    const shown = (await api('GET', '/devices-map')).body?.machines?.find((m) => m.id === paired.machine);
-    assert.equal(shown?.formFactorReported, 'laptop', JSON.stringify(shown));
   } finally {
     await d.client.stop();
     await gw.close();

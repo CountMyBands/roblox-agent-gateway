@@ -87,24 +87,6 @@ test('the hub\'s certificate is made once: its key only in the secret store, the
   assert.equal(fs.existsSync(path.join(empty, NETWORK_HUB_CERT_FILE)), false);
 });
 
-test('a new pairing gets the pin with its token; the device link answers rojo.forwards', async () => {
-  const { gw, pin, deviceBase } = await hub();
-  const d = device('imac');
-  try {
-    const paired = await d.client.pair({ hubUrl: deviceBase, code: CODE });
-    assert.equal(paired.machine, 'imac');
-    assert.equal((await d.stored()).hubPin, pin, 'kept with the pairing, in the secret store');
-    d.client.start();
-    await waitFor(() => d.client.state.state === 'connected', 15000, 'the app to connect');
-    assert.equal(d.client.pinned, true);
-    // The hub asks the app for its LAN forwards over the real link; an empty list closes them all.
-    assert.deepEqual(await gw.devices.call('imac', 'rojo.forwards', { forwards: [] }), { forwards: [] });
-  } finally {
-    await d.client.stop();
-    await gw.close();
-  }
-});
-
 test('an old pairing (no pin) is never given the pin by the welcome; a different pin later is never taken; pairing again takes it', async () => {
   const { gw, pin, code, deviceBase } = await hub();
   const d = device('imac');

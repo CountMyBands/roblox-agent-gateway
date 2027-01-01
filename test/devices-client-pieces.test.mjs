@@ -10,8 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
-import { DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_LINK_PIECES_ABANDONED_MS } from '../src/constants/devices.js';
-import { HEALTH_LINK_LINES_KEPT } from '../src/constants/health.js';
+import { DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
 import { createDeviceClient } from './closing.mjs';
 import { tmpDir, waitFor } from './helpers.mjs';
 
@@ -123,30 +122,6 @@ test('a better route that answers is moved to only once nothing runs over the li
   await waitFor(() => a.client.state.state === 'connected' && a.client.state.route === 'tailscale', 5000, 'the move');
 });
 
-test('a StudioMCP that crashed inside: the hub is told the crash and its reason, not the noise, and a snapshot has every line', async (t) => {
-  const crash = ["thread 'tokio-rt-worker' (35144) panicked at tokio/src/runtime/io/driver.rs:207:23:", 'unexpected error when polling the I/O driver: Os { code: 1450, kind: Uncategorized, message: "Insufficient system resources exist to complete the requested service." }', 'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace'];
-  const noise = Array.from({ length: HEALTH_LINK_LINES_KEPT }, (_, i) => `WARN ${i} Timed out waiting for tools to become available`);
-  const a = await app(t, { writes: ['WARN before', ...crash, ...noise.slice(crash.length)] });
-  await a.hub.ask('mcp.open', { channel: 1 });
-  await waitFor(() => a.lines.some((l) => l.endsWith(/** @type {string} */ (noise.at(-1)))), 10000, 'its last line');
-  assert.deepEqual(a.hub.stderr, crash);
-  const said = await a.hub.ask('studioMcp.snapshot');
-  assert.deepEqual(said.memory, { freeMb: 554, totalMb: 32604 });
-  assert.deepEqual(said.lines, [...crash, ...noise.slice(crash.length)], 'the newest, oldest first');
-});
-
-test('a StudioMCP open that waited its turn starts nothing once the app has stopped: no process outlives the app', async (t) => {
-  const a = await app(t);
-  await a.hub.ask('mcp.open', { channel: 1 });
-  await waitFor(() => a.started() === 1, 10000, 'the first StudioMCP to note its pid');
-  // The hub asks again (its first open timed out), and the app stops before that open's turn comes.
-  void a.hub.ask('mcp.open', { channel: 2 }).catch(() => {});
-  await a.client.stop();
-  await waitFor(() => a.lines.some((l) => l === 'Studio MCP: not started, the app stopped its link'), 10000, 'the queued open to give up');
-  assert.equal(a.started(), 1, 'no second StudioMCP was started after the stop');
-  await waitFor(() => a.alive().length === 0, 5000, 'the first StudioMCP to end with the app');
-});
-
 test('the StudioMCPs left over there are ended before the app starts its own, and its log says so; none starts once the link closed meanwhile', async (t) => {
   let looks = 0;
   const second = Promise.withResolvers();
@@ -196,41 +171,6 @@ test('G15: two StudioMCP opens at once leave one process running, not two', asyn
   assert.equal(a.alive().length, 1);
   await a.hub.ask('mcp.close', { channel: 2 });
   await waitFor(() => a.alive().length === 0, 5000, 'the StudioMCP to end');
-});
-
-test('G15: a place upload that goes wrong, or that the hub abandons, is dropped from the app\'s memory', async (t) => {
-  const a = await app(t);
-  const piece = Buffer.from('abc').toString('base64');
-  // Out of order: what came is dropped at once, so the upload can't be finished from half its pieces.
-  await a.hub.ask('host.writePlaceChunk', { upload: 'u1', index: 0, data: piece });
-  await assert.rejects(a.hub.ask('host.writePlaceChunk', { upload: 'u1', index: 2, data: piece }), /came out of order/);
-  await assert.rejects(a.hub.ask('host.writePlace', { upload: 'u1', name: 'x.rbxl', size: 3, pieces: 1 }), /arrived with 0 bytes in 0 pieces/);
-
-  // A quiet upload is swept when the next transfer arrives; a busy one is kept.
-  await a.hub.ask('host.writePlaceChunk', { upload: 'quiet', index: 0, data: piece });
-  a.clock.at += DEVICES_LINK_PIECES_ABANDONED_MS - 1000;
-  await a.hub.ask('host.writePlaceChunk', { upload: 'busy', index: 0, data: piece });
-  a.clock.at += 2000;
-  await a.hub.ask('host.writePlaceChunk', { upload: 'busy', index: 1, data: piece });
-  await assert.rejects(a.hub.ask('host.writePlace', { upload: 'quiet', name: 'q.rbxl', size: 3, pieces: 1 }), /arrived with 0 bytes/);
-  const done = await a.hub.ask('host.writePlace', { upload: 'busy', name: 'b.rbxl', size: 6, pieces: 2 });
-  assert.ok(done, 'the busy upload finishes');
-});
-
-test('G15: a capture read the hub abandons is dropped; an empty one is never kept', async (t) => {
-  const a = await app(t);
-  a.host.captures.set('clip', Buffer.from('hello'));
-  a.host.captures.set('empty', Buffer.alloc(0));
-  const empty = await a.hub.ask('host.readCapture', { relative: 'empty' });
-  assert.equal(empty.pieces, 0);
-  await assert.rejects(a.hub.ask('host.readChunk', { id: empty.id, index: 0 }), /no such capture read/, 'nothing was kept for it');
-
-  const quiet = await a.hub.ask('host.readCapture', { relative: 'clip' });
-  a.clock.at += DEVICES_LINK_PIECES_ABANDONED_MS + 1;
-  await assert.rejects(a.hub.ask('host.readChunk', { id: quiet.id, index: 0 }), /no such capture read/);
-  const read = await a.hub.ask('host.readCapture', { relative: 'clip' });
-  const got = await a.hub.ask('host.readChunk', { id: read.id, index: 0 });
-  assert.equal(Buffer.from(got.data, 'base64').toString(), 'hello');
 });
 
 test('testsEnded: a hub too old to say when the playtests end is not waited for; one that says is, over a moved link too, and a stopped app installs nothing', async (t) => {

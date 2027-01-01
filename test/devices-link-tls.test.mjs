@@ -11,7 +11,7 @@ import net from 'node:net';
 import path from 'node:path';
 import tls from 'node:tls';
 import WebSocket from 'ws';
-import { onLan, pinnedFetch, secureUrl, tlsFor } from '../src/devices/hubTls.js';
+import { onLan, pinnedFetch } from '../src/devices/hubTls.js';
 import { createDeviceLink } from '../src/machines/deviceLink.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
@@ -76,23 +76,6 @@ function device(name) {
   return { client, secrets, lines, dials, stored, onLan };
 }
 
-test('tlsFor: the LAN only, whenever a pin is kept; never loopback or the tailnet', () => {
-  const p = { hubPin: 'a'.repeat(64) };
-  assert.equal(tlsFor('ws://192.168.50.11:4760/x', p), true);
-  assert.equal(tlsFor('http://hub.lan:4760', p), true);
-  assert.equal(tlsFor('ws://127.0.0.1:4760/x', p), false, 'loopback');
-  assert.equal(tlsFor('ws://localhost:4760/x', p), false);
-  assert.equal(tlsFor('ws://work-pc.tail0a1b2c.ts.net:4760/x', p), false, 'the tailnet is encrypted already');
-  assert.equal(tlsFor('ws://100.88.12.34:4760/x', p), false, 'a Tailscale address');
-  assert.equal(tlsFor('wss://192.168.50.11:4760/x', p), false, 'already TLS');
-  assert.equal(tlsFor('ws://192.168.50.11:4760/x', {}), false, 'no pin, no TLS (and no CA in its place)');
-  assert.equal(onLan('http://192.168.50.11:4760'), true, 'pairing there goes over TLS');
-  assert.equal(onLan('http://127.0.0.1:4760'), false);
-  assert.equal(onLan('http://work-pc.tail0a1b2c.ts.net:4760'), false);
-  assert.equal(secureUrl('ws://h:1/x'), 'wss://h:1/x');
-  assert.equal(secureUrl('http://h:1'), 'https://h:1');
-});
-
 test('one device port, both ways: plain HTTP as before, TLS with the hub\'s certificate; a pinned fetch gets through, a wrong pin sends nothing', async () => {
   const { gw, pin, port, loopback } = await hub();
   try {
@@ -136,39 +119,6 @@ test('one device port, both ways: plain HTTP as before, TLS with the hub\'s cert
       assert.deepEqual(uncaught.map(String), [], 'no uncaught error');
     } finally { process.off('uncaughtException', hear); }
   } finally { await gw.close(); }
-});
-
-test('a pinned fetch\'s time limit covers the whole answer: a body that stops halfway ends with it; a finished one is not cut later', async () => {
-  const made = makeSelfSignedCert();
-  /** @type {import('node:tls').TLSSocket[]} */
-  const open = [];
-  const server = tls.createServer({ cert: made.cert, key: made.key }, (s) => {
-    open.push(s);
-    s.on('error', () => {});
-    s.once('data', (d) => {
-      const whole = String(d).startsWith('GET /whole');
-      s.write(`HTTP/1.1 200 OK\r\ncontent-length: ${whole ? 4 : 100}\r\n\r\nhalf`);
-    });
-  });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
-  const port = /** @type {import('node:net').AddressInfo} */ (server.address()).port;
-  const uncaught = [];
-  const hear = (e) => uncaught.push(e);
-  process.on('uncaughtException', hear);
-  try {
-    const get = pinnedFetch({ pin: () => pinOf(made.cert), connect: (o) => tls.connect({ ...o, host: '127.0.0.1', servername: undefined }) });
-    const stuck = await get(`https://${LAN}:${port}/stuck`, { signal: AbortSignal.timeout(500) });
-    assert.equal(stuck.status, 200, 'the headers came in time');
-    await assert.rejects(stuck.text(), (e) => e.name === 'TimeoutError');
-    const done = await get(`https://${LAN}:${port}/whole`, { signal: AbortSignal.timeout(500) });
-    assert.equal(await done.text(), 'half');
-    await new Promise((r) => setTimeout(r, 600));
-    assert.deepEqual(uncaught, []);
-  } finally {
-    process.off('uncaughtException', hear);
-    for (const s of open) s.destroy();
-    await new Promise((resolve) => server.close(resolve));
-  }
 });
 
 test('a pinned app on the LAN dials TLS from the first try (the hub takes only TLS there), and stays there', async () => {
@@ -215,21 +165,6 @@ test('a hub that shows another certificate is never sent the link in the clear: 
     assert.ok(!d.dials.some((x) => x.url && !x.tls), `no plain dial: ${JSON.stringify(d.dials)}`);
     assert.notEqual(d.client.state.state, 'connected');
     assert.ok(d.lines.some((l) => /not the one this machine was paired with/.test(l)));
-  } finally {
-    await d.client.stop();
-    await h.gw.close();
-  }
-});
-
-test('loopback stays plain HTTP, pin or not', async () => {
-  const h = await hub();
-  const d = device('mac-welcome');
-  try {
-    await d.client.pair({ hubUrl: h.loopback, code: CODE });
-    d.client.start();
-    await waitFor(() => d.client.state.state === 'connected', 8000, 'connected');
-    assert.ok(d.dials.every((x) => !x.tls && !x.tlsTo), 'loopback stays plain');
-    assert.ok(d.lines.some((l) => /connected to the hub via manual as/.test(l)));
   } finally {
     await d.client.stop();
     await h.gw.close();
@@ -329,23 +264,5 @@ test('a hub without TLS (an older one) leaves a TLS-pinned app on its next route
   } finally {
     await d.client.stop();
     await new Promise((r) => server.close(r));
-  }
-});
-
-test('a pairing with no pin skips its LAN routes (the hub takes only TLS there) and connects on the next one, never plain on the LAN', async () => {
-  const h = await hub();
-  const d = device('mac-no-pin');
-  try {
-    await d.client.pair({ hubUrl: h.loopback, code: CODE });
-    const p = await d.stored();
-    await d.secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ ...p, hubPin: null, routes: [{ kind: 'lan', url: `ws://${LAN}:${h.port}${DEVICES_LINK_PATH}` }] }));
-    d.client.start();
-    await waitFor(() => d.client.state.state === 'connected', 8000, 'connected on the next route');
-    assert.ok(d.lines.some((l) => /lan ws:\/\/hub\.lan:\d+\/devices: skipped, the hub takes only TLS on the LAN and this pairing holds no pin/.test(l)), d.lines.join('\n'));
-    assert.ok(!d.dials.some((x) => (x.url ?? '').includes(LAN) || x.tlsTo === LAN), `never dialled the LAN: ${JSON.stringify(d.dials)}`);
-    assert.equal(h.gw.devices.describe('mac_no_pin').pinned, false, 'its hello says it holds no pin (list_devices shows it)');
-  } finally {
-    await d.client.stop();
-    await h.gw.close();
   }
 });

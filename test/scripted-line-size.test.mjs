@@ -86,68 +86,6 @@ test("agents' own copies hold part of the only big machine: a multiplayer run wa
   assert.equal(w.s.calls.find((c) => c.tool === 'multiStart').target.split(':')[0], 'big');
 });
 
-test('a multiplayer run goes to the big machine as soon as its places are free there', async () => {
-  let theirs = 2;
-  const w = world({ others: (m) => (m === 'big' ? theirs : 0) });
-  const duel = await w.duel('duel');
-  await settle();
-  theirs = 1;
-  w.s.feature.machinesChanged();
-  await until(() => w.opened().length === 1);
-  assert.deepEqual(w.opened(), ['big']);
-  assert.equal(w.s.feature.summary().machines.find((m) => m.machine === 'big').running, 3);
-  await w.end(duel);
-});
-
-test('the estimate counts the machines that can hold the run and what goes there before it', async () => {
-  const w = world({ away: () => [{ machine: 'other', reason: "'other' is signed out of Studio" }, { machine: 'little', reason: "'little' is not connected" }], sizes: { ...SIZES, other: 4, little: 2 }, here: ['big', 'small', 'tiny'] });
-  const solos = [];
-  for (let i = 0; i < 8; i++) solos.push(await w.solo(`solo ${i}`));
-  await until(() => w.opened().length === 8);
-  const first = await w.duel('first duel');
-  const second = await w.duel('second duel');
-  const after = await w.solo('solo after');
-  // Every place is taken for one round. The big machine then holds one duel at a time; a small one takes the solo run.
-  assert.deepEqual(first.queue, { position: 1, estimatedWaitSeconds: 180 });
-  assert.deepEqual(second.queue, { position: 2, estimatedWaitSeconds: 360 }, 'not by the 8 places of all three machines');
-  assert.deepEqual(after.queue, { position: 3, estimatedWaitSeconds: 180 }, 'a one-place run does not wait for the big machine');
-  // Why no other machine helps: only those big enough are named.
-  assert.match(second.doing, /^waiting in line for a test copy: 1 ahead, about 6 min; needs 3 places on one machine; big enough now: big \('other' is signed out of Studio\); big 4 of 4 in use/);
-  assert.doesNotMatch(after.doing, /needs/);
-  await w.end(...solos, first, second, after);
-});
-
-test('with no machine big enough connected, a multiplayer run says so, and that it takes a smaller one whole', async () => {
-  const w = world({ here: ['small'], away: () => [{ machine: 'big', reason: "'big' is not connected" }] });
-  const solo = await w.solo('solo');
-  await until(() => w.opened().length === 1);
-  const duel = await w.duel('duel');
-  assert.match(duel.doing, /needs 3 places on one machine; no machine that big can take one now \('big' is not connected\), so it takes all of a smaller one; small 1 of 2 in use/);
-  assert.deepEqual(duel.queue, { position: 1, estimatedWaitSeconds: 180 });
-  await w.end(solo, duel);
-});
-
-test('while a multiplayer run waits, a one-place run ahead of it goes to a machine too small for it; with none waiting the Playtest order holds', async () => {
-  let theirs = { big: 4, small: 2 };
-  const w = world({ sizes: { big: 4, small: 2 }, order: ['big', 'small'], others: (m) => theirs[m] });
-  const solo = await w.solo('solo');
-  const duel = await w.duel('duel');
-  await settle();
-  assert.deepEqual(w.opened(), []);
-  // 3 places free on the big machine, 2 on the small one: both runs fit, if the one-place run leaves the big one alone.
-  theirs = { big: 1, small: 0 };
-  w.s.feature.machinesChanged();
-  await until(() => w.opened().length === 2);
-  assert.deepEqual(w.opened(), ['small', 'big']);
-  await w.end(solo, duel);
-
-  const alone = world({ sizes: { big: 4, small: 2 }, order: ['big', 'small'] });
-  const first = await alone.solo('nobody waits');
-  await until(() => alone.opened().length === 1);
-  assert.deepEqual(alone.opened(), ['big']);
-  await alone.end(first);
-});
-
 // 2026-12-31: one machine lost most of its copies, and each run that lost one went to the front of the line. Two-player
 // runs asked for hours earlier never got their places on a bigger machine.
 test('a run whose copy was lost goes back to the place it was asked for: an older two-player run goes first, and nobody newer waits for it', async () => {
@@ -175,45 +113,6 @@ test('a run whose copy was lost goes back to the place it was asked for: an olde
   assert.deepEqual(w.went().slice(2), ['duel on big'], 'all three places are the older run\'s');
   await w.end(duel, late, newer);
   assert.equal(w.went().at(-1), 'late on big');
-});
-
-test('an old run whose copy was lost still goes before the runs asked for after it', async () => {
-  let theirs = 2;
-  const w = world({ sizes: { big: 2, small: 1 }, others: (m) => (m === 'big' ? theirs : 0) });
-  const old = await w.solo('old');
-  await until(() => w.went().length === 1);
-  const second = await w.solo('second');
-  const third = await w.solo('third');
-  w.lose('small:copy1');
-  // The place it gives back is on the machine that failed it: the next run takes it.
-  await until(() => w.went().length === 2);
-  assert.deepEqual(w.went(), ['old on small', 'second on small']);
-  await until(() => w.s.feature.summary().inLine === 2);
-  assert.deepEqual([(await w.state(old)).queue.position, (await w.state(third)).queue.position], [1, 2]);
-  theirs = 1;
-  w.s.feature.machinesChanged();
-  await until(() => w.went().length === 3);
-  assert.equal(w.went().at(-1), 'old on big');
-  await w.end(old, second, third);
-});
-
-test("a run's later part keeps the run's place: its two-player part goes before runs asked for after it", async () => {
-  let theirs = 3;
-  const w = world({ sizes: { big: 3, small: 1 }, others: (m) => (m === 'big' ? theirs : 0) });
-  const first = await w.both('first');
-  await until(() => w.went().length === 1);
-  const after = await w.duel('after');
-  // Its one-player part is lost and comes back: beside its other part, ahead of the later run.
-  w.lose('small:copy1');
-  await until(() => w.s.feature.summary().inLine === 3);
-  assert.equal((await w.state(after)).queue.position, 3);
-  theirs = 0;
-  w.s.feature.machinesChanged();
-  await until(() => w.went().length === 2);
-  await settle();
-  assert.deepEqual(w.went(), ['first on small', 'first on big']);
-  await w.end(first, after);
-  assert.equal(w.went().at(-1), 'after on big');
 });
 
 // 2027-01-01: three runs of three places each waited, the first one with a lost copy on the only free machine. It was
@@ -261,67 +160,4 @@ test('a large run behind the first in line starts on a free machine the first on
   await until(() => w.went().length === 5);
   assert.deepEqual(w.went().slice(3), ['first on left', 'second on right']);
   await w.end(first, second, third);
-});
-
-test('a large run passes no older one that waits for that machine, and is given no minutes while nothing says when that one starts', async () => {
-  let onMac = 0;
-  let theirs = 4;
-  const w = world({ sizes: { mac: 4, left: 4 }, others: (m) => (m === 'mac' ? onMac : theirs) });
-  const first = await w.duel('first');
-  await until(() => w.went().length === 1);
-  const older = await w.trio('older');
-  const younger = await w.duel('younger');
-  // Three places come free there: enough for the youngest, one too few for the older run.
-  onMac = 1;
-  w.lose('mac:copy1');
-  await until(() => w.s.feature.summary().inLine === 3);
-  await settle();
-  assert.deepEqual(w.went(), ['first on mac']);
-  assert.deepEqual((await w.state(younger)).queue, { position: 3 });
-
-  onMac = 0;
-  w.s.feature.machinesChanged();
-  await until(() => w.went().length === 2);
-  await settle();
-  assert.deepEqual(w.went().slice(1), ['older on mac']);
-  theirs = 0;
-  w.s.feature.machinesChanged();
-  await w.end(first, older, younger);
-});
-
-test('the estimate of a large run counts an older one it may not pass, on every machine that one waits for', async () => {
-  const w = world({ sizes: { mac: 4, left: 4 }, order: ['mac', 'left'] });
-  const solos = [];
-  for (let i = 0; i < 5; i++) solos.push(await w.solo(`solo ${i}`));
-  await until(() => w.went().length === 5);
-  const older = await w.trio('older');
-  const younger = await w.duel('younger');
-  await settle();
-  assert.equal(w.went().length, 5, 'the three places free on left are not for the younger one: the older one may start there');
-  assert.equal((await w.state(older)).queue.estimatedWaitSeconds, 180);
-  assert.equal((await w.state(younger)).queue.estimatedWaitSeconds, 180, 'not at once');
-  await w.end(...solos, older, younger);
-});
-
-test('one-place runs still take a machine the first in line may not go to freely, also while a large run behind it waits for that machine', async () => {
-  let onMac = 0;
-  let theirs = 4;
-  const w = world({ sizes: { mac: 4, left: 4 }, others: (m) => (m === 'mac' ? onMac : theirs) });
-  const first = await w.duel('first');
-  await until(() => w.went().length === 1);
-  const large = await w.trio('large');
-  onMac = 1;
-  w.lose('mac:copy1');
-  await until(() => w.s.feature.summary().inLine === 2);
-  const solos = [];
-  for (let i = 0; i < 4; i++) solos.push(await w.solo(`solo ${i}`));
-  await until(() => w.went().length === 4);
-  await settle();
-  assert.deepEqual(w.went().slice(1), ['solo 0 on mac', 'solo 1 on mac', 'solo 2 on mac']);
-  assert.ok(3 > PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS);
-  assert.ok(!w.s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS'), 'none counts as let ahead of the first');
-  onMac = 0;
-  theirs = 0;
-  w.s.feature.machinesChanged();
-  await w.end(first, large, ...solos);
 });

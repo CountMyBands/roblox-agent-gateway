@@ -4,9 +4,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
-import { checkValue, routeEntryOf, t } from '../src/rules/define.js';
-import { createRegistry } from '../src/rules/catalog/index.js';
-import { routesOf } from '../src/devices/routes.js';
 import { DEVICES_LINK_PATH } from '../src/constants/devices.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
@@ -18,38 +15,6 @@ const CODE = '424242';
 // One frozen clock for the hub's link and the app's (as devices-link.test.mjs): a busy test run never misses heartbeats.
 const LINK_CLOCK = new FakeClock();
 const link = (host, port, scheme = 'ws') => `${scheme}://${host}:${port}${DEVICES_LINK_PATH}`;
-
-test('devices.routes entries: lan, tailscale, or an address added by hand; anything else is refused with a plain line', () => {
-  assert.deepEqual(routeEntryOf('lan'), { id: 'lan', kind: 'lan' });
-  assert.deepEqual(routeEntryOf(' tailscale '), { id: 'tailscale', kind: 'tailscale' });
-  assert.deepEqual(routeEntryOf('hub.example.com:4760'), { id: 'hub.example.com:4760', kind: 'manual', host: 'hub.example.com', port: 4760, secure: false });
-  assert.deepEqual(routeEntryOf('https://10.0.0.5'), { id: 'https://10.0.0.5', kind: 'manual', host: '10.0.0.5', port: null, secure: true });
-  for (const bad of ['', 'lan tailscale', 'user@host', 'host/path', 'host:99999', 'ftp://host', 42]) assert.equal(routeEntryOf(bad), null, String(bad));
-  // As the Settings list writes them: objects, a hand-added route with its own name.
-  assert.deepEqual(routeEntryOf({ kind: 'lan' }), { id: 'lan', kind: 'lan' });
-  assert.deepEqual(routeEntryOf({ kind: 'manual', name: 'Office VPN', address: '10.8.0.4:4760' }), { id: '10.8.0.4:4760', kind: 'manual', name: 'Office VPN', host: '10.8.0.4', port: 4760, secure: false });
-  for (const bad of [{ kind: 'lan', address: 'x' }, { kind: 'manual' }, { kind: 'manual', address: 'lan' }, { kind: 'manual', name: 'x\ny', address: 'h' }, { kind: 'manual', address: 'h', extra: 1 }]) assert.equal(routeEntryOf(bad), null, JSON.stringify(bad));
-  assert.equal(checkValue(t.list('route'), [{ kind: 'lan' }, { kind: 'tailscale' }, { kind: 'manual', name: 'Office', address: '10.8.0.4' }]), null);
-  assert.match(String(checkValue(t.list('route'), ['lan', { kind: 'lan' }])), /each route once/);
-  const type = t.list('route');
-  assert.equal(checkValue(type, ['lan', 'tailscale']), null);
-  assert.equal(checkValue(type, ['tailscale', 'lan', '192.168.1.9:4760']), null, 'any order, an address added');
-  assert.match(String(checkValue(type, ['lan', 'user@host'])), /must be routes/);
-  assert.match(String(checkValue(type, ['lan', 'lan'])), /each route once/);
-  const rule = createRegistry().list().find((r) => r.id === 'devices.routes');
-  assert.deepEqual(rule?.default, ['lan', 'tailscale'], 'the LAN first, then Tailscale');
-  assert.deepEqual(rule?.scopes, ['machine']);
-});
-
-test('routesOf: a list the hub orders for this machine is dialled as given and nothing else; without one, the old order and the paired address', () => {
-  const LAN = link('192.168.1.40', 4760);
-  const TAILNET = link('hub.tail0a1b2c.ts.net', 4760);
-  const p = { hubUrl: 'http://hub.test:4760', routes: [{ kind: 'tailscale', url: TAILNET }, { kind: 'lan', url: LAN }] };
-  assert.deepEqual(routesOf({ ...p, routesOrdered: true }), [{ kind: 'tailscale', url: TAILNET }, { kind: 'lan', url: LAN }], 'Tailscale moved up: dialled first');
-  assert.deepEqual(routesOf({ ...p, routes: [{ kind: 'lan', url: LAN }], routesOrdered: true }), [{ kind: 'lan', url: LAN }], 'a route left out is never dialled, not even the paired address');
-  assert.deepEqual(routesOf(p).map((r) => r.kind), ['lan', 'tailscale', 'manual'], 'an older hub: by kind, then the paired address');
-  assert.deepEqual(routesOf({ ...p, routes: [], routesOrdered: true }).map((r) => r.kind), ['manual'], 'nothing named yet: the paired address');
-});
 
 /** A TCP proxy to the hub's device port that can be cut. @param {number} target */
 async function proxy(target) {

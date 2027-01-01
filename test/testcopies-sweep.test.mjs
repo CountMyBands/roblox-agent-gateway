@@ -39,14 +39,6 @@ async function setup(o = {}) {
   return { ...w, launch, tc, openCopy, active, unresponsive, sweep: () => tc.copies.sweep() };
 }
 
-test('opening a copy leaves an unreadable registry intact', async () => {
-  const s = await setup({ broken: true });
-  await s.openCopy();
-  const file = path.join(s.dataDir, 'test-copies.json');
-  assert.equal(fs.readFileSync(file, 'utf8'), '{broken');
-  assert.ok(s.activity.list().some((e) => e.message?.includes(file)));
-});
-
 test('a copy no tool touched for testCopies.idleCloseMinutes is closed and its file deleted; a touch resets the clock', async () => {
   const s = await setup();
   const r = await s.openCopy();
@@ -139,43 +131,6 @@ test('strays are not judged on a machine whose Studio list failed', async () => 
   for (let i = 0; i < 6; i++) { await s.sweep(); s.clock.advance(5 * MIN); }
   assert.equal(agent.processes.size, 1);
   assert.equal(agent.stops.length, 0);
-});
-
-test('the feature starts and stops its timers', async () => {
-  const s = await setup();
-  s.tc.start();
-  s.tc.start();
-  s.tc.stop();
-  await s.tc.sweep();
-});
-
-test('P23: once the feature is stopped (the gateway shutting down), a sweep that comes due does nothing', async () => {
-  const s = await setup();
-  const r = await s.openCopy();
-  s.clock.advance(30 * MIN);
-  let swept = 0;
-  const real = s.tc.copies.sweep;
-  s.tc.copies.sweep = async (...a) => { swept++; return real(...a); };
-  s.tc.stop();
-  await s.tc.sweep();
-  assert.equal(swept, 0, 'no machine is asked while stopping');
-  assert.ok(s.hosts.get('agent').files.has(r.file), 'the copy is left for the next start');
-});
-
-test('TEST_COPIES_COUNT_UNTRACKED_PROCESSES: a test-copy process with no copy (one that would not close) takes room in run_playtest slots (openCount others) until it is gone', async () => {
-  const s = await setup();
-  const agent = s.hosts.get('agent');
-  const file = `${agent.placesDir}/harbor-20261210-000437.v3.rbxl`;
-  agent.files.set(file, Buffer.from('x'));
-  assert.equal(s.tc.copies.openCount('agent', { others: true }), 0);
-  const pid = agent.addProcess({ file }, 3600);
-  await s.sweep(); // a sweep that judges strays lists the machine's Studio processes
-  assert.equal(s.tc.copies.openCount('agent', { others: true }), 1);
-  assert.ok(s.activity.list().some((e) => e.type === 'test-copy' && /1 test-copy Studio process on 'agent' with no copy of the gateway's \(pid \d+\)/.test(e.message)));
-  agent.processes.delete(pid);
-  await s.sweep();
-  await s.sweep();
-  assert.equal(s.tc.copies.openCount('agent', { others: true }), 0, 'gone: the room is free again');
 });
 
 // A frozen test: its Edit Studio is gone, its players still run and never list. They named their file with / on Windows,

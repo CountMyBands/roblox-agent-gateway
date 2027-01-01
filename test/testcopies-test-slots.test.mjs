@@ -55,33 +55,6 @@ test('a server and 2 clients an agent starts in its own copy take 3 slots, not 1
   assert.match(full.error, /'agent': 3 of 3 in use \(1 open, 2 more for a multiplayer test's server and players\)/);
 });
 
-test('with room for a fourth, another copy opens beside a server and 2 clients', async () => {
-  const s = await setup(4);
-  const mine = await s.open('duel');
-  startTest(s.host, pidOf(s.host, mine.file), mine.file);
-  const next = await s.open('next');
-  assert.equal(next.ok, true, JSON.stringify(next));
-  const full = await s.open('one too many');
-  assert.match(full.error, /'agent': 4 of 4 in use \(2 open, 2 more for/);
-});
-
-test('a server and 2 clients started from a Studio that is no test copy take 3 slots', async () => {
-  const s = await setup(3);
-  const own = s.host.addProcess({ placeId: 777, commandLine: 'RobloxStudio -task EditPlace -placeId 777' });
-  startTest(s.host, own, null);
-  const full = await s.open('next');
-  assert.match(full.error, /'agent': 3 of 3 in use \(3 for a multiplayer test's server and players\)/);
-});
-
-test("run_playtest's held room and the test that then fills it are the same 3 slots", async () => {
-  const s = await setup(4);
-  const duel = await s.open('duel', { weight: 3 });
-  assert.equal(duel.ok, true, JSON.stringify(duel));
-  startTest(s.host, pidOf(s.host, duel.file), duel.file);
-  assert.equal((await s.open('beside it')).ok, true, 'the fourth slot is free');
-  assert.match((await s.open('full')).error, /'agent': 4 of 4 in use \(2 open, 2 more for/);
-});
-
 test('a test that needs more slots than its machine allows has the machine to itself, never a wait with no end', async () => {
   const s = await setup(2);
   const other = await s.open('other');

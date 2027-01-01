@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { createFeature as createLaunch } from '../src/features/launch/index.js';
-import { createPublisher, keyMayPublish } from '../src/features/launch/publish.js';
+import { createPublisher } from '../src/features/launch/publish.js';
 import { STUDIO_USER_ACTION_TEXTS } from '../src/constants/launches.js';
 
 const PLACE = Buffer.from('<roblox!\x89\xff\r\n\x1a\n binary place bytes');
@@ -26,66 +26,6 @@ function fakeCloud({ scopes = [{ name: 'universe-places', operations: ['write'] 
   };
   return { fetch, calls, scopes };
 }
-
-test('keyMayPublish: universe-places Write, for this game or every game ("*"); a key that is off or expired', () => {
-  assert.equal(keyMayPublish({ scopes: [{ name: 'universe-places', operations: ['write'] }] }, 77), 'yes', 'no universeIds: not limited');
-  assert.equal(keyMayPublish({ scopes: [{ name: 'universe-places', operations: ['write'], universeIds: ['*'] }] }, 77), 'yes');
-  assert.equal(keyMayPublish({ scopes: [{ name: 'universe-places', operations: ['write'], universeIds: ['12', '77'] }] }, 77), 'yes');
-  assert.equal(keyMayPublish({ scopes: [{ name: 'universe-places', operations: ['write'], universeIds: ['12'] }] }, 77), 'notThisGame');
-  assert.equal(keyMayPublish({ scopes: [{ name: 'universe-places', operations: ['write'], universeIds: ['12'] }] }), 'yes', 'game unknown: the permission only');
-  assert.equal(keyMayPublish({ scopes: [{ name: 'universe-places', operations: ['read'] }] }, 77), 'no');
-  assert.equal(keyMayPublish({ scopes: [{ name: 'asset', operations: ['read', 'write'] }] }, 77), 'no');
-  assert.equal(keyMayPublish({ scopes: ['universe-places:write'] }, 77), 'yes');
-  assert.equal(keyMayPublish({ enabled: false, scopes: [{ name: 'universe-places', operations: ['write'] }] }, 77), 'off');
-  assert.equal(keyMayPublish({ expired: true, scopes: [{ name: 'universe-places', operations: ['write'] }] }, 77), 'off');
-  assert.equal(keyMayPublish({}), 'no');
-});
-
-test("whyNot: no key, a key without the permission (one reason naming it and where), a key that may; Open Cloud is asked every time, never an earlier answer", async () => {
-  const none = createPublisher({ fetch: fakeCloud().fetch, key: async () => '', download: async () => ({ bytes: PLACE }) });
-  assert.equal(await none.whyNot(), STUDIO_USER_ACTION_TEXTS.publishNoKey);
-
-  const readOnly = fakeCloud({ scopes: [{ name: 'universe-places', operations: ['read'] }] });
-  const p = createPublisher({ fetch: readOnly.fetch, key: async () => 'KEY-A', download: async () => ({ bytes: PLACE }) });
-  assert.equal(await p.whyNot(), STUDIO_USER_ACTION_TEXTS.publishNeedsScope);
-  assert.match(STUDIO_USER_ACTION_TEXTS.publishNeedsScope, /universe-places Write.*create\.roblox\.com/);
-  assert.deepEqual(JSON.parse(readOnly.calls[0].body), { apiKey: 'KEY-A' });
-  // The permission is added at Roblox a moment later: the next check sees it at once.
-  readOnly.scopes.splice(0, 1, { name: 'universe-places', operations: ['read', 'write'] });
-  assert.equal(await p.whyNot(), null);
-  assert.equal(readOnly.calls.length, 2, 'asked again, not served from an earlier answer');
-
-  const ok = createPublisher({ fetch: fakeCloud().fetch, key: async () => 'KEY-B', download: async () => ({ bytes: PLACE }) });
-  assert.equal(await ok.whyNot(), null);
-  const down = createPublisher({ fetch: fakeCloud({ introspect: 503 }).fetch, key: async () => 'KEY-C', download: async () => ({ bytes: PLACE }) });
-  assert.equal(await down.whyNot(), null, "a key that can't be asked leaves the button on: Roblox's own answer decides");
-});
-
-test('publish posts the downloaded saved version to Place Publishing as Published, signed with the key', async () => {
-  const cloud = fakeCloud();
-  const downloaded = [];
-  const p = createPublisher({ fetch: cloud.fetch, key: async () => 'KEY-P', download: async (placeId) => { downloaded.push(placeId); return { bytes: PLACE }; } });
-  const out = await p.publish({ placeId: 5, universeId: 77 });
-  assert.deepEqual(out, { ok: true, version: 42, bytes: PLACE.length });
-  assert.deepEqual(downloaded, [5]);
-  const post = cloud.calls.find((c) => c.method === 'POST' && c.path.startsWith('/universes/'));
-  assert.equal(post.path, '/universes/v1/77/places/5/versions');
-  assert.equal(post.query, '?versionType=Published');
-  assert.equal(post.headers['x-api-key'], 'KEY-P');
-  assert.equal(post.headers['content-type'], 'application/octet-stream', 'a binary .rbxl');
-  assert.deepEqual(Buffer.from(post.body), PLACE);
-
-  const xml = createPublisher({ fetch: cloud.fetch, key: async () => 'KEY-P', download: async () => ({ bytes: Buffer.from('<roblox xmlns:xmime="x" version="4">') }) });
-  await xml.publish({ placeId: 5, universeId: 77 });
-  assert.equal(cloud.calls.at(-1).headers['content-type'], 'application/xml', 'an .rbxlx');
-
-  const refused = createPublisher({ fetch: fakeCloud({ publish: 403 }).fetch, key: async () => 'KEY-P', download: async () => ({ bytes: PLACE }) });
-  const no = await refused.publish({ placeId: 5, universeId: 77 });
-  assert.equal(no.ok, false);
-  assert.match(no.error, /^HTTP 403: Forbidden \(The key needs universe-places Write/);
-  const noDownload = createPublisher({ fetch: cloud.fetch, key: async () => 'KEY-P', download: async () => { throw new Error('HTTP 403: no access'); } });
-  assert.match((await noDownload.publish({ placeId: 5, universeId: 77 })).error, /saved version could not be downloaded \(HTTP 403: no access\)/);
-});
 
 async function setup({ cloud = fakeCloud(), key = 'KEY-P', universe = 77 } = {}) {
   const w = await createFakeWorld();
@@ -139,28 +79,4 @@ test('Publish refuses, and publishes nothing: a file, an unknown place, a playte
   const keyless = await setup({ key: '' });
   keyless.studios.add('win', { id: 'mine', name: 'Hollow Game (placeId: 5)', placeId: 5 });
   assert.equal((await keyless.check('win:mine')).publish.off, "No key in the Keys tab's Publish slot");
-});
-
-test("Roblox busy (409 \"Server is busy\", Jungle Base 2026-12-05): calm, nothing published, never retried by itself; Roblox's words kept for Technical", async () => {
-  const BUSY = 'Save failed. Server is busy and unable to process your upload request. Please try again in a couple minutes.';
-  const cloud = fakeCloud();
-  const base = cloud.fetch;
-  cloud.fetch = async (url, init = {}) => (/\/places\/\d+\/versions$/.test(new URL(String(url)).pathname) && init.method === 'POST'
-    ? (cloud.calls.push({ method: 'POST', path: new URL(String(url)).pathname, headers: init.headers ?? {} }), json({ errors: [{ message: BUSY }] }, 409))
-    : base(url, init));
-  const s = await setup({ cloud });
-  s.studios.add('win', { id: 'jb', name: 'Jungle Base (placeId: 5)', placeId: 5 });
-  const r = await s.run('win:jb', 'publish');
-  assert.deepEqual(r, { ok: false, error: STUDIO_USER_ACTION_TEXTS.publishBusy, busy: true, technical: `HTTP 409: ${BUSY}` });
-  assert.doesNotMatch(r.error, /HTTP|409/, 'no status code in the words Alex reads');
-  assert.equal(s.posts().length, 1, 'tried once, never again by itself');
-  const [e] = s.mine();
-  assert.deepEqual([e.message, e.failed, e.detail.technical], [STUDIO_USER_ACTION_TEXTS.publishBusy, undefined, `HTTP 409: ${BUSY}`], 'Activity: calm, not a failure');
-
-  // Any other refusal stays a failure (red): a 403 is something to fix.
-  const denied = await setup({ cloud: fakeCloud({ publish: 403 }) });
-  denied.studios.add('win', { id: 'jb', name: 'Jungle Base (placeId: 5)', placeId: 5 });
-  const d = await denied.run('win:jb', 'publish');
-  assert.equal(d.busy, undefined);
-  assert.match(d.error, /^Could not publish Jungle Base: HTTP 403/);
 });

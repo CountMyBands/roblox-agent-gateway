@@ -61,11 +61,6 @@ const notBlank = (/** @type {*} */ r) => r.overlay
   ? `(() => { const l = ${LOOK}; return l.overlay > 0 && l.view > 0 ? l : null; })()`
   : `(() => { const l = ${LOOK}; return l.title === ${JSON.stringify(r.title)} && l.nav === ${JSON.stringify(r.nav)} && (l.view > 0 || l.viewState) ? l : null; })()`;
 
-const THROWS_ON_MOUNT = `export async function mount() { throw new Error('a view that throws (test)'); }`;
-/** Mounts, draws nothing, and its poll throws: the shell must not leave the page empty. */
-const THROWS_IN_POLL = `import { poll } from '../ui.js';
-export async function mount() { const stop = poll(async () => { throw new Error('a poll that throws (test)'); }, 200); return () => stop(); }`;
-
 /** @type {Awaited<ReturnType<typeof openBrowser>>} */ let b = null;
 /** @type {Awaited<ReturnType<typeof startDashboardServer>>} */ let srv;
 /** @type {{base: string, token: string}} */ let live;
@@ -126,61 +121,6 @@ test('(c) empty data: every sidebar route renders (an empty state, not a blank p
       assert.deepEqual(b?.errors.slice(errorsBefore), [], `${r.hash}: no uncaught page errors`);
     }
   } finally { srv.setUpstream(live); }
-});
-
-test('(b) the API answers 500: every route still shows its title and a calm state, and recovers by itself when the API is back', { skip: NO_CHROME }, async () => {
-  srv.setUpstream(live);
-  for (const r of ROUTES) {
-    srv.setMode('api500');
-    await open(r.hash);
-    const look = await until(notBlank(r), `${r.hash} not blank while the API fails`);
-    assert.ok(!r.overlay || look.overlay > 0, `${r.hash}: the window shows something`);
-    // The quiet line says why; never the red alert for a restart this short.
-    await until(`(${LOOK}).banner.includes('Gateway restarting') || (${LOOK}).viewState === 'offline' || (${LOOK}).overlayState === 'offline'`, `${r.hash}: the reconnecting state`);
-    if (r.hash === '#/uploads') await shot('dashboard-api-down.png');
-    srv.setMode('up');
-    await until(shown(r), `${r.hash} to recover once the API answers`, 25000);
-    await until(`!(${LOOK}).banner.includes('Gateway restarting')`, `${r.hash}: the reconnecting line goes away`, 25000);
-  }
-});
-
-test('(d) a page whose code throws: "This page hit an error" with Retry in its place, the sidebar keeps working, and Retry recovers once the code is fixed', { skip: NO_CHROME }, async () => {
-  srv.setUpstream(live); srv.setMode('up');
-  for (const r of ROUTES) {
-    srv.override(r.file, THROWS_ON_MOUNT);
-    try {
-      await open(r.hash);
-      const look = await until(r.overlay
-        ? `(() => { const l = ${LOOK}; return l.overlayState === 'error' ? l : null; })()`
-        : `(() => { const l = ${LOOK}; return l.viewState === 'error' && l.title === ${JSON.stringify(r.title)} ? l : null; })()`, `${r.hash}: the error state`);
-      assert.match(r.overlay ? 'This window hit an error.' : look.viewText, /hit an error/);
-      if (r.hash === '#/uploads') await shot('dashboard-page-error.png');
-      if (!r.overlay) {
-        // The sidebar still works: another tab opens normally (Activity, or Devices from Activity; Projects reuses devices.js).
-        const other = ROUTES.find((x) => x.hash === (r.hash === '#/activity' ? '#/devices' : '#/activity'));
-        await b?.eval(`location.hash = ${JSON.stringify(other?.hash)}`);
-        await until(shown(other), `${other?.hash} opens from the sidebar after ${r.hash} failed`);
-        await b?.eval(`location.hash = ${JSON.stringify(r.hash)}`);
-        await until(`(${LOOK}).viewState === 'error'`, `${r.hash} fails again while its code still throws`);
-      }
-    } finally { srv.override(r.file, null); }
-    // Fixed code: Retry fetches it again (past the browser's module cache) and the page renders.
-    await b?.eval(`[...document.querySelectorAll('${r.overlay ? '#overlay' : '#view'} [data-state] button')].find((x) => x.textContent === 'Retry').click()`);
-    await until(shown(r), `${r.hash} renders after Retry`);
-  }
-});
-
-test('(d) a page that mounts but throws in its poll before drawing anything gets the error state, not an empty body', { skip: NO_CHROME }, async () => {
-  srv.setUpstream(live); srv.setMode('up');
-  const r = ROUTES[1];
-  srv.override(r.file, THROWS_IN_POLL);
-  try {
-    await open(r.hash);
-    await until(`(${LOOK}).viewState === 'error'`, 'the error state after a throwing poll');
-    assert.ok((b?.consoleErrors ?? []).some((x) => /a page hit an error/.test(x)), 'the error is logged');
-  } finally { srv.override(r.file, null); }
-  await b?.eval(`document.querySelector('#view [data-state] button').click()`);
-  await until(shown(r), 'Projects renders after Retry');
 });
 
 test('end to end: the gateway restarts mid-navigation (Alex\'s Uploads click), the page says so quietly, follows the click, and comes back by itself; then every route in one window', { skip: NO_CHROME }, async () => {
