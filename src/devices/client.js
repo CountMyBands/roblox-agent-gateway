@@ -505,12 +505,18 @@ export function createDeviceClient({
     return {};
   }
 
-  // Probed now, and every dial waits for its answer (the probe's own timeout, MACHINES_FORM_FACTOR_PROBE_TIMEOUT_MS),
-  // so the first hello already says it: the hub reads it only from a hello, and a hello sent before the probe answered
-  // left Devices without the machine's type until its next reconnect.
+  // Probed now, and nothing waits for it: it is only Devices' icon, and a probe that hangs once held every connection
+  // (and the app's quit) up. A hello says it when it is known; an answer that comes later goes over the link by itself.
   /** @type {string|null} */
   let myFormFactor = null;
-  const formFactorProbed = formFactor().then((v) => { myFormFactor = v ?? null; }, () => {});
+  /** What the hub on this link was told (its hello, or a form-factor message). @type {string|null} */
+  let toldFormFactor = null;
+  function tellFormFactor() {
+    if (!sendNow || !myFormFactor || toldFormFactor === myFormFactor) return;
+    toldFormFactor = myFormFactor;
+    sendNow({ type: 'form-factor', formFactor: myFormFactor });
+  }
+  formFactor().then((v) => { myFormFactor = v ?? null; tellFormFactor(); }, () => {});
 
   /** What this machine is, for list_devices (DEVICES_SHARE_SYSTEM_INFO). */
   function systemInfo() {
@@ -696,8 +702,7 @@ export function createDeviceClient({
    * @returns {Promise<{welcomed: boolean, rejected: string|null, rejectedBy?: string|null, switched: boolean, reason: string, error?: string|null, lasted: number}>}
    */
   async function dial(route, p) {
-    await formFactorProbed;
-    // Stopped while this waited: stop() found no socket to close, and would wait for ever for one opened now.
+    // Stopped as it was told 'connecting': stop() found no socket to close, and would wait for ever for one opened now.
     if (stopped) return NOT_DIALLED;
     if (!tlsFor(route.url, p)) {
       // The hub takes only TLS on the LAN, and TLS needs the pin: with none, this route is skipped, never dialled plain.
@@ -768,9 +773,10 @@ export function createDeviceClient({
       });
       ws.on('open', () => {
         openedAt = now();
+        toldFormFactor = myFormFactor;
         send({
           type: 'hello', protocol: DEVICES_PROTOCOL_VERSION, machine: p.machine, route: route.kind, routeUrl: route.url, hostname, os: platform,
-          // formFactor: laptop or desktop from its hardware (machines/formFactor.js), for Devices' icon; absent when the probe couldn't tell.
+          // formFactor: laptop or desktop from its hardware (machines/formFactor.js), for Devices' icon; absent while the probe has no answer (tellFormFactor sends it then).
           client: { version, platform, arch: process.arch, ...(myFormFactor ? { formFactor: myFormFactor } : {}) }, capabilities: Object.keys(METHODS),
           ...(agentMcpUrl ? { agentMcp: agentMcpUrl } : {}),
           // Whether this pairing holds the hub's pin (yes/no only): without one the LAN is skipped (DEVICES_LINK_TLS).
@@ -792,6 +798,7 @@ export function createDeviceClient({
             // Tunnels ride this connection now (the hub asks for each again on it).
             tunnels.attach(send, () => ws.bufferedAmount);
             flushAppErrors();
+            tellFormFactor();
             hubTakesAgents = m.agents === true;
             hubSaysWhen = m.updateWait === true;
             askTestsEnded();

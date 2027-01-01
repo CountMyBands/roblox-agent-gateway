@@ -658,7 +658,7 @@ test('the app keeps the id the hub welcomes it with: after a rename its next hel
   }
 });
 
-test("the first hello says the machine's type even when the probe answers after the app started (it waits for the probe, not a reconnect)", async () => {
+test("an app connects while its laptop-or-desktop probe has no answer yet, and the hub hears the answer without a reconnect", async () => {
   const { gw, api } = await hub();
   /** @type {(v: string|null) => void} */
   let answer = () => {};
@@ -667,12 +667,12 @@ test("the first hello says the machine's type even when the probe answers after 
   try {
     const paired = await d.client.pair({ hubUrl: gw.devices.base, code: CODE });
     d.client.start();
-    // The probe hasn't answered: the app doesn't dial yet, so it never sends a hello without the type.
-    await new Promise((resolve) => setTimeout(resolve, SHORT_DIAL_MS));
-    assert.notEqual(gw.backends.get(paired.machine)?.state, 'connected');
-    answer('laptop');
     await waitFor(() => gw.backends.get(paired.machine)?.state === 'connected', 15000, 'the machine to come up');
-    assert.equal(gw.devices.describe(paired.machine).client.formFactor, 'laptop');
+    const { connectedAt, client } = gw.devices.describe(paired.machine);
+    assert.equal(client.formFactor, undefined, 'the probe still runs');
+    answer('laptop');
+    await waitFor(() => gw.devices.describe(paired.machine)?.client.formFactor === 'laptop', 15000, 'the hub to hear the type');
+    assert.equal(gw.devices.describe(paired.machine).connectedAt, connectedAt, 'on the same link');
     const shown = (await api('GET', '/devices-map')).body?.machines?.find((m) => m.id === paired.machine);
     assert.equal(shown?.formFactorReported, 'laptop', JSON.stringify(shown));
   } finally {
