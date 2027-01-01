@@ -121,7 +121,7 @@ test('powers count only on the machines given, and never where a person switched
   const { g, local, given } = await world(t);
   const fixer = await given(['look', 'settings'], ['win']);
   assert.match((await fixer.call('machine_check', { machine: 'agent' })).text, /only on: win/);
-  assert.match((await fixer.call('settings_update', { rule: 'tools.disabled', value: ['x'] })).text, /only on: win/, 'a setting for every machine needs every machine');
+  assert.match((await fixer.call('settings_update', { rule: 'studio.launch.gapMs', value: 20000 })).text, /only on: win/, 'a setting for every machine needs every machine');
   assert.equal((await fixer.call('settings_update', { rule: 'testCopies.maxPerMachine', machine: 'win', value: 2 })).error, false);
   await g.api('POST', '/settings', { rule: 'machines.agentsMayFix', scope: 'machine', target: 'win', value: false });
   const before = local.asked.length;
@@ -138,7 +138,7 @@ test('Settings changes safety rails, but never uploads, permissions, the hub or 
   assert.equal(g.gw.rules.get('machines.mode', { machine: 'agent' }), 'off');
   assert.equal((await fixer.call('settings_revert', { change_id: changed.data.change.id })).error, false);
   assert.deepEqual((await agents()).done.map((d) => d.what), ['Mode: back to the value every machine has', 'Mode: "off"']);
-  for (const [rule, args] of [['devices.canChangeSettings', { machine: 'agent', value: true }], ['machines.agentsMayFix', { machine: 'agent', value: false }], ['uploads.autoUpload.images', { value: true }], ['screening.enabled', { value: false }], ['machines.hub', { value: 'agent' }], ['playtests.placesAgentsCantPlaytest', { value: [] }]]) {
+  for (const [rule, args] of [['devices.canChangeSettings', { machine: 'agent', value: true }], ['machines.agentsMayFix', { machine: 'agent', value: false }], ['uploads.autoUpload.images', { value: true }], ['screening.enabled', { value: false }], ['machines.hub', { value: 'agent' }], ['network.port', { value: 5999 }], ['devices.port', { value: 5999 }], ['devices.allowLan', { value: false }], ['tools.disabled', { value: ['settings_revert'] }], ['playtests.placesAgentsCantPlaytest', { value: [] }]]) {
     assert.match((await fixer.call('settings_update', { rule, ...args })).text, /only the user/, rule);
   }
   const listed = Object.fromEntries((await fixer.call('settings_list')).data.settings.map((s) => [s.id, s.agentsMayChange]));

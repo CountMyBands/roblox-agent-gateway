@@ -383,7 +383,7 @@ Most agents can't look inside a machine or change a protected setting. One whose
 |---|---|
 | Look | `machine_check`: memory, the biggest programs, each Studio, StudioMCP and Blender, disks, the end of the app's log |
 | Fix | `machine_fix`: end a stuck program (`MACHINES_REPAIR_MAY_END`), restart the gateway app |
-| Settings | `settings_update` and `settings_revert` for safety rails too, except `TOOLS_ACCESS_SETTINGS_NEVER` (uploads, screening, permissions, the hub, places agents keep out of) |
+| Settings | `settings_update` and `settings_revert` for safety rails too, except `TOOLS_ACCESS_SETTINGS_NEVER` (uploads, screening, permissions, ports and how devices connect, tools turned off, the hub, places agents keep out of) |
 | Commands | `machine_command`: anything, in PowerShell or sh, as the person signed in |
 | Restart PC | `machine_restart`, Windows only |
 

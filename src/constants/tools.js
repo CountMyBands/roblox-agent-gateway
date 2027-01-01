@@ -614,13 +614,15 @@ export const TOOLS_ACCESS_POWERS = Object.freeze({
  * The settings no agent changes, whatever it was given: those whose id starts with one of these.
  *
  * Why: the rest can be put back with Undo. These decide who may do what (permissions, this access itself, the hub), what
- * reaches Roblox under the user's account and money (uploads, screening), and which of the user's places agents keep out of.
+ * reaches Roblox under the user's account and money (uploads, screening), and which tools and places the user keeps from
+ * agents. A wrong port, a closed network or a tool turned off can also cut off every agent and paired app,
+ * the one that changed it too, which then can't put it back.
  * v2: none: new in v3
  * Learned from: the user, 2026-12-07: a safety rail is changed "never by an agent"; 2026-12-31: an agent given Settings may, these excepted
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: settings_update, settings_revert, settings_list
  */
-export const TOOLS_ACCESS_SETTINGS_NEVER = Object.freeze(['devices.can', 'machines.agentsMayFix', 'machines.hub', 'uploads.', 'screening.', 'studio.launch.placesAgentsCantOpen', 'playtests.placesAgentsCantPlaytest']);
+export const TOOLS_ACCESS_SETTINGS_NEVER = Object.freeze(['devices.can', 'devices.port', 'devices.allowLan', 'network.port', 'tools.disabled', 'machines.agentsMayFix', 'machines.hub', 'uploads.', 'screening.', 'studio.launch.placesAgentsCantOpen', 'playtests.placesAgentsCantPlaytest']);
 
 /**
  * How long a name people know an agent by may be (characters).
