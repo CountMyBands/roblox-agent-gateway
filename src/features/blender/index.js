@@ -341,7 +341,7 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
       handler: (args, callCtx) => open(args ?? {}, callCtx ?? {}),
     }, {
       name: 'use_blender',
-      description: `Run one step of Python in a Blender you opened with open_blender. bpy and what earlier steps defined are there; set result to what you want back, and print works too. Files written into OUT (a full path) come back to the hub. picture: true adds a picture: a quick shaded render through the scene's camera (or from a corner that sees everything), and with on_screen the whole Blender window. Without code it waits for a step that still runs. close: true closes it after the step.`,
+      description: `Run one step of Python in a Blender you opened with open_blender. bpy and what earlier steps defined are there; set result to what you want back, and print works too. Files written into OUT (a full path) come back to the PC you run on. picture: true adds a picture: a quick shaded render through the scene's camera (or from a corner that sees everything), and with on_screen the whole Blender window. Without code it waits for a step that still runs. close: true closes it after the step.`,
       inputSchema: {
         type: 'object',
         properties: {
