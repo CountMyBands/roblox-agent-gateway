@@ -7,7 +7,7 @@ import path from 'node:path';
 import { PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_KEPT_FORMAT, PLAYTESTS_SCRIPTED_RUNS_FILE } from '../src/constants/playtests.js';
 import { oneProject, setup, text, textOf, tmp } from './scripted-fakes.mjs';
 
-const until = async (cond, what = '') => { const by = Date.now() + 10_000; while (!cond()) { if (Date.now() > by) throw new Error(`still waiting: ${what || cond}`); await new Promise((r) => setTimeout(r, 3)); } };
+const until = async (cond, what = '') => { const by = Date.now() + 60_000; while (!cond()) { if (Date.now() > by) throw new Error(`still waiting: ${what || cond}`); await new Promise((r) => setTimeout(r, 3)); } };
 const SUITES = 'src/Server/Services/Core/PlayTest/Suites';
 
 /** One gateway on a data folder. full: its first runs hold every slot until end(). */

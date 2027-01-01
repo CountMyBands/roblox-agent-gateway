@@ -223,6 +223,13 @@ test("a copy syncs the export by its id like any project's; its plugin is told o
   assert.equal(w.studios.scripts.at(-1).port, w.running().at(-1).port, "through the export's own port");
   assert.ok(!(await ids('home', { placeId: 0 })).includes('run_1'), 'and not once it is over');
   assert.equal(w.feature.leases.holderOf('run_1'), null);
+  // A copy of a place file has no place: it syncs as the run's marker, and only when the run serves its code for that.
+  assert.equal((await w.feature.copySync('run_1', 'home:copy', MARKER, 30)).refused, true);
+  await served.close();
+  const ofFile = w.open({ placeIds: [MARKER] });
+  const done = await ofFile.use();
+  assert.equal((await w.feature.copySync('run_1', 'home:copy', MARKER, 30)).ok, true);
+  await done();
   await release();
   await served.close();
   assert.ok(!w.feature.leases.list().some((e) => e.project === 'run_1'), 'nothing of it is kept');

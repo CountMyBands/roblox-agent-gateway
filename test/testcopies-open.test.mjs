@@ -234,6 +234,38 @@ test("codeFrom: a run's frozen code is synced into the copy instead of the proje
   await s.close(failed.opened.target_studio_id);
 });
 
+test("runPlace: a run's place file is opened as the project's test copy, synced as the id its code is served for, saves no Studio and is kept on the machine", async () => {
+  /** @type {*[]} */
+  const synced = [];
+  const s = await setup({ deps: { copySync: async (/** @type {*[]} */ ...a) => { synced.push(a.slice(0, 3)); return { ok: true, method: 'once' }; } } });
+  s.studios.add('win', { id: 'main', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
+  // A name that says nothing of the project: the run said whose it is.
+  const file = path.join(s.dataDir, 'Obby Reference Map.rbxl');
+  fs.writeFileSync(file, 'core place');
+  const runPlace = { file, from: 'C:\\places\\Obby Reference Map.rbxl', syncAs: 987654 };
+  const made = await s.tc.copies.open({ project: 'harbor', purpose: 'x' }, { codeFrom: { id: 'run_1', ready: async () => {} }, runPlace });
+  assert.equal(made.ok, true, JSON.stringify(made));
+  assert.deepEqual(synced, [['run_1', made.opened.target_studio_id, 987654]]);
+  assert.deepEqual([made.kind, made.project.name, made.snapshot.file, made.hub_save], [undefined, 'Hollow Game', runPlace.from, undefined]);
+  assert.match(made.file, /hollow-game-\d{8}-\d{6}\.v3\.rbxl$/);
+  assert.deepEqual(s.studios.saved, []);
+  assert.equal(s.roblox.calls.length, 0, 'nothing downloaded');
+  const host = s.hosts.get('agent');
+  assert.deepEqual([...host.kept.keys()], [createHash('sha256').update('core place').digest('hex')]);
+  await s.close(made.opened.target_studio_id);
+
+  // A published place is not kept: every save of it is another file.
+  host.kept.clear();
+  const published = await s.open({ project: 'harbor' });
+  assert.equal(host.kept.size, 0);
+  await s.close(published.opened.target_studio_id);
+
+  // The user's list holds for the file's name too.
+  s.rules.useValues({ ...AGENT_ALLOWED, global: { 'playtests.placesAgentsCantPlaytest': ['777'] } });
+  const listed = await s.tc.copies.open({ project: 'harbor', purpose: 'x' }, { runPlace: { ...runPlace, from: 'C:\\places\\777.rbxl' } });
+  assert.match(listed.error, /777/);
+});
+
 test('ref: open_test_copy and sync_test_copy put the code at a commit in the copy and name it, harness included, and let go of it after; a ref that is not there opens nothing', async () => {
   /** @type {*[]} */
   const said = [];

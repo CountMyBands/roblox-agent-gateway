@@ -41,7 +41,7 @@ the hub on purpose. Everything needs step 3 to work while the hub is away.
 | `upload_animations` | Same: taken from a Studio | |
 | `open_test_copy` | `place_file`: same; `project` is the hub's | Projects |
 | `sync_test_copy` | The hub's project folder | Projects |
-| `run_playtest`, `playtest_result` | Reports and clips: same. `source_dir`, `staged_dir` and the project folder are on the hub: refused from another PC, which tests a pushed `ref` | Projects |
+| `run_playtest`, `playtest_result` | Reports, clips and `place_file`: same. `source_dir`, `staged_dir` and the project folder are on the hub: refused from another PC, which tests a pushed `ref` | Projects |
 | `run_blender`, `blender_result`, `open_blender`, `use_blender` | Same | |
 | `rojo_projects`, `rojo_connect` | Same: lists and syncs every machine's projects | |
 | `rojo_project` | `add` takes a path on the hub only, and is refused from another PC | Projects |

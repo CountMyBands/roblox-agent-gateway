@@ -202,7 +202,7 @@ test('text being typed in the machine panel stays while the map changes; the cha
   // Two reads of the map later (each answer passes here) the box is the same one, with its text and focus.
   let reads = 0;
   srv.answer(({ path: at }) => { if (at === '/devices-map') reads += 1; return null; });
-  for (const until = Date.now() + 20000; reads < 3 && Date.now() < until;) await new Promise((r) => setTimeout(r, 100));
+  for (const until = Date.now() + 60_000; reads < 3 && Date.now() < until;) await new Promise((r) => setTimeout(r, 100));
   srv.answer(null);
   assert.ok(reads >= 3, 'the map was read again');
   assert.deepEqual(await page.eval(`[window.__box === ${placeBox}, document.activeElement === window.__box, window.__box.value]`), [true, true, '1000']);

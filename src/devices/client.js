@@ -599,8 +599,10 @@ export function createDeviceClient({
     'host.writePlaceChunk': (p) => takePiece(p, 'place'),
     'host.writePlace': async (p) => {
       const bytes = takeUpload(p, 'place');
-      return host().writePlace(String(p.name ?? ''), bytes);
+      return host().writePlace(String(p.name ?? ''), bytes, { keepAs: p.keepAs ? String(p.keepAs) : null });
     },
+    // A place file this machine kept (TEST_COPIES_KEPT_PLACES_SUBDIR), found by its content; null: the hub sends it.
+    'host.reusePlace': (p) => need(host().reusePlace, 'keep place files')(String(p.name ?? ''), String(p.sha256 ?? '')),
     'plugin.installChunk': (p) => takePiece(p, 'plugin'),
     // Encrypted LAN sync: the hub's whole list of ports to carry to its relay (rojoForward.js).
     'rojo.forwards': (p) => forwards.set(p.forwards),

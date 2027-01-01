@@ -113,6 +113,7 @@ import { BLENDER_NO_MACHINE_TEXT } from '../../constants/blender.js';
  * @typedef {import('../../core/testCopy.js').TestCopy & {state: 'built'|'starting'|'open'}} ListedCopy
  * @typedef {{machine: string, file: string, target: string|null, pid: number|null, placeId: string|null, project: string|null, projectId?: string|null, purpose: string|null, openedAt: string, opened: boolean, kind?: 'test'|'reference', reference?: string|null, scripted?: boolean, run?: string, ticket?: string}} CopyRecord  ticket: the open_test_copy ticket it was opened for
  *
+ * @typedef {{file: string, from: string, syncAs: number}} RunPlace  the place file a run froze (run_playtest place_file): its own copy of it, the file it came from, and the place id its frozen code is served for
  * @typedef {{id: string, ready: () => Promise<unknown>|undefined, code?: import('../scripted/sources.js').CodeInfo, repoDir?: string}} CodeFrom  a run's frozen code, or a ref's: what the Rojo feature serves it as, once ready; code, repoDir: a ref's, as its answer says it, and its folder
  * @typedef {CodeFrom & {code: import('../scripted/sources.js').CodeInfo, repoDir: string, close: () => Promise<void>}} CodeAt
  *
@@ -1093,10 +1094,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * (saveFirst), before the copy waits for room or takes it, unless callCtx.saved brings that save (run_playtest starts
    * it when its run joins its line).
    * @param {Record<string, *>} args the call's arguments (intent may already be stripped)
-   * @param {{intent?: string, rawArgs?: Record<string, *>, room?: Room, saved?: HubSave|Promise<HubSave>, agentRoom?: Room, codeFrom?: CodeFrom}} [callCtx] the raw call, so the
+   * @param {{intent?: string, rawArgs?: Record<string, *>, room?: Room, saved?: HubSave|Promise<HubSave>, agentRoom?: Room, codeFrom?: CodeFrom, runPlace?: RunPlace|null}} [callCtx] the raw call, so the
    *   purpose can fall back to its intent; room: how a caller inside the gateway waits for room (run_playtest); saved: the
    *   pre-copy save already made for this copy; agentRoom: open_test_copy's own wait (its ticket, openForAgent);
-   *   codeFrom: a run's frozen code, synced into the copy in place of the project's live one
+   *   codeFrom: a run's frozen code, synced into the copy in place of the project's live one; runPlace: the place file it froze (checked by then)
    */
   async function open(args = {}, callCtx = {}) {
     if (!callCtx.codeFrom && (args.ref != null || args.linked_refs != null)) return openAtRef(args, callCtx);
@@ -1113,14 +1114,15 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     if (found && 'error' in found) return { ok: false, error: found.error, fault: 'yours' };
     // The user's list of places no copy is made of: refused before anything is saved, downloaded or waited for. A file
     // with no project is judged by the place its own name says.
+    const { runPlace } = callCtx;
     const offLimits = () => {
       const of = found?.project ?? null;
-      const banned = bannedPlace(of ?? { id: '', name: '' }, args, rules.get('playtests.placesAgentsCantPlaytest'));
+      const banned = bannedPlace(of ?? { id: '', name: '' }, runPlace ? { place_file: runPlace.from } : args, rules.get('playtests.placesAgentsCantPlaytest'));
       return banned ? refuse({ rule: 'playtests.placesAgentsCantPlaytest', summary: `Refused a test copy${of ? ` of ${of.name}` : ''}: place ${banned} is on the Places agents can't playtest list`, detail: { place: banned, project: of?.id ?? null } }) : null;
     };
     const listed = offLimits();
     if (listed) return listed;
-    const place = placeOf(found ? found.project : null, args);
+    const place = runPlace ? { placeId: null, placeFile: runPlace.file, reference: null, run: runPlace } : placeOf(found ? found.project : null, args);
     if ('refusal' in place) return place.refusal;
     /** @type {Project} */
     const project = found ? found.project : { id: '', name: place.reference ?? '' };
@@ -1250,7 +1252,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    *   run_playtest counts in its own slots (openCount others)
    */
   async function make({ args, purpose, hub, project, place, saved, machine, reach, slot, waited, detached = false, onLaunched, beforeLaunch, wanted, scripted = false, run, ticket, codeFrom }) {
-    const { placeId, placeFile, reference } = place;
+    const { placeId, placeFile, reference, run: runPlace = null } = place;
     if (slot && placeId) Object.assign(slot, { placeId: String(placeId) });
     const started = now();
     // TEST_COPIES_WARN_STALE_CODE: is the project's Rojo sync live in a hub Studio of the place just saved?
@@ -1277,7 +1279,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
 
     let file = copy.file;
     if (machine !== hub) {
-      try { file = (await reach.host.writePlace(copy.name, { file: copy.file })).path; } catch (e) {
+      try { file = (await reach.host.writePlace(copy.name, { file: copy.file }, runPlace ? { keepAs: await hashOf(copy.file) } : {})).path; } catch (e) {
         return { ok: false, stage: 'deliver', error: `Built ${copy.name} but could not copy it to '${machine}': ${errorText(e)}`, fault: 'gateway', hub_file: copy.file };
       }
     }
@@ -1306,7 +1308,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       bytes,
       purpose,
       ...(reference ? { kind: 'reference', reference } : { project: { id: project.id, name: project.name } }),
-      snapshot: { ...(placeFile ? { file: placeFile } : { place_id: placeId, downloaded: true, ...(copy.source.via ? { via: copy.source.via } : {}) }), sha256: await hashOf(copy.file) },
+      snapshot: { ...(placeFile ? { file: runPlace?.from ?? placeFile } : { place_id: placeId, downloaded: true, ...(copy.source.via ? { via: copy.source.via } : {}) }), sha256: await hashOf(copy.file) },
       ...(git ? { repo: git } : {}),
       code: reference ? 'the place file as is' : 'the saved place as is: the code Rojo had synced into it when it was saved',
       ...(saved ? { hub_save: { status: saved.status, seconds: saved.seconds, windows: saved.windows, ...(saved.reason ? { reason: saved.reason } : {}) } } : {}),
@@ -1341,8 +1343,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         // TEST_COPIES_ROJO_SYNC: the project's files now, synced once into the copy before anything runs in it.
         // With codeFrom, the run's frozen code instead, once its own server is up.
         const { copySync } = deps;
-        if (copySync && placeId && !reference && (codeFrom || (TEST_COPIES_ROJO_SYNC && (TEST_COPIES_ROJO_SYNC_EVERY_COPY || staleCode)))) {
-          const synced = await Promise.resolve(codeFrom?.ready()).then(() => copySync(codeFrom?.id ?? project.id, opened.target_studio_id, placeId, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS))
+        // A place file has no id: its run's code is served for one only that run knows.
+        const syncAs = placeId ?? (codeFrom ? runPlace?.syncAs : null);
+        if (copySync && syncAs && !reference && (codeFrom || (TEST_COPIES_ROJO_SYNC && (TEST_COPIES_ROJO_SYNC_EVERY_COPY || staleCode)))) {
+          const synced = await Promise.resolve(codeFrom?.ready()).then(() => copySync(codeFrom?.id ?? project.id, opened.target_studio_id, syncAs, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS))
             .catch((/** @type {*} */ e) => ({ ok: false, error: errorText(e) }));
           if (synced.ok) {
             value.rojo_sync = syncedView(synced);

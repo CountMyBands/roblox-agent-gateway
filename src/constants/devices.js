@@ -1371,7 +1371,7 @@ export const DEVICES_FILES_ARGUMENTS = Object.freeze({
   run_blender: { copied: ['script_file', 'blend_file', 'files[]'] },
   open_blender: { copied: ['blend_file', 'files[]'] },
   use_blender: { copied: ['files[]'] },
-  run_playtest: { projects: ['source_dir', 'staged_dir'] },
+  run_playtest: { copied: ['place_file'], projects: ['source_dir', 'staged_dir'] },
   rojo_project: { projects: ['project_path'] },
 });
 

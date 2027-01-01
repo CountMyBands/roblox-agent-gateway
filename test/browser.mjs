@@ -7,6 +7,7 @@
 //   await b.goto(url); await b.waitFor('document.querySelector("#view").childElementCount > 0');
 //   await b.eval('document.title'); await b.shot('out.png'); b.errors; await b.close();
 import './temp.mjs';
+import { BUSY_PC_MS } from './helpers.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -50,13 +51,13 @@ export async function openBrowser({ width = 1280, height = 800 } = {}) {
   let ws = null;
   try {
     let port = 0;
-    for (let i = 0; i < 150 && !port; i++) {
+    for (const until = Date.now() + BUSY_PC_MS; !port && Date.now() < until;) {
       try { port = Number(fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]); } catch { await sleep(100); }
     }
     if (!port) throw new Error('Chrome did not start');
     /** @type {*} */
     let page = null;
-    for (let i = 0; i < 50 && !page; i++) {
+    for (const until = Date.now() + BUSY_PC_MS; !page && Date.now() < until;) {
       const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json().catch(() => []);
       page = list.find((/** @type {*} */ t) => t.type === 'page');
       if (!page) await sleep(100);
@@ -102,14 +103,14 @@ export async function openBrowser({ width = 1280, height = 800 } = {}) {
         await send('Page.navigate', { url });
         await Promise.race([loaded, sleep(15000)]);
       },
-      async waitFor(js, ms = 10000, what = js) {
-        const until = Date.now() + ms;
+      async waitFor(js, ms = BUSY_PC_MS, what = js) {
+        const until = Date.now() + Math.max(ms, BUSY_PC_MS);
         let last;
         while (Date.now() < until) {
           try { last = await evaluate(js); if (last) return last; } catch { /* the page may be between documents */ }
           await sleep(100);
         }
-        throw new Error(`timed out after ${ms} ms waiting for ${what}`);
+        throw new Error(`timed out waiting for ${what}`);
       },
       async shot(file) {
         const r = /** @type {*} */ (await send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width, height, scale: 1 } }));

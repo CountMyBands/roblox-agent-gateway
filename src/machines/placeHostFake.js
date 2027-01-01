@@ -359,12 +359,23 @@ export class FakePlaceHost {
     return this.os === 'windows' ? 'C:\\Users\\tester\\AppData\\Local\\RAG\\places' : '/Users/tester/.rag/places';
   }
 
-  /** @param {string} name @param {Buffer|{file: string}} place */
-  async writePlace(name, place) {
+  /** What writePlace kept (keepAs), by its sha256. @type {Map<string, Buffer>} */
+  kept = new Map();
+
+  /** @param {string} name @param {string} sha256 */
+  async reusePlace(name, sha256) {
+    const bytes = this.kept.get(sha256);
+    return bytes ? this.writePlace(name, bytes) : null;
+  }
+
+  /** @param {string} name @param {Buffer|{file: string}} place @param {{keepAs?: string|null}} [o] */
+  async writePlace(name, place, { keepAs = null } = {}) {
     this.#maybeFail('writePlace');
     if (!/^[A-Za-z0-9._-]+\.rbxlx?$/.test(name)) throw new Error(`not a place file name: ${name}`); // not-a-rule: regex character class
     const p = `${this.placesDir}${this.os === 'windows' ? '\\' : '/'}${name}`;
-    this.files.set(p, Buffer.isBuffer(place) ? Buffer.from(place) : await fs.promises.readFile(place.file));
+    const bytes = Buffer.isBuffer(place) ? Buffer.from(place) : await fs.promises.readFile(place.file);
+    this.files.set(p, bytes);
+    if (keepAs) this.kept.set(keepAs, bytes);
     return { path: p };
   }
 

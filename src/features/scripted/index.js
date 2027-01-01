@@ -33,7 +33,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fill, textOf, errorText } from '../../core/text.js';
-import { made } from '../../core/callAtWork.js';
+import { givenPath, made } from '../../core/callAtWork.js';
 import { faultFromText, faultOf, isFault } from '../../core/fault.js';
 import { readStore } from '../../core/files.js';
 import {
@@ -74,13 +74,15 @@ import { parseOverrides, resolveModule } from './overrides.js';
 import { gameFileOf, notRead, parsePlace, placeText, planPlaces, planSettings, readBack, readGameFile, refusedOverride, suitePlace } from './placeRows.js';
 import { refArgs, refSchema } from './gitRefs.js';
 import { createSources } from './sources.js';
+import { isIn } from './layers.js';
 import { createCodeCheck, deliveryError } from './codeCheck.js';
 import { createScriptList, eachScript, emptyRoot, namesText, shownPath, shownScript } from './scriptList.js';
+import { placeFileFor } from './placeFile.js';
 import { placeScriptEntries } from './placeScripts.js';
 import { casesRan, compactAnswer, pageAnswer, verdictIsError, verdictOf } from './answer.js';
 import {
   PLAYTESTS_SCRIPTED_CALL_CODE_UNKNOWN_TEXT, PLAYTESTS_SCRIPTED_HELD_CODE_TEXT, PLAYTESTS_SCRIPTED_HELD_IN_LINE_TEXT, PLAYTESTS_SCRIPTED_HELD_RESTART_TEXT, PLAYTESTS_SCRIPTED_HELD_TEXT, PLAYTESTS_SCRIPTED_HELD_UPDATE_TEXT, PLAYTESTS_SCRIPTED_KEPT_CODE_LOST_TEXT, PLAYTESTS_SCRIPTED_KEPT_FORMAT,
-  PLAYTESTS_SCRIPTED_ASKED_CHANGED_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT, PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES, PLAYTESTS_SCRIPTED_DELIVERY_TEXT, PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT, PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT, PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_NO_LIST_TEXT, PLAYTESTS_SCRIPTED_REMOVED_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS,
+  PLAYTESTS_SCRIPTED_ASKED_CHANGED_TEXT, PLAYTESTS_SCRIPTED_PLACE_FILE_SUFFIX, PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT, PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES, PLAYTESTS_SCRIPTED_DELIVERY_TEXT, PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT, PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT, PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_NO_LIST_TEXT, PLAYTESTS_SCRIPTED_REMOVED_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS,
   PLAYTESTS_MACHINE_GAME_FAULT_TEXT, PLAYTESTS_MACHINE_TRIAL_CLIENTS, PLAYTESTS_MACHINE_TRIAL_DID_TEXT, PLAYTESTS_MACHINE_VERDICT_TEXT, PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, PLAYTESTS_SCRIPTED_REPORT_UNREADABLE_TEXT, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
 } from '../../constants/playtests.js';
 import { createAgentTests } from './agentTests.js';
@@ -104,9 +106,10 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @typedef {import('./scriptList.js').ScriptNode} ScriptNode
  * @typedef {import('./scriptList.js').ScriptList} ScriptList
  * @typedef {import('./codeCheck.js').Side} Side
- * @typedef {{id: string, served: import('../rojo/exports.js').Served|null, list: () => ScriptList, placeFile: string, live?: () => Promise<{scripts: Set<string>, problem: string|null}>, models: import('./sources.js').Frozen['models']}} RunCode  the run's frozen code:
+ * @typedef {{id: string, served: import('../rojo/exports.js').Served|null, list: () => ScriptList, placeFile: string, live?: () => Promise<{scripts: Set<string>, problem: string|null}>, models: import('./sources.js').Frozen['models'], place: import('../testCopies/copies.js').RunPlace|null}} RunCode  the run's frozen code:
  *   served: its Rojo server (null: the project maps no files); list: a copy's own list of scripts; placeFile: the name of the project's list of place-only scripts;
- *   live: looks at the live project folder now; answers every script it has had at any look of this run (none: the project maps no files); models: staged_dir's
+ *   live: looks at the live project folder now; answers every script it has had at any look of this run (none: the project maps no files); models: staged_dir's;
+ *   place: the place file its copies are made from (placeFile.js), null for the published place
  * @typedef {import('./harness.js').Tests} Tests
  * @typedef {{id: string, name: string, projectPath: string, host?: string|null}} Project  host: the machine its files are on (none: the hub)
  * @typedef {(name: string, args: Record<string, *>, o?: {timeoutMs?: number}) => Promise<ToolResult>} Forward
@@ -1419,7 +1422,7 @@ export function createFeature(ctx) {
     // Never launched (or the turn is held to the end): the next launch may go once it ends.
     const opening = need('testCopies').copies.open(
       { project: project.id, purpose, ...(machine ? { machine } : {}) },
-      { ...(callCtx.intent ? { intent: callCtx.intent } : {}), rawArgs: { ...(callCtx.rawArgs ?? {}), purpose }, room, ...(saved ? { saved } : {}), ...(code.served ? { codeFrom: { id: code.served.id, ready: serving } } : {}) },
+      { ...(callCtx.intent ? { intent: callCtx.intent } : {}), rawArgs: { ...(callCtx.rawArgs ?? {}), purpose }, room, ...(saved ? { saved } : {}), ...(code.served ? { codeFrom: { id: code.served.id, ready: serving } } : {}), ...(code.place ? { runPlace: code.place } : {}) },
     ).finally(() => {
       launched();
       // A cancelled run's copy still opening keeps the code's server until it is done.
@@ -2212,7 +2215,8 @@ export function createFeature(ctx) {
     // The hub save (TEST_COPIES_SAVE_HUB_STUDIOS_FIRST) runs while the run waits in line, holding no slot and no launch
     // turn: the run keeps its place and takes a slot once it has settled (admit).
     const saveFirst = deps.testCopies?.copies?.saveFirst;
-    const saving = saved ?? (saveFirst ? saveFirst(project.id).catch((/** @type {unknown} */ e) => ({ status: 'failed', windows: [], error: errorText(e) })) : null);
+    // A place file is taken as it is on the disk: no Studio is saved for it.
+    const saving = code.place ? null : saved ?? (saveFirst ? saveFirst(project.id).catch((/** @type {unknown} */ e) => ({ status: 'failed', windows: [], error: errorText(e) })) : null);
     let saveSettled = !saving;
     /** @type {{status?: string, seconds?: number}|null} the settled save, for the answer when open() does not echo it */
     let saveResult = null;
@@ -2831,9 +2835,12 @@ export function createFeature(ctx) {
         kept = await read;
         halted();
       }
-      if (kept && 'code' in kept) { frozen = kept; callCtx.kept?.(id); } else frozen = await sources().freeze({ earlier: kept?.atCall ?? null, onKept: () => callCtx.kept?.(id), id, project, change: args.change ?? null, sourceDir: args.source_dir ?? null, stagedDir: args.staged_dir ?? null, ref: args.ref ?? null, linkedRefs: args.linked_refs ?? null, halt: halted, say: callCtx.progress, line: held });
+      const local = kept && 'code' in kept ? null : placeFileFor({ project, asked: args.place_file, files });
+      if (local && 'error' in local) throw Object.assign(new Error(local.error), { fault: 'yours' });
+      if (kept && 'code' in kept) { frozen = kept; callCtx.kept?.(id); } else frozen = await sources().freeze({ localPlace: local?.file ?? null, localPlaceAs: args.place_as ?? null, earlier: kept?.atCall ?? null, onKept: () => callCtx.kept?.(id), id, project, change: args.change ?? null, sourceDir: args.source_dir ?? null, stagedDir: args.staged_dir ?? null, ref: args.ref ?? null, linkedRefs: args.linked_refs ?? null, halt: halted, say: callCtx.progress, line: held });
       // Neither its code nor what the folder held at the call was on the disk yet when the gateway stopped.
       if (callCtx.resumed && !kept) frozen.code.changed_since_call = fill(PLAYTESTS_SCRIPTED_CALL_CODE_UNKNOWN_TEXT, { time: clockOf(frozen.code.taken_at) });
+      placeTaken.add(id);
       held.settled();
     } catch (e) {
       held.leave();
@@ -2845,7 +2852,9 @@ export function createFeature(ctx) {
     try {
       if (frozen.mapsFiles) {
         served = /** @type {import('../rojo/exports.js').Served} */ (need('exports').open({
-          id, from: { id: project.id, name: project.name, folderPath: path.dirname(project.projectPath) }, projectFile: frozen.projectFile, placeIds: frozen.placeIds, marker: frozen.marker,
+          id, from: { id: project.id, name: project.name, folderPath: path.dirname(project.projectPath) }, projectFile: frozen.projectFile, marker: frozen.marker,
+          // A place file has no id: its copies sync as the one only this run's project file names.
+          placeIds: frozen.place ? [...frozen.placeIds, frozen.marker] : frozen.placeIds,
         }));
       }
       return await runFrozen({ project, args, callCtx, onOpened, started, base, frozen, served, held });
@@ -3041,7 +3050,7 @@ export function createFeature(ctx) {
     const soloCount = solos.reduce((a, b) => a + b, 0);
     // One hub save for the game's copies in this run, started before they join the line (copies.saveFirst).
     const saveFirst = deps.testCopies?.copies?.saveFirst;
-    const saved = saveFirst ? saveFirst(project.id).catch((/** @type {unknown} */ e) => ({ status: 'failed', windows: [], error: errorText(e) })) : null;
+    const saved = saveFirst && !frozen.place ? saveFirst(project.id).catch((/** @type {unknown} */ e) => ({ status: 'failed', windows: [], error: errorText(e) })) : null;
     // What the live project folder has: looked at now, once the place is saved, and as each copy is checked, so a file that
     // was renamed or deleted since the save is still known as the folder's.
     /** @type {Set<string>} */
@@ -3065,7 +3074,7 @@ export function createFeature(ctx) {
     const listMs = now() - listAt;
     const { file: placeFile, list: placeList } = frozen.placeScripts;
     /** @type {RunCode} */
-    const code = { id: frozen.id, served, list: () => createScriptList({ root: structuredClone(root), fileOf: frozen.fileOf, placeList }), placeFile, models: frozen.models, ...(served ? { live } : {}) };
+    const code = { id: frozen.id, served, list: () => createScriptList({ root: structuredClone(root), fileOf: frozen.fileOf, placeList }), placeFile, models: frozen.models, place: frozen.place && { ...frozen.place, syncAs: frozen.marker }, ...(served ? { live } : {}) };
     const asked = Math.max(1, Math.min(Number(args.copies) || PLAYTESTS_SCRIPTED_DEFAULT_COPIES, maxCopies(), Math.max(1, soloCount)));
     // From here to taking the slots (runInCopy, up to its first wait) nothing waits, so the count holds.
     const { copies, why } = soloCount > 1 ? copiesNow(asked, label, soloCount, held.group) : { copies: asked, why: null };
@@ -3237,6 +3246,7 @@ export function createFeature(ctx) {
     for (const id of [...sessions.keys()]) if (!keep.has(id)) sessions.delete(id);
     const going = new Set(recent.filter((r) => r.state === 'running').map((r) => r.id));
     for (const id of [...asked.keys()]) if (!going.has(id)) asked.delete(id);
+    for (const id of placeTaken) if (!going.has(id)) placeTaken.delete(id);
   };
   /**
    * What each running run was asked, for the next gateway to go on with it while it has no copy (PLAYTESTS_SCRIPTED_KEPT_FORMAT).
@@ -3244,6 +3254,8 @@ export function createFeature(ctx) {
    * @type {Map<string, Asked>}
    */
   const asked = new Map();
+  /** Runs whose code and place file are frozen: what they were given is not read again. @type {Set<string>} */
+  const placeTaken = new Set();
   /** Runs to go on with from before the restart, oldest first (start()). @type {{record: TestRun, was: Asked}[]} */
   const resumes = [];
   /** Their kept code is read one after another: it is the same disk. @type {Promise<void>} */
@@ -3501,11 +3513,11 @@ export function createFeature(ctx) {
   }
 
   /** @param {Project} project */
-  const offLimitsPlace = (project) => bannedPlace(project, {}, ctx.rules.get('playtests.placesAgentsCantPlaytest'));
+  const offLimitsPlace = (project, asked = null) => bannedPlace(project, asked == null ? {} : { place_file: asked }, ctx.rules.get('playtests.placesAgentsCantPlaytest'));
 
   /** Why a project may not be tested (playtests.placesAgentsCantPlaytest), put down as a Decision, or null. @param {Project} project @returns {string|null} */
-  function placeOffLimits(project) {
-    const place = offLimitsPlace(project);
+  function placeOffLimits(project, asked = null) {
+    const place = offLimitsPlace(project, asked);
     if (!place) return null;
     return activity.decide({ rule: 'playtests.placesAgentsCantPlaytest', action: 'refuse', summary: `Refused run_playtest of ${project.name}: place ${place} is on the Places agents can't playtest list`, detail: { place, project: project.id } }).forAgent();
   }
@@ -3667,6 +3679,10 @@ export function createFeature(ctx) {
    * @returns {Promise<{value: Record<string, *>, isError: boolean}>}
    */
   async function toolRun(args, callCtx) {
+    // place_file of an agent on another PC is a copy here: the run says the file as that agent wrote it. Only the gateway notes it.
+    const { place_as: _, ...given } = args;
+    const placeAs = given.place_file == null ? null : givenPath(String(given.place_file).trim());
+    args = placeAs === null || placeAs === String(given.place_file).trim() ? given : { ...given, place_as: placeAs };
     const query = String(args.project ?? '').trim();
     if (!query) return refusedAnswer("Name the project (see rojo_projects), or 'all'.");
     if (typeof args.cancel === 'string' && args.cancel.trim()) return cancelRun(args.cancel.trim(), callCtx);
@@ -3680,7 +3696,8 @@ export function createFeature(ctx) {
     // Nothing below waits until startRun has recorded the key, so two calls with one key cannot both start a run.
     const key = PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS && typeof args.idempotency_key === 'string' ? args.idempotency_key.trim() : '';
     if (key && runsLoadError) return refusedAnswer(runsLoadError.message);
-    const digest = key ? argsDigest(args) : '';
+    // Each call brings its own copy of a place file: the same file is known by its path there.
+    const digest = key ? argsDigest(args.place_as ? { ...args, place_file: null } : args) : '';
     const same = key ? recent.find((r) => r.idempotencyKey === key) : undefined;
     if (same) {
       if (same.argsDigest !== digest) return refusedAnswer(fill(PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, { key, run: same.id }), { run: same.id });
@@ -3707,9 +3724,15 @@ export function createFeature(ctx) {
       if ('error' in found) return refusedAnswer(found.error);
       const away = hostedElsewhere(found.project);
       if (away) return refusedAnswer(away);
-      const offLimits = placeOffLimits(found.project);
+      const offLimits = placeOffLimits(found.project, args.place_file);
       if (offLimits) return refusedAnswer(offLimits);
       projects = [found.project];
+    }
+    // place_file, or the one the project names (placeFile.js): looked at again as the run takes it.
+    if (args.place_file != null && query.toLowerCase() === 'all') return refusedAnswer("place_file is one game's place: run one project, not 'all'.");
+    if (query.toLowerCase() !== 'all') {
+      const local = placeFileFor({ project: projects[0], asked: args.place_file, files, others: need('projects').list?.() ?? [] });
+      if (local && 'error' in local) return refusedAnswer(local.error);
     }
     // ref: which commits (gitRefs.js). Whether they are there is found as the run starts.
     const at = refArgs(args);
@@ -3981,6 +4004,7 @@ export function createFeature(ctx) {
         source_dir: { type: 'string', description: "Only when your task tells you to test a git worktree: its folder, on the hub only (from another PC: ref). The run tests that worktree's files as they are (commits, uncommitted edits and new files) merged with the newest main; a conflict ends it before anything opens, naming the files. A linked repo beside the worktree is used in place of the project folder's. Your worktree is not changed. Default: the registered project folder." },
         staged_dir: { type: 'string', description: `A folder, on the hub only (from another PC: ref), with work that is not in the project folder yet: the run tests the newest main plus its code and its Roblox model files, in its own copies only. Its ${PLAYTESTS_SCRIPTED_STAGED_LIST} says what to take: {"code": "src" (the folder in it whose files lie by their path in the repo), "gone": [repo files to leave out], "models": [{"file", "parent": "ReplicatedStorage.Assets", "roots": [names of its top instances], "instances": how many it holds with them, "replace": true to take out what has those names there}]}. Models go in in that order and hold no scripts. Anything that is not as the list says leaves the run untested. With change: each file in one of the two.` },
         ...refSchema('Test a branch, pull request or commit instead of the project folder.'),
+        place_file: { type: 'string', description: `Make the copies from this .rbxl/.rbxlx (a full path on the PC you run on), not the project's published place; the project's code is synced in as always. Default: the file the project names in <project>${PLAYTESTS_SCRIPTED_PLACE_FILE_SUFFIX} beside its project file, if any.` },
         device: { type: 'string', description: 'Emulated device during Play, as set_emulated_device.' },
         orientation: { type: 'string', enum: ['portrait', 'landscape'] },
         clip: { type: 'boolean', description: 'Record one clip of the suite run.' },
@@ -4076,6 +4100,8 @@ export function createFeature(ctx) {
       answer: (id) => (answers.has(id) ? structuredClone(answers.get(id)) : null),
     },
     injectHarness, codeAt,
+    /** Whether a run that has not frozen its place file yet was given one in this folder, also one from before a restart. @param {string} folder */
+    readsFrom: (folder) => recent.some((r) => r.state === 'running' && !placeTaken.has(r.id) && isIn(folder, asked.get(r.id)?.args.place_file ?? '/')),
     /** An agent's execute_luau, for the router's agentLuau hook: a multi-client test it starts waits its turn (PLAYTESTS_AGENT_TESTS_TAKE_TURN). */
     agentLuau: agentTests.run,
     /** run_playtest network: beforeStart for the launcher (each launch on a machine where a run plays with delay). */

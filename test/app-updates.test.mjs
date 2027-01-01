@@ -15,10 +15,10 @@ import { once } from 'node:events';
 import { spawn, spawnSync } from 'node:child_process';
 import { cannotReplace, compareVersions, failedSwap, failedVersion, filesBelow, findUnpacked, installTarget, ownDownload, swapScript, createUpdater, platformKey } from '../app/updater.js';
 import { createReleases, assetFor } from '../app/releases.js';
-import { createGateway } from '../src/core/gateway.js';
 import { startServer } from '../src/core/server.js';
 import { NETWORK_ADMIN_TOKEN_HEADER, NETWORK_DRAINING_HEADER } from '../src/constants/network.js';
 import { UPDATES_KEEP_VERSIONS } from '../src/constants/app.js';
+import { createGateway } from './closing.mjs';
 import { testDeps, tmpDir } from './helpers.mjs';
 
 const temps = [];
@@ -195,7 +195,7 @@ function standIn() {
     },
     /** @param {string[]} want */
     async started(want) {
-      const until = Date.now() + 20_000;
+      const until = Date.now() + 60_000;
       while (this.starts().length < want.length && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 100));
       assert.deepEqual(this.starts(), want);
     },

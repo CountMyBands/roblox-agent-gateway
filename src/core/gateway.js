@@ -723,7 +723,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   // Whose disk a path in an agent's call is on, and the files of agents on paired PCs (docs/EVERY-PC.md).
   const callerFiles = createCallerFiles({
     rules, activity, router, devices, dataDir, uploads: { extensionsOf: U.service.extensionsOf, maxFiles: UPLOADS_BATCH_MAX_ITEMS },
-    inUse: (folder) => testCopies.copies.readsFrom(folder) || blender.readsFrom(folder),
+    inUse: (folder) => testCopies.copies.readsFrom(folder) || blender.readsFrom(folder) || scripted.readsFrom(folder),
   });
   // callerFiles after the features: its first look for copies nothing needs comes once they know what they still do.
   const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, deviceTools, scripted, blender, deviceLoad, status, deviceHealth, settingsTools, agentTools, callerFiles];

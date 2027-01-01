@@ -2224,6 +2224,26 @@ export const PLAYTESTS_SCRIPTED_SOURCES_WRONG_IN_PLAY_TEXT = "{side} did not run
 export const PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_SUFFIX = '.place-scripts.json';
 
 /**
+ * What the name of the file that names a project's own place file ends in, beside its project file: core.project.json has
+ * core.place-file.json, {"file": "../places/core.rbxl"}. run_playtest then makes its copies from that file.
+ *
+ * Why: a small test place need not be published to be tested in. Rojo refuses a project file with a field it does not
+ * know, so it cannot be named there.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_PLACE_FILE_SUFFIX = '.place-file.json';
+/** Applies to: run_playtest. {file}: the file that names the project's place file, which cannot be used. See PLAYTESTS_SCRIPTED_PLACE_FILE_SUFFIX. */
+export const PLAYTESTS_SCRIPTED_PLACE_FILE_INVALID_TEXT = 'nothing was tested: {file} {why}';
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_PLACE_FILE_SUFFIX. */
+export const PLAYTESTS_SCRIPTED_PLACE_FILE_KIND_TEXT = 'nothing was tested: {file} is not a .rbxl or .rbxlx place file';
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_PLACE_FILE_SUFFIX. */
+export const PLAYTESTS_SCRIPTED_PLACE_FILE_GONE_TEXT = 'nothing was tested: there is no place file at {file} on the hub';
+/** Applies to: run_playtest. A place file that is saved again and again while the run copies it. */
+export const PLAYTESTS_SCRIPTED_PLACE_FILE_UNSETTLED_TEXT = 'nothing was tested: {file} kept changing for {seconds} s while it was copied. Run again once it is saved';
+/** The folder in a run's frozen code that holds its place file. Applies to: run_playtest */
+export const PLAYTESTS_SCRIPTED_PLACE_FILE_SUBDIR = 'place';
+
+/**
  * Answer of a copy with scripts only the place has that are not on the project's list. {file}: the list.
  *
  * Why: such a script may be old code. The saved place holds it, so another copy would too: none is opened.

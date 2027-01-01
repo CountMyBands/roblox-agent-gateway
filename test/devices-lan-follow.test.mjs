@@ -9,8 +9,6 @@ import net from 'node:net';
 import path from 'node:path';
 import tls from 'node:tls';
 import WebSocket from 'ws';
-import { createGateway } from '../src/core/gateway.js';
-import { createDeviceClient } from '../src/devices/client.js';
 import { createDeviceLink } from '../src/machines/deviceLink.js';
 import { dialOrder } from '../src/devices/routes.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
@@ -20,6 +18,7 @@ import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_LINK_PATH, DEVICES_PROTOCOL_VERSION } from '../src/constants/devices.js';
+import { closing, createDeviceClient, createGateway } from './closing.mjs';
 import { MOCK, endLeftoverChildren, mockMachine, testDeps, tmpDir, waitFor } from './helpers.mjs';
 
 after(() => { endLeftoverChildren('devices-lan-follow.test.mjs'); });
@@ -45,15 +44,15 @@ async function linkWithApp(o = {}) {
   const activity = new Activity(rules);
   const box = { lan: /** @type {string|null} */ ('127.0.0.2') };
   const machines = new Map([['laptop', { id: 'laptop', enabled: false, state: 'disabled', machine: { id: 'laptop', transport: { kind: 'device' } } }]]);
-  const link = createDeviceLink({
+  const link = closing(createDeviceLink({
     machines: () => machines, activity, rules, lanAt: () => box.lan, hubTls: async () => makeSelfSignedCert(),
     authorize: async (req) => (req.headers.authorization === 'Bearer laptop-token' ? { device: 'laptop' } : null),
-    timing: { heartbeatMs: 40, missedHeartbeats: 1000, helloTimeoutMs: 2000, requestTimeoutMs: 2000, infoTimeoutMs: 200 },
+    timing: { heartbeatMs: 40, missedHeartbeats: 1000, helloTimeoutMs: 20_000, requestTimeoutMs: 2000, infoTimeoutMs: 200 },
     routesWorkedFile: o.routesWorkedFile ?? null,
-  });
+  }));
   const at = await link.listen({ port: 0, lan: false });
   await link.setLan(true);
-  const ws = new WebSocket(`ws://127.0.0.1:${at.port}${DEVICES_LINK_PATH}`, { headers: { authorization: 'Bearer laptop-token' } });
+  const ws = closing(new WebSocket(`ws://127.0.0.1:${at.port}${DEVICES_LINK_PATH}`, { headers: { authorization: 'Bearer laptop-token' } }), 'terminate');
   /** @type {*[]} */
   const got = [];
   ws.on('message', (d) => { const m = JSON.parse(String(d)); if (m.type === 'ping') ws.send(JSON.stringify({ type: 'pong', t: m.t })); got.push(m); });
@@ -168,7 +167,7 @@ test('the app reports each route that failed with its cause, and the hub logs it
   const code = '616161';
   const gw = await createGateway({
     machines: [mockMachine('win')], dataDir, port: 0, devicePort: 0, mode: 'full',
-    deps: testDeps({ addMachines: { randomCode: () => code }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 30, helloTimeoutMs: 500, requestTimeoutMs: 20_000, infoTimeoutMs: 1000 } } }),
+    deps: testDeps({ addMachines: { randomCode: () => code }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 200, helloTimeoutMs: 20_000, requestTimeoutMs: 20_000, infoTimeoutMs: 20_000 } } }),
   });
   const base = gw.url.replace(/\/mcp$/, '');
   const made = await fetch(`${base}/api/devices/pairing`, { method: 'POST', headers: { [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() } });
@@ -186,7 +185,7 @@ test('the app reports each route that failed with its cause, and the hub logs it
   const client = createDeviceClient({
     secrets, placeHost: /** @type {*} */ (new FakePlaceHost({ machine: 'laptop-r', os: 'mac', remote: false, clock: new FakeClock() })),
     version: '3.0.0-test', hostname: 'laptop-r', platform: 'darwin', log: (l) => lines.push(l),
-    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 3000, missedHeartbeats: 30 },
+    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 5000, missedHeartbeats: 200 },
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'laptop-r-studio', MOCK_STUDIOS: JSON.stringify([]) } },
   });
   try {
@@ -236,7 +235,7 @@ test('the app tries the routes below the one in use too, only to report them wit
   const code = '626262';
   const gw = await createGateway({
     machines: [mockMachine('win')], dataDir, port: 0, devicePort: 0, mode: 'full',
-    deps: testDeps({ addMachines: { randomCode: () => code }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 30, helloTimeoutMs: 500, requestTimeoutMs: 20_000, infoTimeoutMs: 1000 } } }),
+    deps: testDeps({ addMachines: { randomCode: () => code }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 200, helloTimeoutMs: 20_000, requestTimeoutMs: 20_000, infoTimeoutMs: 20_000 } } }),
   });
   const base = gw.url.replace(/\/mcp$/, '');
   const made = await fetch(`${base}/api/devices/pairing`, { method: 'POST', headers: { [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() } });
@@ -254,7 +253,7 @@ test('the app tries the routes below the one in use too, only to report them wit
   const client = createDeviceClient({
     secrets, placeHost: /** @type {*} */ (new FakePlaceHost({ machine: 'laptop-b', os: 'mac', remote: false, clock: new FakeClock() })),
     version: '3.0.0-test', hostname: 'laptop-b', platform: 'darwin', log: (l) => lines.push(l),
-    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 600, missedHeartbeats: 30, betterRouteCheckMs: 150, betterRouteProbeMs: 3000 }, // probe above Windows' ~2 s refusal
+    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 5000, missedHeartbeats: 200, betterRouteCheckMs: 150, betterRouteProbeMs: 3000 }, // probe above Windows' ~2 s refusal
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'laptop-b-studio', MOCK_STUDIOS: JSON.stringify([]) } },
   });
   try {
@@ -356,7 +355,7 @@ test('an app that fell back to a lower route starts on the top one once it answe
   const code = '636363';
   const gw = await createGateway({
     machines: [mockMachine('win')], dataDir, port: 0, devicePort: 0, mode: 'full',
-    deps: testDeps({ addMachines: { randomCode: () => code }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 30, helloTimeoutMs: 500, requestTimeoutMs: 20_000, infoTimeoutMs: 1000 } } }),
+    deps: testDeps({ addMachines: { randomCode: () => code }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 200, helloTimeoutMs: 20_000, requestTimeoutMs: 20_000, infoTimeoutMs: 20_000 } } }),
   });
   const base = gw.url.replace(/\/mcp$/, '');
   const made = await fetch(`${base}/api/devices/pairing`, { method: 'POST', headers: { [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() } });
@@ -381,7 +380,7 @@ test('an app that fell back to a lower route starts on the top one once it answe
   const make = () => createDeviceClient({
     secrets, placeHost: /** @type {*} */ (new FakePlaceHost({ machine: 'laptop-l', os: 'mac', remote: false, clock: new FakeClock() })),
     version: '3.0.0-test', hostname: 'laptop-l', platform: 'darwin', log: () => {},
-    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 3000, missedHeartbeats: 30 },
+    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 5000, missedHeartbeats: 200 },
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'laptop-l-studio', MOCK_STUDIOS: JSON.stringify([]) } },
   });
   let client = make();

@@ -294,6 +294,17 @@ export const TEST_COPIES_MACHINE_FOLDER_MAC = '~/.rag/places';
 export const TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS = 3;
 
 /**
+ * The folder in a machine's copy folder that keeps the place files run_playtest sent there from disk (place_file), each
+ * named by its content's sha256.
+ *
+ * Why: the next copy of an unchanged file is made on the machine itself, so the file is not sent again. What is handed out
+ * is hashed first. A kept file no copy was made from for TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS is deleted at the next
+ * delivery, like the folder's other files. Published places are not kept: every save of one is another file.
+ * Applies to: run_playtest
+ */
+export const TEST_COPIES_KEPT_PLACES_SUBDIR = 'kept';
+
+/**
  * Raise "test copies aren't connecting" after this many copies in a row on a machine failed to connect.
  *
  * Why: One failed copy is noise; two in a row (never listed in MCP, on the Start Page, on the login dialog) mean

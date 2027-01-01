@@ -271,6 +271,25 @@ test('a PC\'s copies of results go when the hub deletes its own; 0 days keeps th
   await waitFor(() => !fs.existsSync(files[1]), 5000, 'the old clip to go');
 });
 
+test("run_playtest's place_file is the caller's, as open_test_copy's is: a copy with the name it gave", async () => {
+  instead('run_playtest', (a) => ({ ok: true, from: a.place_file, holds: fs.readFileSync(a.place_file).equals(fs.readFileSync(place)) }));
+  const r = await ask('paired', 'run_playtest', { project: 'x', place_file: place });
+  assert.deepEqual([r.from, r.holds, r.files_on], [place, true, 'imac']);
+  assert.notEqual(given.place_file, place);
+  assert.equal(path.basename(given.place_file), path.basename(place));
+  assert.deepEqual(copies(), []);
+  const before = gw.features.scripted.readsFrom;
+  gw.features.scripted.readsFrom = () => true;
+  try {
+    await ask('paired', 'run_playtest', { project: 'x', place_file: place });
+    assert.equal(copies().length, 1, 'its run has answered and not taken it yet');
+  } finally { gw.features.scripted.readsFrom = before; }
+  gw.features.files.sweep();
+  assert.deepEqual(copies(), []);
+  await ask('hub', 'run_playtest', { project: 'x', place_file: place });
+  assert.equal(given.place_file, place);
+});
+
 test('a copy that something still needs stays until the sweep', async () => {
   const before = gw.features.testCopies.copies.readsFrom;
   let needed = true;

@@ -56,9 +56,12 @@ import { createMacHost } from './hosts/mac.js';
  *   the Studio processes a Studio started (a multi-client test's server and its clients), deepest first (Mac, Windows)
  * @property {(pids: number[]) => Promise<void>} [stopProcesses]
  *   ends those processes and waits until they are gone (Mac, Windows)
- * @property {(name: string, place: Buffer|{file: string}) => Promise<{path: string}>} writePlace
+ * @property {(name: string, place: Buffer|{file: string}, o?: {keepAs?: string|null}) => Promise<{path: string, reused?: boolean}>} writePlace
  *   writes a place file into the machine's test-copy folder and answers its path there; {file}: from that file on the
- *   hub, never read into memory whole (several copies of a big place at once froze the gateway)
+ *   hub, never read into memory whole (several copies of a big place at once froze the gateway). keepAs: its sha256: the
+ *   machine keeps it (TEST_COPIES_KEPT_PLACES_SUBDIR), and one that has it makes the copy itself (reused)
+ * @property {(name: string, sha256: string) => Promise<{path: string}|null>} [reusePlace]
+ *   a new copy of a place file the machine kept, null when it has none with this content
  * @property {() => Promise<string>} scanSignIn
  *   Studio's newest logs' sign-in lines, as `LOG <name>` / `PLACE <path>` / matching lines (features/signIn/scan.js)
  * @property {() => Promise<import('./hosts/common.js').StudioAccount|null>} [readStudioAccount]
