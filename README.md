@@ -1,6 +1,6 @@
 # Roblox Agent Gateway
 
-One MCP endpoint for AI agents across every machine running Roblox Studio, with every rule visible and editable. The dashboard design guide is [`docs/DESIGN.md`](docs/DESIGN.md).
+One MCP endpoint for AI agents across every machine running Roblox Studio, with every rule visible and editable. The dashboard design guide is [`docs/DESIGN.md`](docs/DESIGN.md). What agents on other PCs can and can't do yet is in [`docs/EVERY-PC.md`](docs/EVERY-PC.md).
 
 v3 replaced v2 in one cut-over commit; the rollback point is the tag `v2-final`.
 
