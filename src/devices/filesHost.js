@@ -236,6 +236,11 @@ export function createFilesHost({ dataDir, threads = createFilesThreads(), platf
       'files.tidy': held((p) => run('tidy', { folder: safeRelative(p.folder), days: int(p.days, 'a number of days') })),
     },
     /**
+     * The first look into a folder for other work of this app (codeHost.js), on a thread of its own, as a Mac may hold it until a
+     * person answers. named: only a folder that a running call of an agent here names. @param {string} dir @param {{named?: boolean}} [o]
+     */
+    async touch(dir, { named = false } = {}) { await run(named ? 'list' : 'touch', { path: dir, deep: false }); },
+    /**
      * A call an agent here makes, as it goes to the hub: the paths it names are open until the function this answers is called.
      * @param {*} body the JSON-RPC request (or several)
      */
