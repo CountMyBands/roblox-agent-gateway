@@ -44,6 +44,15 @@ export function projectPlaceId(project) {
 export const hubFolder = (project) => (project.projectPath && !project.host ? path.dirname(project.projectPath) : null);
 
 /**
+ * Whose disk the code came from, for an answer: said when that is not plainly the hub's, so for a project or an agent on another
+ * PC. An agent there may have a checkout of its own, and a project's name can be the hub's.
+ * @param {string|null|undefined} on     the paired PC the code is on, none: the hub
+ * @param {string|null|undefined} caller the paired PC the agent runs on, none: the hub
+ * @param {string|null|undefined} hub @returns {{code_on?: string}}
+ */
+export const codeOn = (on, caller, hub) => (on || caller ? { code_on: on || hub || 'the hub' } : {});
+
+/**
  * Every place the project serves (servePlaceIds): the Rojo feature's list when it gave one, else its project file's.
  * Empty when it names none or can't be read. @param {ProjectFiles} project @returns {number[]}
  */

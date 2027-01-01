@@ -347,7 +347,7 @@ test('run_playtest: a project on a paired PC is tested as one of the hub is, for
     const { value } = await g.ask({});
     assert.equal(value.ok, true, value.error);
     assert.ok(value.units.passed > 0 && value.suites.passed > 0);
-    assert.equal(value.code.machine, 'den_pc');
+    assert.deepEqual([value.code.machine, value.code_on], ['den_pc', 'den_pc']);
   }
 });
 
@@ -366,6 +366,9 @@ test("run_playtest: a project of the hub's with a folder on the caller's PC: sou
   const source = await g.ask({ source_dir: clone });
   assert.equal(source.value.ok, true, source.value.error);
   assert.deepEqual([source.value.code.source, source.value.code.machine], ['source_dir', 'den_pc']);
+  assert.equal(source.value.code_on, 'den_pc');
+  const plain = await g.ask({});
+  assert.ok(plain.value.code_on && plain.value.code_on !== 'den_pc', 'a name that is only the hub\'s: the answer says the hub\'s folder was tested');
 
   put(staged, { 'staged.json': JSON.stringify({ code: 'code' }), [`code/${path.relative(home, g.repo.server).replaceAll('\\', '/')}/Units/Extra.lua`]: 'return {}\n' });
   const over = await g.ask({ staged_dir: staged });

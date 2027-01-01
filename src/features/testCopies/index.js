@@ -89,8 +89,8 @@ export function createFeature(ctx) {
         additionalProperties: false,
       },
       readOnly: false,
-      /** @param {Record<string, *>} args */
-      async handler(args) { return reply(await copies.syncCopy(args ?? {})); },
+      /** @param {Record<string, *>} args @param {{files?: import('../../core/callerFiles.js').CallFiles}} [callCtx] */
+      async handler(args, callCtx) { return reply(await copies.syncCopy(args ?? {}, callCtx ?? {})); },
     }],
     copies,
     /** One sweep now (the timer's work). */

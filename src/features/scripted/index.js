@@ -87,7 +87,7 @@ import {
   PLAYTESTS_MACHINE_GAME_FAULT_TEXT, PLAYTESTS_MACHINE_TRIAL_CLIENTS, PLAYTESTS_MACHINE_TRIAL_DID_TEXT, PLAYTESTS_MACHINE_VERDICT_TEXT, PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, PLAYTESTS_SCRIPTED_REPORT_UNREADABLE_TEXT, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
 } from '../../constants/playtests.js';
 import { createAgentTests } from './agentTests.js';
-import { bannedPlace } from '../testCopies/project.js';
+import { bannedPlace, codeOn } from '../testCopies/project.js';
 import { createMachineHealth } from './machineHealth.js';
 import { causeOf } from '../launch/copyStreaks.js';
 import { createNetwork, parseNetwork } from './network.js';
@@ -2819,11 +2819,12 @@ export function createFeature(ctx) {
    */
   async function runProject(project, args, callCtx, onOpened, id) {
     const started = now();
-    const base = { project: { id: project.id, name: project.name } };
+    // Said also when nothing could be tested: which PC's folder was looked at.
+    const on = args.code_on ?? hostOf(project);
+    const base = { project: { id: project.id, name: project.name }, ...codeOn(on, callCtx.files?.device, router?.hub?.()) };
     const halted = () => { halt(callCtx); if (stopping) throw Object.assign(new Error('the gateway is stopping'), { keep: callCtx.left?.() }); };
     // Fetching main, or another checkout's work, may take a while: the call has its answer meanwhile.
     // On another PC, its app opens only what a running call names: it has done that first (began).
-    const on = args.code_on ?? hostOf(project);
     if (!on && (args.change || args.source_dir || args.staged_dir || args.ref)) callCtx.placed?.();
     const held = heldPlace(project, callCtx);
     /** @type {import('./sources.js').Frozen} */

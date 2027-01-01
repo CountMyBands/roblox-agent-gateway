@@ -379,7 +379,8 @@ hub -> app  code.git {"project"}                     {"commit","uncommitted"} | 
 ```
 
 - **Whose project.** A project's name means the one on the caller's PC when several machines have it. `project: 'all'` is every
-  project on the caller's PC; the others are in `hosted_elsewhere`, each with the id that tests it. An agent on any machine may test
+  project on the caller's PC; the others are in `hosted_elsewhere`, each with the id that tests it. A name that only the hub has is
+  the hub's project: for an agent or a project on another PC, each answer's `code_on` names the PC the code came from. An agent on any machine may test
   a project by its id, as `rojo_connect` already syncs it to any machine. A `source_dir` or `staged_dir` opens only for the agents
   of the machine it is on, while their call names it. `rojo_project`'s `add` needs **Machine may host Rojo projects** set to Yes for
   the machine (`rojo.mayHost`).
