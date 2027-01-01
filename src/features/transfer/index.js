@@ -2,7 +2,7 @@
 // Moving instances: copy_instance (serialize in a source Studio and park the
 // bytes on the hub), paste_instance (fetch a parked copy into any Studio) and
 // insert_instance (load a .rbxm/.rbxmx file from the hub's disk into any
-// Studio). The bytes travel Studio -> relay -> Studio over HTTP, or base64 in
+// Studio). save_instances writes instances out as files, one each (saved.js). The bytes travel Studio -> relay -> Studio over HTTP, or base64 in
 // chunks through execute_luau when a Studio can't use HTTP; they never enter
 // an agent's context.
 //
@@ -25,6 +25,7 @@ import { RuleRefusal } from '../../rules/decision.js';
 import { errorText } from '../../machines/backend.js';
 import { fill, textOf, textResult } from '../../core/text.js';
 import { TransferStore, isKey, newKey } from './store.js';
+import { SavedSets } from './saved.js';
 import { relayRouter, startRelay } from './relay.js';
 import { createAppRelayForward } from './forward.js';
 import { checkProblems, describeCheck, relayCause } from './check.js';
@@ -40,7 +41,8 @@ import {
   TRANSFER_PASTE_KEEP_ON_FAILURE_TEXT, TRANSFER_RELAY_METADATA_MAX_CHARS, TRANSFER_RELAY_TOKEN_BYTES, TRANSFER_RELAY_TOKEN_SECRET_NAME, TRANSFER_RELAY_TTL_HOURS, TRANSFER_RELAY_TTL_HOURS_TEXT,
   TRANSFER_RELAY_V3_DEV_PORT, TRANSFER_REPORT_SNIPPET_CHARS, TRANSFER_TAILSCALE_BINARY, TRANSFER_TAILSCALE_CANDIDATES_UNIX,
   TRANSFER_TAILSCALE_CANDIDATES_WINDOWS, TRANSFER_TAILSCALE_TIMEOUT_MS, TRANSFER_TAILSCALE_UNPUBLISH_TIMEOUT_MS, TRANSFER_URL_ORDER,
-  TRANSFER_RELAY_PORT, TRANSFER_PUBLIC_URL,
+  TRANSFER_RELAY_PORT, TRANSFER_PUBLIC_URL, TRANSFER_RBXM_INSTANCE_COUNT_AT, TRANSFER_RELAY_SWEEP_MS, TRANSFER_SAVED_KEY_HEADER, TRANSFER_SAVED_ROUND_BYTES, TRANSFER_SAVED_ROUND_FILES,
+  TRANSFER_SAVED_ROUND_SECONDS,
 } from '../../constants/transfer.js';
 
 /**
@@ -112,6 +114,9 @@ export function createFeature(ctx) {
       detail: { keys: gone.map((m) => m.key), ttlHours: TRANSFER_RELAY_TTL_HOURS },
     }),
   });
+  const saved = new SavedSets(store.dir, { now });
+  /** @type {NodeJS.Timeout|null} */
+  let savedSweep = null;
   const randomToken = () => crypto.randomBytes(TRANSFER_RELAY_TOKEN_BYTES).toString('hex');
   let token = randomToken();
   const getToken = deps.getToken ?? (() => token);
@@ -268,7 +273,7 @@ export function createFeature(ctx) {
     const baseUrl = url || (known && urls.includes(known) ? known : urls[0]);
     if (!baseUrl) return { error: `Machine '${machine}' is remote but the gateway has no address it can reach the relay at: its forward (over its app's link) is not up yet and no Tailscale address was found. Make sure Tailscale is running on this PC, or wait for the forward.` };
     return runReport(fullId, template, {
-      BASE_URL: luauString(baseUrl), TOKEN: luauString(getToken()), REQUIRE_CLASS: luauString(''),
+      BASE_URL: luauString(baseUrl), TOKEN: luauString(getToken()), REQUIRE_CLASS: luauString(''), SOURCE: luauString('paths'), FIRST: '1', MAX_FILES: '0', MAX_BYTES: '0', MAX_SECONDS: '0',
       ALLOW_TOGGLE: 'true', ...values, // TRANSFER_ALLOW_TOGGLE_HTTP_ENABLED
     });
   }
@@ -469,12 +474,13 @@ export function createFeature(ctx) {
   /**
    * Serializes in a Studio without HTTP: the bytes are staged as base64 in a
    * non-archivable ServerStorage folder and read back in chunks.
-   * @param {string} fullId @param {string[]} paths @param {string} label @param {string} [requireClass] @returns {Promise<LuauReport>}
+   * @param {string} fullId @param {string[]} paths @param {string} label @param {Record<string, string>|null} [each] save_instances: one serialization per instance, with these values
+   * @returns {Promise<LuauReport>}
    */
-  async function inlineCopy(fullId, paths, label, requireClass = '') {
+  async function inlineCopy(fullId, paths, label, each = null) {
     const key = newKey();
-    const begin = await runTransferLuau(fullId, SCRIPTS.inlineCopyBegin, { KEY: luauString(key), PATHS: luauStringList(paths), CHUNK: String(TRANSFER_INLINE_COPY_CHUNK_CHARS), REQUIRE_CLASS: luauString(requireClass) });
-    if (begin.error !== undefined) return begin;
+    const begin = await runTransferLuau(fullId, each ? SCRIPTS.inlineCopyBeginEach : SCRIPTS.inlineCopyBegin, { KEY: luauString(key), PATHS: luauStringList(paths), CHUNK: String(TRANSFER_INLINE_COPY_CHUNK_CHARS), ...each });
+    if (begin.error !== undefined || begin.report.bytes === 0) return begin;
     const b = begin.report;
     const pieces = [];
     for (let index = 1; index <= b.chunks; index++) {
@@ -487,7 +493,7 @@ export function createFeature(ctx) {
     const bytes = Buffer.from(encoded, 'base64');
     if (bytes.length !== b.bytes) return { error: `${fullId}: inline copy decoded ${bytes.length} bytes but Studio serialized ${b.bytes}.` };
     const meta = store.put(bytes, { key, name: label, source: `${b.place || ''}` });
-    return { report: { status: 'uploaded', key: meta.key, bytes: meta.bytes, count: b.count, instances: b.instances, shortNames: b.shortNames, expiresAt: meta.expiresAt, chunks: b.chunks } };
+    return { report: { status: 'uploaded', key: meta.key, bytes: meta.bytes, count: b.count, instances: b.instances, shortNames: b.shortNames, each: b.each, expiresAt: meta.expiresAt, chunks: b.chunks } };
   }
 
   /** @param {string} fullId @param {string} key @param {string} parentPath @returns {Promise<LuauReport>} */
@@ -548,6 +554,84 @@ export function createFeature(ctx) {
     const r = up.report;
     activity.event({ type: 'transfer', machine: machineOf(source), studio: source, message: `copied ${r.count} instance(s), ${r.bytes} bytes, key ${r.key} (${check.mode})` });
     return json({ ok: true, stage: 'copied', mode: check.mode, key: r.key, count: r.count, bytes: r.bytes, expiresAt: r.expiresAt });
+  }
+
+  /**
+   * Saves every instance of one call into a set, a round at a time.
+   * @param {string} source @param {CheckReport} check @param {{from: 'paths'|'children'|'selected', paths: string[]}} what @param {ReturnType<SavedSets['begin']>} set
+   * @returns {Promise<{error: string}|{files: Record<string, *>[], failed: {path: string, error: string}[]}>}
+   */
+  async function saveRounds(source, check, { from, paths }, set) {
+    /** @type {Record<string, *>[]} */
+    const files = [];
+    /** @type {{path: string, error: string}[]} */
+    const failed = [];
+    /** @type {number|null} */
+    let total = null;
+    for (let first = 1; ;) {
+      const each = { SOURCE: luauString(from), FIRST: String(first), MAX_FILES: String(TRANSFER_SAVED_ROUND_FILES), MAX_BYTES: String(TRANSFER_SAVED_ROUND_BYTES), MAX_SECONDS: String(TRANSFER_SAVED_ROUND_SECONDS) };
+      const up = check.mode === 'http' ? await runTransferLuau(source, SCRIPTS.uploadEach, { PATHS: luauStringList(paths), LABEL: luauString('save_instances'), ...each }) : await inlineCopy(source, paths, 'save_instances', each);
+      if (up.error !== undefined) return { error: up.error };
+      const r = up.report;
+      total ??= r.each.total;
+      if (r.each.total !== total) return { error: `${source}: what was to be saved changed from ${total} to ${r.each.total} instances while it was being saved; nothing was kept. Save again.` };
+      const bytes = r.key ? store.get(r.key)?.bytes : Buffer.alloc(0);
+      if (r.key) store.delete(r.key);
+      if (bytes?.length !== r.bytes) return { error: `${source}: ${r.bytes} bytes were sent and ${bytes?.length ?? 0} arrived` };
+      let at = 0;
+      for (const f of r.each.files) {
+        if (f.error) { failed.push({ path: f.path ?? paths[f.index - 1], error: f.error }); continue; }
+        const own = bytes.subarray(at, at + f.bytes);
+        at += f.bytes;
+        const file = set.add(f.name, own);
+        const held = own.length >= TRANSFER_RBXM_INSTANCE_COUNT_AT + Int32Array.BYTES_PER_ELEMENT ? own.readInt32LE(TRANSFER_RBXM_INSTANCE_COUNT_AT) : 0;
+        files.push({
+          path: f.path, file, class: f.class, instances: held, bytes: f.bytes,
+          ...(held < f.instances ? { left_out: f.instances - held } : {}), ...(file !== `${f.name}.rbxm` ? { name: f.name } : {}), ...(f.sameName ? { same_name: f.sameName } : {}),
+        });
+      }
+      if (!r.each.next) return { files, failed };
+      first = r.each.next;
+    }
+  }
+
+  /** How an agent on another PC fetches a set: the relay, at the address its own PC reaches it. @param {string} device @param {string} key */
+  function downloadFor(device, key) {
+    const base = relayUrlsFor(device)[0];
+    if (!base) return { problem: `the files are saved, but '${device}' has no way to the hub's relay right now; save them again once its app is connected` };
+    const header = `${TRANSFER_SAVED_KEY_HEADER}: ${key}`;
+    return { url: `${base}/saved`, header, run: [`curl -fsS -H "${header}" -o saved.tar ${base}/saved`, 'tar -xf saved.tar'] };
+  }
+
+  /** @param {Record<string, *>} args @param {{session?: string}} [callCtx] @returns {Promise<ToolResult>} */
+  async function saveInstances(args = {}, callCtx = {}) {
+    const raw = String(args.target_studio_id ?? '').trim();
+    if (!raw) return textResult('save_instances requires target_studio_id (the Studio that has the instances, machine-prefixed, from list_roblox_studios).', true);
+    const paths = Array.isArray(args.instance_paths) ? args.instance_paths.map((p) => String(p).trim()).filter(Boolean) : [];
+    const parent = String(args.children_of ?? '').trim();
+    /** @type {{from: 'paths'|'children'|'selected', paths: string[]}[]} */
+    const asked = [...(paths.length ? [/** @type {const} */ ({ from: 'paths', paths })] : []), ...(parent ? [/** @type {const} */ ({ from: 'children', paths: [parent] })] : []), ...(args.selected === true ? [/** @type {const} */ ({ from: 'selected', paths: [] })] : [])];
+    if (asked.length !== 1) return textResult('save_instances takes one of: instance_paths (e.g. ["game.Workspace.House"]), children_of (each child of that instance), or selected: true (what is selected in that Studio).', true);
+    const source = targetOf(raw, 'save_instances');
+    const check = await transferCheck(source);
+    const problem = checkProblems(check);
+    if (problem) return json({ ok: false, stage: 'preflight', error: problem }, true);
+    if (check.mode !== 'http') inlineOrRefuse(check, 'save_instances');
+    const set = saved.begin();
+    /** @type {Awaited<ReturnType<typeof saveRounds>>} */
+    let got;
+    // Saving edits nothing, but the HttpEnabled flip leaves an undo step.
+    try { got = await keepingUndoBaseline(source, () => saveRounds(source, check, asked[0], set)); } catch (e) { set.drop(); throw e; }
+    if ('error' in got || !got.files.length) {
+      set.drop();
+      return json({ ok: false, stage: 'save', mode: check.mode, ...('error' in got ? { error: got.error } : { error: got.failed.length ? 'none of the instances could be saved' : 'there is nothing there to save', failed: got.failed }) }, true);
+    }
+    const { files, failed } = got;
+    const { key, expiresAt } = set.finish();
+    const device = router.clients.deviceOf(callCtx.session);
+    const bytes = files.reduce((n, f) => n + f.bytes, 0);
+    activity.event({ type: 'transfer', machine: machineOf(source), studio: source, message: `saved ${files.length} instance(s) as files, ${bytes} bytes${device ? `, for an agent on '${device}'` : ''} (${check.mode})` });
+    return json({ ok: failed.length === 0, stage: 'saved', mode: check.mode, count: files.length, bytes, ...(device ? { download: downloadFor(device, key) } : { folder: set.folder }), files, ...(failed.length ? { failed } : {}), expiresAt });
   }
 
   /** @param {Record<string, *>} args @returns {Promise<ToolResult>} */
@@ -664,6 +748,25 @@ export function createFeature(ctx) {
       handler: (/** @type {Record<string, *>} */ args) => copyInstance(args),
     },
     {
+      name: 'save_instances',
+      get description() {
+        return `Save instances from an open Studio (Edit mode) as model files, one .rbxm per instance with its attributes, tags and everything under it, e.g. to put them in git. Reads only. On the hub the answer gives the folder; on any other PC it gives the two commands that fetch the files there. Each file is listed with its instance's path; left_out says how many instances under it Roblox did not save (Archivable off). Copy the files out: they expire after ${TRANSFER_RELAY_TTL_HOURS} hours.`;
+      },
+      inputSchema: {
+        type: 'object',
+        properties: {
+          target_studio_id: { type: 'string', description: 'The Studio that has the instances, machine-prefixed.' },
+          instance_paths: { type: 'array', items: { type: 'string' }, description: 'DataModel paths, e.g. ["game.Workspace.House"]. Of several siblings with one name, Name[2] is the second. No services.' },
+          children_of: { type: 'string', description: 'Instead: save each child of this instance as its own file, e.g. "game.ReplicatedStorage.Assets".' },
+          selected: { type: 'boolean', description: 'Instead: save each instance selected in that Studio.' },
+        },
+        required: ['target_studio_id'],
+        additionalProperties: false,
+      },
+      readOnly: false,
+      handler: (/** @type {Record<string, *>} */ args, /** @type {{session?: string}} */ callCtx) => saveInstances(args, callCtx),
+    },
+    {
       name: 'paste_instance',
       get description() {
         const parent = TRANSFER_PASTE_DEFAULT_PARENT;
@@ -765,8 +868,11 @@ export function createFeature(ctx) {
     if (started) return;
     if (!deps.getToken && deps.secrets) token = await tokenFromSecrets(deps.secrets);
     store.start();
+    saved.sweep();
+    savedSweep = setInterval(() => saved.sweep(), TRANSFER_RELAY_SWEEP_MS);
+    savedSweep.unref?.();
     const listen = deps.relayPort ?? deps.relayListenPort ?? NETWORK_RELAY_INTERNAL_PORT ?? advertisedPort;
-    relay = await startRelay({ store, activity, getToken, port: listen });
+    relay = await startRelay({ store, saved, activity, getToken, port: listen });
     if (deps.relayPort !== undefined) advertisedPort = relay.port;
     started = true;
     activity.event({ type: 'transfer', message: `relay listening on ${relay.url}${relay.port !== advertisedPort ? ` behind ${localUrl()}` : ''}` });
@@ -782,6 +888,8 @@ export function createFeature(ctx) {
   async function stop({ quitting = false } = {}) {
     started = false;
     store.stop();
+    if (savedSweep) clearInterval(savedSweep);
+    savedSweep = null;
     for (const { forward } of forwards.values()) forward.stop();
     forwards.clear();
     if (tailscaleState === 'published' && (quitting || !DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY)) {
@@ -822,6 +930,7 @@ export function createFeature(ctx) {
     stop,
     // For the integrator: the dashboard, gateway_status, the Studio list and other features.
     store,
+    saved,
     summary,
     statusForAgents,
     relayRouter: () => relayRouter({ store, activity, getToken }),

@@ -390,6 +390,7 @@ export const TOOLS_PLAIN_NAMES = Object.freeze({
   run_playtest: 'Run scripted tests',
   playtest_result: 'Read a test run',
   save_image: 'Save an image',
+  save_instances: 'Save objects as files',
   save_place: 'Save the place',
   screen_capture: 'Screenshot Studio',
   script_grep: 'Search script text',

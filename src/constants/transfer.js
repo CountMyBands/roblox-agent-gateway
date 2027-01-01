@@ -608,3 +608,72 @@ export const TRANSFER_PUBLIC_URL = null;
  */
 export const TRANSFER_ALLOW_TOGGLE_HTTP_ENABLED = true;
 
+// ---------------------------------------------------------------- save_instances
+
+/**
+ * Folder beside the parked copies where save_instances writes, one folder per call.
+ *
+ * Why: The files live and expire with the parked copies (TRANSFER_RELAY_TTL_HOURS); nothing else in the data folder is theirs.
+ * v2: none: new in v3
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: save_instances
+ */
+export const TRANSFER_SAVED_FOLDER = 'saved';
+
+/**
+ * Longest file name save_instances writes (characters, before .rbxm).
+ *
+ * Why: Windows takes 255 in a name; this leaves room for " (2)" and a folder path in front. The answer says when a name was changed.
+ * v2: none: new in v3
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: save_instances
+ */
+export const TRANSFER_SAVED_NAME_MAX_CHARS = 120;
+
+/**
+ * Header that carries a save_instances download's key.
+ *
+ * Why: A header, never the URL, as the relay token; the key opens that one call's files and nothing else.
+ * v2: none: new in v3
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: save_instances
+ */
+export const TRANSFER_SAVED_KEY_HEADER = 'x-transfer-key';
+
+/**
+ * Instances one round of save_instances serializes at most.
+ *
+ * Why: Not a limit on a call, which goes on in rounds until all are saved: an execute_luau answer is cut at about 100,000 characters, and each instance takes up to a few hundred in it.
+ * v2: none: new in v3
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: save_instances
+ */
+export const TRANSFER_SAVED_ROUND_FILES = 200;
+
+/**
+ * Bytes after which a round of save_instances sends what it has.
+ *
+ * Why: Not a limit on a call or an instance (TRANSFER_RELAY_MAX_MB is): one request stays small enough to send in a moment.
+ * v2: none: new in v3
+ * Applies to: save_instances
+ */
+export const TRANSFER_SAVED_ROUND_BYTES = 16_777_216;
+
+/**
+ * Seconds after which a round of save_instances sends what it has.
+ *
+ * Why: Not a limit on a call: serializing holds Studio's main thread, and a round this short never reaches the time limit of an execute_luau call.
+ * v2: none: new in v3
+ * Applies to: save_instances
+ */
+export const TRANSFER_SAVED_ROUND_SECONDS = 5;
+
+/**
+ * Where a .rbxm file keeps how many instances it holds (byte offset, 32-bit little-endian).
+ *
+ * Why: Compared with the count in Studio, so a file Roblox left instances out of (Archivable off) is never taken for whole.
+ * v2: none: new in v3
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: save_instances
+ */
+export const TRANSFER_RBXM_INSTANCE_COUNT_AT = 20;
