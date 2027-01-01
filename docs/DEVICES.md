@@ -370,6 +370,34 @@ Messages (`src/devices/blenderHost.js` has their shapes): `blender.find`, `blend
 `blender.status`, `blender.read`, `blender.stop`, `blender.drop`, `blender.open`, `blender.step`, `blender.stepAnswer`, `blender.end`, `blender.others`, `blender.install`,
 `blender.removeOld`, `blender.installStatus`. An app without them is skipped, and says it needs an update.
 
+### Agents that fix machines
+
+Most agents can't look inside a machine or change a protected setting. One whose job that is can be given the power to
+(the user, 2026-12-31), by name, and any number of agents can have some:
+
+1. The agent calls `agent_access` with its name, the powers it needs and why. It gets its key at once, which opens nothing yet.
+2. A person answers on the hub's dashboard, **Settings › Agent access**: a switch per power, the machines they count on, **Allow** or **No**.
+3. From then on each request with that key in the header `x-gateway-agent-key` has those powers. A pause or a removal counts at its next call.
+
+| Power | Opens |
+|---|---|
+| Look | `machine_check`: memory, the biggest programs, each Studio, StudioMCP and Blender, disks, the end of the app's log |
+| Fix | `machine_fix`: end a stuck program (`MACHINES_REPAIR_MAY_END`), restart the gateway app |
+| Settings | `settings_update` and `settings_revert` for safety rails too, except `TOOLS_ACCESS_SETTINGS_NEVER` (uploads, screening, permissions, the hub, places agents keep out of) |
+| Commands | `machine_command`: anything, in PowerShell or sh, as the person signed in |
+| Restart PC | `machine_restart`, Windows only |
+
+- The tools behind a power are listed only for an agent that has it. `gateway_restart` stays open to every agent.
+- **Left alone**, whatever an agent was given: a machine whose **Agents may fix it** is off (`machines.agentsMayFix`, which each
+  device's own dashboard can switch), a Studio window a person opened, a PC or app something is being tested on or (for a PC restart)
+  somebody uses, and the hub, which never restarts this way.
+- The work is done by that machine's own app (`src/machines/repairHost.js`: `repair.look`, `repair.end`, `repair.command`,
+  `repair.restartApp`, `repair.restartPc`), so its app must be new enough. A machine that is not connected can't be reached this way.
+- **Written down**: every use, with who, where, what, why and how it went, in `<data>/logs/agent-access.jsonl`, on the same page, in
+  Activity, and in that machine's own app log.
+- The list of agents is in the secret store with only a hash of each key (`src/core/agentAccess.js`). It is a guard, not a wall: an
+  agent that runs on the hub as the person signed in can read what that person can, another agent's key among it.
+
 ### Load
 
 Every 15 seconds the hub reads how busy each machine is (`load.read`: processor and memory, a Mac's memory as macOS

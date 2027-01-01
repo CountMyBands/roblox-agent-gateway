@@ -491,3 +491,88 @@ export const MACHINES_MODE_OPEN_PLACE = Object.freeze(['developer', 'both']);
  * Applies to: open_place
  */
 export const MACHINES_MODE_OPEN_PLACE_TEXT = "{label} is in {mode} mode, so agents' open_place does not open Studio there. Open it on {open} instead. If none fits, tell the user: only they change a machine's Mode, in Devices or Settings.";
+
+// ---------------------------------------------------------------- agents fixing a machine (src/machines/repairHost.js)
+
+/**
+ * The programs an agent with the power Fix may end, by process name.
+ *
+ * Why: what the gateway itself works with. Anything else on a PC is its owner's; ending it takes the power Commands.
+ * v2: none: new in v3
+ * Safety rail: protects the user's machines or work.
+ * Applies to: machine_fix
+ */
+export const MACHINES_REPAIR_MAY_END = Object.freeze(['RobloxStudio', 'RobloxStudioBeta', 'StudioMCP', 'RobloxCrashHandler', 'blender', 'rojo']);
+
+/**
+ * How many of a machine's programs machine_check names, by the memory they hold.
+ *
+ * Why: what fills a machine is among the biggest; the rest are counted together.
+ * v2: none: new in v3
+ * Applies to: machine_check
+ */
+export const MACHINES_REPAIR_PROGRAMS_SHOWN = 15;
+
+/**
+ * How many lines of the app's own log machine_check shows when it is asked for no other number, and the most it gives.
+ *
+ * Why: the last minutes of a quiet app; more only on purpose, as an agent reads every line.
+ * v2: none: new in v3
+ * Applies to: machine_check
+ */
+export const MACHINES_REPAIR_LOG_LINES = 40;
+/** The most lines of the app's log one look gives (MACHINES_REPAIR_LOG_LINES). */
+export const MACHINES_REPAIR_LOG_LINES_MAX = 400;
+/** How much of the end of the app's log is read for them (bytes): 400 long lines. */
+export const MACHINES_REPAIR_LOG_BYTES = 256 * 1024;
+
+/**
+ * How long a command may run when the agent gives no time, and at most (seconds).
+ *
+ * Why: most answers come in seconds; ten minutes covers an install. Something longer is started to run on its own.
+ * v2: none: new in v3
+ * Applies to: machine_command
+ */
+export const MACHINES_REPAIR_COMMAND_SECONDS = 60;
+/** The most a command may run (seconds, MACHINES_REPAIR_COMMAND_SECONDS). */
+export const MACHINES_REPAIR_COMMAND_MAX_SECONDS = 600;
+
+/**
+ * How much of a command's output comes back (bytes, its end).
+ *
+ * Why: how it ended is at the end, and a listing of a whole disk would fill an agent's memory.
+ * v2: none: new in v3
+ * Applies to: machine_command
+ */
+export const MACHINES_REPAIR_OUTPUT_BYTES = 24 * 1024;
+
+/**
+ * A command whose output grows past this is ended (bytes).
+ *
+ * Why: a command that prints for ever would fill the disk of the machine it was meant to help.
+ * v2: none: new in v3
+ * Applies to: machine_command
+ */
+export const MACHINES_REPAIR_OUTPUT_MAX_BYTES = 50 * 1024 * 1024;
+
+/**
+ * How much longer than its own work the hub waits for a machine's answer (ms).
+ *
+ * Why: the machine ends the work itself and says how it went; the link needs a moment for that.
+ * v2: none: new in v3
+ * Applies to: machine_command, machine_check, machine_fix, machine_restart
+ */
+export const MACHINES_REPAIR_ANSWER_MARGIN_MS = 15_000;
+
+/**
+ * How long a PC waits before it restarts (seconds), with a notice on its screen.
+ *
+ * Why: whoever just sat down can still stop it (shutdown /a).
+ * v2: none: new in v3
+ * Safety rail: protects the user's work.
+ * Applies to: machine_restart
+ */
+export const MACHINES_REPAIR_RESTART_NOTICE_SECONDS = 60;
+
+/** How long the app waits before it restarts itself (ms), so its answer still reaches the hub. */
+export const MACHINES_REPAIR_APP_RESTART_DELAY_MS = 1500;

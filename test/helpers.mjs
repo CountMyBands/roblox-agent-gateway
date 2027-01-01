@@ -30,7 +30,7 @@ export const mockMachine = (id, env = {}, extra = {}) => ({
   ...extra,
 });
 
-/** The app each appMachine() runs (its Studio, place host and Rojo host), by the machine entry. @type {WeakMap<object, {studioMcp: *, placeHost: *, rojoHost: *}>} */
+/** The app each appMachine() runs (its Studio, place host and Rojo host), by the machine entry. @type {WeakMap<object, {studioMcp: *, placeHost: *, rojoHost: *, repairHost: *}>} */
 const APPS = new WeakMap();
 
 /**
@@ -38,11 +38,11 @@ const APPS = new WeakMap();
  * its app here (the real device client, with the mock as its Studio and placeHost as its place host) and pairs it with
  * a code made for that machine (Pair again), so it connects as a paired machine does.
  * @param {string} id @param {Record<string, string>} [env] MOCK_* settings of its Studio
- * @param {{os?: 'windows'|'mac', placeHost?: *, rojoHost?: *} & Record<string, *>} [o]  rojoHost: the app's Rojo host (devices/rojoHost.js), for projects hosted there
+ * @param {{os?: 'windows'|'mac', placeHost?: *, rojoHost?: *, repairHost?: *} & Record<string, *>} [o]  rojoHost: the app's Rojo host (devices/rojoHost.js), for projects hosted there
  */
-export const appMachine = (id, env = {}, { os: osName = 'mac', placeHost = null, rojoHost = null, ...extra } = {}) => {
+export const appMachine = (id, env = {}, { os: osName = 'mac', placeHost = null, rojoHost = null, repairHost = null, ...extra } = {}) => {
   const m = { id, label: `${id} label`, enabled: true, os: osName, transport: { kind: 'device', command: '', args: [], env: {} }, ...extra };
-  APPS.set(m, { studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: id, ...env } }, placeHost, rojoHost });
+  APPS.set(m, { studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: id, ...env } }, placeHost, rojoHost, repairHost });
   return m;
 };
 
@@ -126,8 +126,8 @@ export async function startGateway(machines, { values = [], waitConnected = true
   const apps = [];
   try {
     for (const m of withApps) {
-      const { studioMcp, placeHost, rojoHost } = /** @type {{studioMcp: *, placeHost: *, rojoHost: *}} */ (APPS.get(m));
-      const app = createDeviceClient({ secrets: new MemorySecretStore(), version: '3.0.0-test', hostname: m.label, platform: m.os === 'windows' ? 'win32' : 'darwin', studioMcp, placeHost, rojoHost });
+      const { studioMcp, placeHost, rojoHost, repairHost } = /** @type {{studioMcp: *, placeHost: *, rojoHost: *, repairHost: *}} */ (APPS.get(m));
+      const app = createDeviceClient({ secrets: new MemorySecretStore(), version: '3.0.0-test', hostname: m.label, platform: m.os === 'windows' ? 'win32' : 'darwin', studioMcp, placeHost, rojoHost, repairHost });
       apps.push(app);
       const res = await fetch(`${gw.url.replace(/\/mcp$/, '')}/api/devices/pairing`, { method: 'POST', headers: { 'content-type': 'application/json', [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() }, body: JSON.stringify({ attach: m.id }) });
       const made = await res.json();

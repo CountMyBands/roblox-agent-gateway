@@ -66,6 +66,16 @@
 .set-link { text-decoration: none; }
 .set-link:hover { background: var(--raised); }
 
+/* Agent access */
+.acc-why { color: var(--ink); line-height: 20px; }
+.acc-machines { align-items: flex-start; }
+.acc-chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.acc-chip { height: 26px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
+.acc-chip.on { background: var(--raised); border-color: var(--ink-2); color: var(--ink); }
+.acc-chip[disabled] { cursor: default; opacity: .6; }
+.acc-answer { justify-content: flex-end; }
+.acc-what { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* Controls */
 .set-num { display: inline-flex; align-items: center; width: 92px; height: 32px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--page); padding: 0 10px; gap: 6px; cursor: text; }
 .set-num:focus-within { border-color: var(--ink-2); }

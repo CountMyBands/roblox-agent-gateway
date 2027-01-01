@@ -857,6 +857,8 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       secrets, studioMcp: pc.transport, version, log: (/** @type {string} */ line) => log(`[device] ${line}`),
       // Rojo projects the hub hosts here, with this app's own Rojo, their logs in this app's data folder (devices/rojoHost.js).
       dataDir, run: deps.run, loadMeter: loadMeter(),
+      // An agent the user gave the power Fix (machine_fix): the same restart as the tray's.
+      restartApp: (/** @type {string} */ by) => { void quitApp('restart', { by: `${by}, an agent with access` }); },
       // On a Mac: screenshots and permissions for the hub (screen.capture, permissions.*: machine_screenshot).
       mac: macAccess,
       placeHost: deps.createPlaceHost({ machine: { id: os.hostname(), transport: pc.transport }, os: hostOs, remote: false, run: deps.run }),

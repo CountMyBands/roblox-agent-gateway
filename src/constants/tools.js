@@ -561,3 +561,117 @@ export const TOOLS_LIST_CHANGED_FILE = 'mcp-tool-lists.json';
  * Applies to: TOOLS_LIST_CHANGED_NOTIFY
  */
 export const TOOLS_LIST_CHANGED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+
+// ---------------------------------------------------------------- agents that may do more (src/core/agentAccess.js)
+
+/**
+ * The header an agent's key comes in, on every request to the agent endpoint.
+ *
+ * Why: its own header, so a paired machine's app can pass it on beside that machine's own sign-in, and a client that
+ * knows nothing of it is simply an agent without extra powers.
+ * v2: none: new in v3
+ * Applies to: agent_access, machine_check, machine_fix, machine_command, machine_restart, settings_update, settings_revert
+ */
+export const TOOLS_ACCESS_KEY_HEADER = 'x-gateway-agent-key';
+
+/**
+ * Random bytes in an agent's key (hex, so twice as many characters).
+ *
+ * Why: 32 bytes cannot be guessed, as a device's token (DEVICES_TOKEN_BYTES).
+ * v2: none: new in v3
+ * Applies to: agent_access
+ */
+export const TOOLS_ACCESS_KEY_BYTES = 32;
+
+/**
+ * Where the agents with access are kept: one value in the secret store.
+ *
+ * Why: what an agent may do is not in a plain file, where an agent working on this PC could write itself more.
+ * v2: none: new in v3
+ * Safety rail: protects the user's machines and settings.
+ * Applies to: agent_access, Settings
+ */
+export const TOOLS_ACCESS_SECRET_NAME = 'agents.access';
+
+/**
+ * The powers a person can give an agent, in the order Settings shows them: each one's name there and the line under it.
+ *
+ * Why: one switch each, so an agent that only watches never gets to run commands.
+ * v2: none: new in v3
+ * Learned from: the user, 2026-12-31: "We need to like give her some kind of special permission. Make it like a production app because we might have more agents in the future that might need to fix this kind of stuff"
+ * Safety rail: protects the user's machines and settings.
+ * Applies to: agent_access, Settings
+ */
+export const TOOLS_ACCESS_POWERS = Object.freeze({
+  look: Object.freeze({ title: 'Look', line: 'Programs, memory, disk space and the app’s log.' }),
+  fix: Object.freeze({ title: 'Fix', line: 'End a stuck Studio or Blender, restart the gateway app.' }),
+  settings: Object.freeze({ title: 'Settings', line: 'Protected ones too. Never uploads or permissions.' }),
+  commands: Object.freeze({ title: 'Commands', line: 'Run anything there, as the person signed in.' }),
+  restart: Object.freeze({ title: 'Restart PC', line: 'Only while nobody uses it and nothing runs.' }),
+});
+
+/**
+ * The settings no agent changes, whatever it was given: those whose id starts with one of these.
+ *
+ * Why: the rest can be put back with Undo. These decide who may do what (permissions, this access itself, the hub), what
+ * reaches Roblox under the user's account and money (uploads, screening), and which of the user's places agents keep out of.
+ * v2: none: new in v3
+ * Learned from: the user, 2026-12-07: a safety rail is changed "never by an agent"; 2026-12-31: an agent given Settings may, these excepted
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: settings_update, settings_revert, settings_list
+ */
+export const TOOLS_ACCESS_SETTINGS_NEVER = Object.freeze(['devices.can', 'machines.agentsMayFix', 'machines.hub', 'uploads.', 'screening.', 'studio.launch.placesAgentsCantOpen', 'playtests.placesAgentsCantPlaytest']);
+
+/**
+ * How long a name people know an agent by may be (characters).
+ *
+ * Why: it is a name in a list, not a description.
+ * v2: none: new in v3
+ * Applies to: agent_access
+ */
+export const TOOLS_ACCESS_NAME_MAX_CHARS = 40;
+
+/**
+ * How much of an agent's reason for asking is kept (characters).
+ *
+ * Why: the person deciding reads a line or two.
+ * v2: none: new in v3
+ * Applies to: agent_access
+ */
+export const TOOLS_ACCESS_WHY_MAX_CHARS = 300;
+
+/**
+ * How many agents may wait for a first answer at once.
+ *
+ * Why: any agent can ask, and a list of dozens would hide the one that matters.
+ * v2: none: new in v3
+ * Applies to: agent_access
+ */
+export const TOOLS_ACCESS_ASK_MAX = 5;
+
+/**
+ * How long a first ask nobody answered keeps its name (ms).
+ *
+ * Why: an agent that gave up should not hold a place for ever; a week covers a holiday weekend.
+ * v2: none: new in v3
+ * Applies to: agent_access
+ */
+export const TOOLS_ACCESS_ASK_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** What an agent without a key is told when it needs a power. */
+export const TOOLS_ACCESS_NO_KEY_TEXT = "This needs the power '{title}' ({power}), which a person gives one agent at a time. If it is your job, ask for it with agent_access; otherwise tell the user what you found.";
+
+/** What an agent is told whose key nobody has. */
+export const TOOLS_ACCESS_UNKNOWN_KEY_TEXT = 'The key you sent is not known: your access was removed, or the key is wrong. Tell the user. To ask again, call agent_access without the key.';
+
+/** What a paused agent is told. */
+export const TOOLS_ACCESS_PAUSED_TEXT = "'{name}' is paused: the user stopped your extra powers under Settings, Agent access. Do nothing that needs them.";
+
+/** What an agent is told that has a key and not this power. */
+export const TOOLS_ACCESS_NO_POWER_TEXT = "'{name}' does not have the power '{title}' ({power}). Ask for it with agent_access and say why, or tell the user.";
+
+/** What an agent is told when its powers do not count on a machine. */
+export const TOOLS_ACCESS_MACHINE_TEXT = "'{name}' may do this only on: {machines}. This is {where}.";
+
+/** What an agent is told for a setting no agent changes. */
+export const SETTINGS_AGENTS_NEVER_TEXT = "'{title}' ({rule}) is never changed by an agent, whatever access it has: only the user does, in the dashboard's Settings. Tell the user what to change and why.";

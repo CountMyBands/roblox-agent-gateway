@@ -42,6 +42,7 @@ import { stopStep } from './stopStep.js';
 import { apiRouter } from './api.js';
 import { signInShown } from './tray.js';
 import { createAuth, loadAdminToken } from './auth.js';
+import { createAgentAccess } from './agentAccess.js';
 import { createMachineRegistry, deviceTransport, migrateToAppLink, toAppLink } from '../machines/registry.js';
 import { formerIdsOf } from '../machines/machineId.js';
 import { createPairing } from '../machines/pairing.js';
@@ -77,6 +78,7 @@ import { createFeature as createProblems } from '../features/problems/index.js';
 import { createProblemStore } from '../features/problems/store.js';
 import { createFeature as createDeviceTools } from '../features/devices/index.js';
 import { createFeature as createSettingsTools } from '../features/settings/index.js';
+import { createFeature as createAgentTools } from '../features/agentAccess/index.js';
 import { createSettings } from './settings.js';
 import { createProcessListCache, osOf, realPlaceHosts, studioLogPlaceReader, studioProcessLister } from '../machines/placeHost.js';
 import { MACHINES_NAME_PATTERN } from '../constants/machines.js';
@@ -100,7 +102,7 @@ import { APP_UPDATE_NAMES_SYNCS_IN_PLAY, APP_UPDATE_SYNCS_IN_PLAY_EVERY_MS } fro
  * @property {() => number} [now]
  * @property {{find: (project: string) => {project: {id: string, name: string, projectPath: string}}|{error: string}, list?: () => {id: string}[]}} [projects]
  *   the projects open_test_copy and run_playtest find; default: the Rojo feature's (rojo.projects)
- * @property {Partial<Record<'studios'|'playtests'|'signIn'|'launch'|'rojo'|'testCopies'|'uploads'|'transfer'|'images'|'devices'|'scripted'|'status', Record<string, *>>>} [features]  per-feature deps, merged last
+ * @property {Partial<Record<'studios'|'playtests'|'signIn'|'launch'|'rojo'|'testCopies'|'uploads'|'transfer'|'images'|'devices'|'scripted'|'status'|'agentAccess', Record<string, *>>>} [features]  per-feature deps, merged last
  * @property {{start?: (b: Backend) => void, randomCode?: () => string, now?: () => number}} [addMachines]
  *   Add a machine (machines/registry.js, pairing.js): start connects a new machine (default Backend.start; tests pass a no-op);
  *   randomCode, now: tests' known pairing code and clock
@@ -690,13 +692,31 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     changed: () => scripted.machinesChanged(),
   });
 
+  // Agents a person gave more powers (agentAccess.js), and the tools those open: looking into a machine and fixing it.
+  const access = createAgentAccess({ secrets, activity, machines: () => [...router.backends.keys()], dataDir, ...(deps.now ? { now: deps.now } : {}) });
+  const agentTools = createAgentTools({
+    ...ctx,
+    deps: {
+      access, devices, ...(deps.run ? { run: deps.run } : {}),
+      windows: async (machine) => (await Promise.all(S.snapshot().filter((s) => s.machine === machine).map(async (s) => {
+        const id = s.target_studio_id;
+        const p = await S.processOf(id).catch(() => null);
+        return p && 'pid' in p ? [{ id, pid: p.pid, byGateway: Boolean(testCopies.copies.testCopyOf(id)) || L.launcher.openedAs(id)?.launched === true }] : [];
+      }))).flat(),
+      runningOn: (machine) => testsOnRef?.(machine) ?? [],
+      inUse: (machine) => { const load = deviceLoad.loadOf(machine); return load ? load.inUse : 'the gateway can\'t tell whether someone uses it'; },
+      personAt: (machine) => deviceLoad.personAt(machine),
+      ...fd.agentAccess,
+    },
+  });
+
   // Settings, one service for the dashboard's /api/settings and the settings_* tools (applyRules is set below, before any call).
-  const settings = createSettings({ rules, store, activity, machines: () => [...router.backends.keys()], onRulesChanged: () => { void applyRules(); }, registry: () => machineRegistryRef, machineOf: (m) => router.backends.get(m)?.machine ?? null,
+  const settings = createSettings({ rules, store, activity, machines: () => [...router.backends.keys()], onRulesChanged: () => { void applyRules(); }, registry: () => machineRegistryRef, access, machineOf: (m) => router.backends.get(m)?.machine ?? null,
     osOf: (m) => { const b = router.backends.get(m); return b ? osOf(b.machine, rules, b.remote) : null; } });
   /** The machines registry, built below (machine_rename reads it once it exists). @type {*} */
   let machineRegistryRef = null;
   const settingsTools = createSettingsTools({ settings: () => settings, machines: () => [...router.backends.keys()], exampleMachine: () => String(router.hubName?.() ?? router.hub?.() ?? 'machine'), renamer: () => /** @type {*} */ (machineRegistryRef) });
-  const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, deviceTools, scripted, blender, deviceLoad, status, deviceHealth, settingsTools];
+  const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, deviceTools, scripted, blender, deviceLoad, status, deviceHealth, settingsTools, agentTools];
   router.use({
     tools: features.flatMap((f) => /** @type {*} */ (f.tools)),
     hooks: {
@@ -766,7 +786,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   let listening = null;
   const applyRules = createRulesApplier({ rules, activity, backends: () => router.backends.values(), devices, rojo, playtests: playtests.playtests });
   const api = apiRouter({
-    rules, store, settings, activity, router, auth, leases, adding, devices,
+    rules, store, settings, activity, router, auth, leases, adding, devices, access,
     features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools, launch: L, keys, deviceHealth, deviceLoad, blender, staleLinks, setup, problems },
     info: () => ({ version: VERSION, port: listening, devicePort: devices?.listening?.port ?? null }),
     // A settings change takes effect at once (rulesApplied.js): the playtest queue, the device port's LAN side,
@@ -776,7 +796,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     desktop: shell.desktop ?? null, releases: shell.releases ?? null, pickFile: shell.pickFile ?? null,
   });
   apiRef = api;
-  endpointRef = createAgentEndpoint({ rules, router, version: VERSION, toolList });
+  endpointRef = createAgentEndpoint({ rules, router, version: VERSION, toolList, access });
 
   for (const b of backends) b.start();
   /** @param {{name: string}} f @param {unknown} e */
@@ -786,7 +806,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   }
   let server;
   try {
-    server = await startServer({ rules, router, activity, version: VERSION, port, api, auth, toolList });
+    server = await startServer({ rules, router, activity, version: VERSION, port, api, auth, toolList, access });
   } catch (e) {
     await stopAll();
     throw e;
