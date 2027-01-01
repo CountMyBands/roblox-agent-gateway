@@ -82,8 +82,9 @@ export function pathsIn(value, found = []) {
  *   dataDir: the app's data folder; threads, platform, holdMs, chunkBytes, now: tests
  */
 export function createFilesHost({ dataDir, threads = createFilesThreads(), platform = process.platform, holdMs = DEVICES_FILES_ANSWER_HOLD_MS, chunkBytes = DEVICES_LINK_CHUNK_BYTES, now = Date.now }) {
+  // Made by the first result saved in it: a full disk or a folder that can't be written then fails that request alone,
+  // never the app's link.
   const results = path.join(dataDir, DEVICES_FILES_RESULTS_FOLDER);
-  fs.mkdirSync(results, { recursive: true });
   /** @type {Set<string[]>} what each running call of an agent here names */
   const calls = new Set();
   /** @type {Map<string, Upload>} */

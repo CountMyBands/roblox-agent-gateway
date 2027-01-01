@@ -1,5 +1,6 @@
 // Files on a paired machine that its own agents name (src/devices/filesHost.js, filesWorker.js): what the app opens and
 // what it never does, on real folders; and the whole way from an agent's call there to the hub asking for its file.
+import './temp.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -124,6 +125,23 @@ test('results: saved in the app\'s own results folder without a call, opened aga
     await f.m('stat', { path: saved.path });
     await waitFor(() => fs.readdirSync(path.dirname(saved.path)).length === 1, 5000, 'the abandoned part-file to go');
     await assert.rejects(f.m('finish', { upload, sha256: '' }), /no such upload/);
+  } finally { f.host.close(); }
+});
+
+test('a results folder that cannot be made fails only what is saved there: the rest works, and so does saving once it can', async () => {
+  const f = fixture();
+  try {
+    const inTheWay = path.join(f.dataDir, 'results');
+    assert.ok(!fs.existsSync(inTheWay), 'nothing is made while the app starts');
+    fs.writeFileSync(inTheWay, 'a file where the folder goes');
+    await assert.rejects(f.write({ result: 'images/a.png' }, 'a picture'), /results/);
+    assert.deepEqual(await f.m('tidy', { folder: 'images', days: 1 }), { deleted: 0 });
+    const over = f.host.calling(call({ file: path.join(f.art, 'note.txt') }));
+    assert.equal(await f.read(path.join(f.art, 'note.txt')), 'hello');
+    over();
+    fs.rmSync(inTheWay);
+    const saved = await f.write({ result: 'images/a.png' }, 'a picture');
+    assert.equal(fs.readFileSync(saved.path, 'utf8'), 'a picture');
   } finally { f.host.close(); }
 });
 
