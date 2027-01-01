@@ -1284,3 +1284,62 @@ export const DEVICES_UNANSWERED_RECHECK_METHOD = 'host.listStudioProcesses';
  * What DEVICES_UNANSWERED_SKIPS_PLAYTESTS tells agents; {placeholders} are filled in at runtime.
  */
 export const DEVICES_UNANSWERED_SKIPS_PLAYTESTS_TEXT = "'{machine}' did not answer {method} the last time the gateway asked: test copies go to other machines until it answers again";
+
+// ------------------------------------------------- files of this machine's own agents (devices/filesHost.js)
+
+/**
+ * The folder in a paired app's data folder that results of its agents' calls are saved in: pictures, clips, reports.
+ *
+ * Why: An agent on that machine can open them there. It is the one part of the app's data folder that files.* reads and writes.
+ * Applies to: files.*
+ */
+export const DEVICES_FILES_RESULTS_FOLDER = 'results';
+
+/**
+ * How long (ms) the app works on one files.* request before it answers "still waiting"; the hub then asks again.
+ *
+ * Why: On a Mac the first look into Documents, Desktop or Downloads waits until a person clicks Allow. A request the link
+ * gets no answer to (DEVICES_REQUEST_TIMEOUT_MS) also marks the machine as not answering, which keeps test copies off it.
+ * Applies to: files.*
+ */
+export const DEVICES_FILES_ANSWER_HOLD_MS = 5000;
+
+/**
+ * How long (ms) a thread that reads files for files.* stays ready without work.
+ *
+ * Why: A file crosses in many pieces, and starting a thread for each one would slow it down. After that its memory is free.
+ * Applies to: files.*
+ */
+export const DEVICES_FILES_WORKER_IDLE_MS = 10_000;
+
+/**
+ * What an agent is told while a Mac waits for a person to allow a folder.
+ *
+ * Why: Only the person at that Mac can go on, and nothing else says so.
+ * Applies to: files.*
+ */
+export const DEVICES_FILES_MAC_WAITS_TEXT = 'This Mac may be asking on its screen whether Roblox Agent Gateway may open that folder. Someone there has to click Allow.';
+
+/**
+ * What an agent is told about a path that no call it is making names.
+ *
+ * Why: The app opens a file only for a call of its own agents that names it, or a folder above it, and only while that call runs.
+ * Applies to: files.*
+ */
+export const DEVICES_FILES_NOT_NAMED_TEXT = "'{path}' is not in what a running call on this PC names, so the app does not open it.";
+
+/**
+ * What an agent is told about a path in the app's own data folder.
+ *
+ * Why: This machine's pairing is kept there.
+ * Applies to: files.*
+ */
+export const DEVICES_FILES_OWN_DATA_TEXT = "'{path}' is in the gateway app's own data folder, which it never opens for a call.";
+
+/**
+ * What an agent is told about a path on another computer (\\server\share, or a drive letter that stands for one).
+ *
+ * Why: Opening one signs in to that computer with this person's account, and can hang for a long time when it is away.
+ * Applies to: files.*
+ */
+export const DEVICES_FILES_NETWORK_TEXT = "'{path}' is on another computer. Copy it to a disk of this PC first.";
