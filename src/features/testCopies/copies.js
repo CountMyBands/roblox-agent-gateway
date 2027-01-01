@@ -1785,6 +1785,26 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     return true;
   }
 
+  /** @param {string} targetStudioId */
+  const recordOf = (targetStudioId) => {
+    const copy = testCopyOf(targetStudioId);
+    return copy ? registry.get(keyOf(copy.machine, copy.file)) ?? null : null;
+  };
+  /** The run_playtest run a copy was opened for, or null. @param {string} targetStudioId @returns {string|null} */
+  const runOf = (targetStudioId) => recordOf(targetStudioId)?.run ?? null;
+  /**
+   * The user took a run_playtest run's copy from it (the dashboard's Save, Restart or Close): from here it is a copy of
+   * no run, counted and closed when idle like any other.
+   * @param {string} targetStudioId
+   */
+  function leaveRun(targetStudioId) {
+    const record = recordOf(targetStudioId);
+    if (!record) return;
+    delete record.scripted;
+    delete record.run;
+    saveRegistry();
+  }
+
   /** The copy is still being built, delivered or launched (its slot is held). @param {CopyRecord} r */
   const making = (r) => [...starting].some((s) => s.machine === r.machine && s.file && sameFile(s.file, r.file));
 
@@ -2219,7 +2239,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     open, openForAgent, carryOnTickets, stopTickets, saveFirst, build, testCopyOf, syncCopy, closeCopy,
     /** How long a machine's last test copies took from being made to their window connecting, newest first; connected: false: it had not after that long. @param {string} machine */
     recentOpenings: (machine) => (openings.get(machine) ?? []).map((o) => ({ ...o })),
-    whileReopening, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, comingCount, launchingFor, byTarget, openCount, downloadPlace: download,
+    whileReopening, leaveRun, runOf, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, comingCount, launchingFor, byTarget, openCount, downloadPlace: download,
     playChildren, stopPlayChildren, playtestMachines, machinesOut, machinesAway, openTrial, reserve, claimBlender,
     /** The Blender jobs taking room now, and the slots they take on a machine. */
     blenders: () => [...blenders].map((b) => ({ ...b })),

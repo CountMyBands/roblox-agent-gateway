@@ -365,6 +365,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
         return accounts.keyFor(account, 'publish');
       },
       playtestHolder: (fullId) => playtests.playtests.holderOf(fullId),
+      // The user's own window buttons work during a playtest: what each needs ended first (launch/userActions.js).
+      fromRun: (fullId, work) => scripted.takeCopy(fullId, work),
+      stopPlay: (fullId) => playtests.playtests.stopPlay(fullId),
       // The Restart button carries a window's Rojo syncs to the reopened window (ROJO_CONNECT_CARRY_ON_RESTART); the Rojo feature starts below.
       rojoSyncsOf: (fullId) => rojo.syncsHeld(fullId),
       carrySyncs: (fromId, toId, held) => rojo.carrySyncs(fromId, toId, held),
