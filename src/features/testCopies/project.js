@@ -55,6 +55,8 @@ export const codeOn = (on, caller, hub, folder) => (on || caller ? { code_on: on
 
 /** A project file's own folder, on whichever PC it is; none when the file is not known. @param {string|undefined} file */
 export const folderOfProject = (file) => (file ? (/^(?:[a-z]:|[\\/]{2})/i.test(file) ? path.win32 : path.posix).dirname(file) : undefined);
+/** A project file's own name, on whichever PC it is. @param {string} file */
+export const fileNameOf = (file) => file.slice(Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1);
 
 /**
  * Every place the project serves (servePlaceIds): the Rojo feature's list when it gave one, else its project file's.

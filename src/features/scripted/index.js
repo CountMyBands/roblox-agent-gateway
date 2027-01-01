@@ -88,9 +88,8 @@ import {
   PLAYTESTS_MACHINE_GAME_FAULT_TEXT, PLAYTESTS_MACHINE_TRIAL_CLIENTS, PLAYTESTS_MACHINE_TRIAL_DID_TEXT, PLAYTESTS_MACHINE_VERDICT_TEXT, PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, PLAYTESTS_SCRIPTED_REPORT_UNREADABLE_TEXT, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
 } from '../../constants/playtests.js';
 import { createAgentTests } from './agentTests.js';
-import { bannedPlace, codeOn, folderOfProject, servedPlaceIds } from '../testCopies/project.js';
+import { bannedPlace, codeOn, fileNameOf, folderOfProject, servedPlaceIds } from '../testCopies/project.js';
 import { sameFile } from '../../machines/placeHost.js';
-import { hostPaths } from '../rojo/remote.js';
 import { createMachineHealth } from './machineHealth.js';
 import { causeOf } from '../launch/copyStreaks.js';
 import { createNetwork, parseNetwork } from './network.js';
@@ -227,8 +226,6 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
 const SECOND = 1000;
 const MINUTE = 60 * SECOND; // not-a-rule: unit
 /** The time in an ISO date (UTC), as answers say it. @param {string} iso */
-const folderOf = (/** @type {{projectPath: string}} */ p) => hostPaths(p.projectPath).dirname(p.projectPath); // the project may be on another PC: its path has that PC's style
-const fileNameOf = (/** @type {{projectPath: string}} */ p) => hostPaths(p.projectPath).basename(p.projectPath);
 const clockOf = (iso) => iso.slice(11, 19); // not-a-rule: where an ISO date has its time
 const REQUEST_ID_BYTES = 4; // not-a-rule: request id length, protocol only
 const pad = (/** @type {number} */ n) => String(n).padStart(2, '0'); // not-a-rule: two-digit date parts
@@ -2947,7 +2944,7 @@ export function createFeature(ctx) {
     return (projects.list?.() ?? []).flatMap(({ id }) => {
       const found = projects.find(id);
       const p = 'project' in found ? found.project : null;
-      if (!p?.projectPath || p.id === project.id || (p.host ?? null) !== (project.host ?? null) || !sameFile(folderOf(p), folderOf(project))) return [];
+      if (!p?.projectPath || p.id === project.id || (p.host ?? null) !== (project.host ?? null) || !sameFile(folderOfProject(p.projectPath), folderOfProject(project.projectPath))) return [];
       return [{ id: p.id, name: p.name, placeIds: servedPlaceIds(p) }];
     });
   }
@@ -2974,7 +2971,7 @@ export function createFeature(ctx) {
     const where = resolveModule(frozen.projectFile, game.settings, files);
     if ('error' in where) return { ...none, error: where.error };
     const belongs = (/** @type {{suite: string, place: number}[]} */ all) => namesText(all.map((s) => `${s.suite} belongs to place ${s.place}`));
-    const split = planPlaces({ game, tests, suites, units: wantUnits, everySuite: allSuites, asked: args.playsAs, others: () => besideProject(project), project: { id: project.id, name: project.name, file: fileNameOf(project), placeIds: frozen.placeIds } });
+    const split = planPlaces({ game, tests, suites, units: wantUnits, everySuite: allSuites, asked: args.playsAs, others: () => besideProject(project), project: { id: project.id, name: project.name, file: fileNameOf(project.projectPath), placeIds: frozen.placeIds } });
     if ('error' in split) return { ...none, error: split.error };
     if ('runIn' in split) {
       // Every suite by name, for the calls to make; the text has the first few.
@@ -2993,7 +2990,7 @@ export function createFeature(ctx) {
       if ('error' in settings) return { ...none, error: settings.error };
       groups.push({ ...group, settings });
     }
-    const own = new Set([...frozen.placeIds, ...(game.alsoPlays[fileNameOf(project)] ?? [])]);
+    const own = new Set([...frozen.placeIds, ...(game.alsoPlays[fileNameOf(project.projectPath)] ?? [])]);
     const notes = groups.filter((g) => g.place !== null && !own.has(g.place)).map((g) => fill(PLAYTESTS_SCRIPTED_FOREIGN_PLACE_TEXT, { suites: playedText(g), place: String(g.place), project: project.name }));
     return { groups, badLines: split.bad, notes };
   }
@@ -3260,7 +3257,7 @@ export function createFeature(ctx) {
       if (hostOf(project) !== near) { elsewhere.push(fill(PLAYTESTS_SCRIPTED_HOSTED_ELSEWHERE_TEXT, { project: project.name, host: project.host ?? router?.hub?.(), id: project.id })); continue; }
       const offLimits = placeOffLimits(project);
       if (offLimits) { leftOut.push(`${project.name}: ${offLimits}`); continue; }
-      const repo = folderOf(project).toLowerCase();
+      const repo = String(folderOfProject(project.projectPath)).toLowerCase();
       if (PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO && seen.has(repo)) continue;
       seen.add(repo);
       out.push(project);
