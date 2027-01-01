@@ -48,13 +48,13 @@ export const hubFolder = (project) => (project.projectPath && !project.host ? pa
  * PC. An agent there may have a checkout of its own, and a project's name can be the hub's.
  * @param {string|null|undefined} on     the paired PC the code is on, none: the hub
  * @param {string|null|undefined} caller the paired PC the agent runs on, none: the hub
- * @param {string|null|undefined} hub @param {string} folder  the project folder or worktree there
+ * @param {string|null|undefined} hub @param {string} [folder]  the project folder or worktree there
  * @returns {{code_on?: string, code_folder?: string}}
  */
 export const codeOn = (on, caller, hub, folder) => (on || caller ? { code_on: on || hub || 'the hub', code_folder: folder } : {});
 
-/** A project file's own folder, on whichever PC it is. @param {string} file */
-export const folderOfProject = (file) => (/^(?:[a-z]:|[\\/]{2})/i.test(file) ? path.win32 : path.posix).dirname(file);
+/** A project file's own folder, on whichever PC it is; none when the file is not known. @param {string|undefined} file */
+export const folderOfProject = (file) => (file ? (/^(?:[a-z]:|[\\/]{2})/i.test(file) ? path.win32 : path.posix).dirname(file) : undefined);
 
 /**
  * Every place the project serves (servePlaceIds): the Rojo feature's list when it gave one, else its project file's.
