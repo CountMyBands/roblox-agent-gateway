@@ -3,6 +3,11 @@ local KEY = __KEY__
 local PATHS = __PATHS__
 local CHUNK = __CHUNK__
 local REQUIRE_CLASS = __REQUIRE_CLASS__
+local SOURCE = __SOURCE__
+local FIRST = __FIRST__
+local MAX_FILES = __MAX_FILES__
+local MAX_BYTES = __MAX_BYTES__
+local MAX_SECONDS = __MAX_SECONDS__
 --@include helpers
 --@include base64
 --@include collect
@@ -17,4 +22,4 @@ for i = 1, #encoded, CHUNK do
 	value.Value = encoded:sub(i, i + CHUNK - 1)
 	value.Parent = folder
 end
-return HttpService:JSONEncode({ status = "staged", key = KEY, bytes = buffer.len(bytes), encodedLength = #encoded, chunks = chunks, count = #instances, instances = names, shortNames = shortNames })
+return HttpService:JSONEncode({ status = "staged", key = KEY, bytes = buffer.len(bytes), encodedLength = #encoded, chunks = chunks, count = #instances, instances = names, shortNames = shortNames, each = each })

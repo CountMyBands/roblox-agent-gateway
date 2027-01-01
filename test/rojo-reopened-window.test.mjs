@@ -3,6 +3,7 @@
 // 2026-12-08 02:31:57Z: the user reopened a place on the hub; its sync stayed down, the lease naming the closed window,
 // until an agent connected the new window by hand.
 // Fakes only: never touches a real Studio or machine.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';

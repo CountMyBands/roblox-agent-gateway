@@ -13,19 +13,21 @@ import { fileURLToPath } from 'node:url';
 const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'luau');
 const INCLUDE = /^--@include ([\w-]+)[ \t]*$/gm;
 
-/** @param {string} name @param {Set<string>} [seen] @returns {string} */
-function load(name, seen = new Set()) {
+/** @param {string} name @param {Record<string, string>} [swap] a fragment put in another's place @param {Set<string>} [seen] @returns {string} */
+function load(name, swap = {}, seen = new Set()) {
   if (seen.has(name)) throw new Error(`luau/${name}.luau includes itself`);
   const text = fs.readFileSync(path.join(DIR, `${name}.luau`), 'utf8').replace(/\r\n/g, '\n');
-  return text.replace(INCLUDE, (_m, inner) => load(inner, new Set([...seen, name])).replace(/\n$/, ''));
+  return text.replace(INCLUDE, (_m, inner) => load(swap[inner] ?? inner, swap, new Set([...seen, name])).replace(/\n$/, ''));
 }
 
 /** Every script, by name, with its fragments included. */
 export const SCRIPTS = Object.freeze({
   check: load('check'),
   upload: load('upload'),
+  uploadEach: load('upload', { collect: 'collect-each' }),
   download: load('download'),
   inlineCopyBegin: load('inline-copy-begin'),
+  inlineCopyBeginEach: load('inline-copy-begin', { collect: 'collect-each' }),
   inlineCopyChunk: load('inline-copy-chunk'),
   inlinePasteChunk: load('inline-paste-chunk'),
   inlinePasteEnd: load('inline-paste-end'),

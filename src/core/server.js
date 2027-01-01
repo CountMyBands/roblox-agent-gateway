@@ -101,13 +101,13 @@ export function resolvePort(rules, devPort = besidePort(NETWORK_V3_DEV_PORT)) {
 
 /**
  * @param {{rules: Registry, router: Router, activity: Activity, version: string, port?: number, api?: import('express').Router, auth?: {callerOf: (req: *) => Promise<*>}|null,
- *   toolList?: import('./toolListChanged.js').ToolListWatch|null, streamKeepAliveMs?: number}} o
+ *   toolList?: import('./toolListChanged.js').ToolListWatch|null, access?: import('./agentAccess.js').AgentAccess|null, streamKeepAliveMs?: number}} o
  *   port overrides the rule (tests pass 0 for any free port); api: the dashboard API (api.js), mounted at /api;
  *   auth (auth.js): tells a device's session from the hub's at initialize; without it every session is the hub's;
- *   toolList: TOOLS_LIST_CHANGED_NOTIFY (without it GET /mcp opens no stream); streamKeepAliveMs: tests only
+ *   access: the agents with powers of their own (agentAccess.js); toolList: TOOLS_LIST_CHANGED_NOTIFY (without it GET /mcp opens no stream); streamKeepAliveMs: tests only
  * @returns {Promise<RunningServer>}
  */
-export async function startServer({ rules, router, activity, version, port, api, auth = null, toolList = null, streamKeepAliveMs = NETWORK_MCP_KEEPALIVE_MS }) {
+export async function startServer({ rules, router, activity, version, port, api, auth = null, toolList = null, access = null, streamKeepAliveMs = NETWORK_MCP_KEEPALIVE_MS }) {
   const app = express();
   app.disable('x-powered-by');
 
@@ -139,7 +139,7 @@ export async function startServer({ rules, router, activity, version, port, api,
   });
   app.use(express.json({ limit: NETWORK_JSON_BODY_LIMIT_BYTES }));
 
-  const endpoint = createAgentEndpoint({ rules, router, version, toolList });
+  const endpoint = createAgentEndpoint({ rules, router, version, toolList, access });
 
   app.post('/mcp', async (req, res) => {
     // APP_UPDATE_QUEUES_HELD_CALLS: nothing runs; the doorway holds the call and sends it to the next gateway.
@@ -159,7 +159,7 @@ export async function startServer({ rules, router, activity, version, port, api,
     const { session, opened } = endpoint.sessionFor(req.body, sessionOf(req), ownerOf(caller));
     if (opened && session) res.setHeader(SESSION_HEADER, session);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-    const server = endpoint.makeMcpServer(session);
+    const server = endpoint.makeMcpServer(session, await endpoint.agentOf(req.headers));
     res.on('close', () => { transport.close().catch(() => {}); server.close().catch(() => {}); });
     try {
       await server.connect(transport);

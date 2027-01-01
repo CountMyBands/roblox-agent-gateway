@@ -100,7 +100,7 @@ test('Sync order (rojo.syncOrder, a setting so no machine is named in code): Rul
 });
 
 test("Alex's annotation (2026-12-04): All machines holds Tools and the timings, machine pages go Permissions, Playtests, Rojo, Tools, Studio timings; Screening above an Approval table by asset type", () => {
-  assert.deepEqual(Object.keys(S.PAGES), ['general', 'agents', 'uploads', 'rojo', 'network', 'storage', 'updates', 'all'], 'no Studio page: its timings are on All machines');
+  assert.deepEqual(Object.keys(S.PAGES), ['general', 'agents', 'access', 'uploads', 'rojo', 'network', 'storage', 'updates', 'all'], 'no Studio page: its timings are on All machines');
   assert.deepEqual(S.PAGES.all.sections.map((s) => s.title), ['Playtests', 'Blender', 'Overload', 'Tools', 'Studio timings', 'Studio windows', 'Studio updates', 'App'], 'Agents may start Play is the start_stop_play switch under Tools (Alex, Q1: remove it)');
   assert.ok(!S.PAGES.agents.sections.some((s) => s.rows.includes('@tools') || s.rows.includes('playtests.agentPlay')), 'Agents no longer holds Tools or Agents may start Play');
   assert.deepEqual(S.MACHINE_SECTIONS.map((s) => s.title), ['Connection', 'Routes', 'Mode', 'Blender', 'Permissions', 'Playtests', 'Rojo', 'Tools', 'Studio timings', 'Overload', 'Studio updates', 'App']);
@@ -225,7 +225,7 @@ test('each tool reads as plain English with its id under it: one documented map 
   // Every tool the grid sorts by name has a plain name.
   const listed = ['open_place', 'open_test_copy', 'close_studio', 'save_place', 'list_roblox_studios', 'get_studio_state', 'list_devices', 'gateway_status', 'gateway_restart', 'report_gateway_problem',
     'start_stop_play', 'wait_for_playtest', 'run_playtest', 'user_mouse_input', 'user_keyboard_input', 'character_navigation', 'get_console_output', 'set_emulated_device', 'video_capture', 'screen_capture', 'machine_screenshot',
-    'search_game_tree', 'inspect_instance', 'script_read', 'script_search', 'script_grep', 'list_plugin_actions', 'execute_luau', 'multi_edit', 'insert_asset', 'insert_instance', 'copy_instance', 'paste_instance', 'open_plugin', 'search_asset',
+    'search_game_tree', 'inspect_instance', 'script_read', 'script_search', 'script_grep', 'list_plugin_actions', 'save_instances', 'execute_luau', 'multi_edit', 'insert_asset', 'insert_instance', 'copy_instance', 'paste_instance', 'open_plugin', 'search_asset',
     'save_image', 'store_image', 'http_get', 'subagent', 'submit_feedback', 'open_cloud_invoke', 'asset_request_status', 'cancel_asset_request', 'asset_context'];
   assert.deepEqual(listed.filter((n) => !TOOLS_PLAIN_NAMES[n]), [], 'every named tool has a plain name');
   const names = ['start_stop_play', 'execute_luau', 'video_capture'];
@@ -394,7 +394,7 @@ test("Places agents can't open: a pasted roblox.com/games link keeps its place i
   assert.equal(S.placeIdOf(' https://www.roblox.com/games/1234/Some-Game '), '1234');
   assert.equal(S.placeIdOf(' 5678 '), '5678');
   // The Mode section (the user 2026-12-19): the Mode, then what Playtest and Developer each show.
-  assert.deepEqual(S.MACHINE_SECTIONS.find((x) => x.title === 'Mode').rows, ['machines.mode', 'testCopies.maxPerMachine', 'studio.launch.placesAgentsCantOpen']);
+  assert.deepEqual(S.MACHINE_SECTIONS.find((x) => x.title === 'Mode').rows, ['machines.mode', 'testCopies.maxPerMachine', 'studio.launch.placesAgentsCantOpen', 'machines.agentsMayFix']);
   const g = await startGateway([mockMachine('win')]);
   try {
     for (const value of [['place'], [1234], ['0'], ['12a']]) {

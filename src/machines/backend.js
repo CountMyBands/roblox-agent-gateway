@@ -24,6 +24,7 @@ import { MACHINES_DEVICE_LINK_WAITING_MESSAGE, MACHINES_EMPTY_TOOLS_RELIST_MS, M
 import { fill, errorText } from '../core/text.js';
 import { TOOLS_LEGACY_HIDDEN } from '../constants/tools.js';
 import { createStudioMcpResolver } from './studioMcpPath.js';
+import { createLineKeeper } from './linkSnapshot.js';
 import { doubled } from '../core/backoff.js';
 
 /**
@@ -163,7 +164,8 @@ export class Backend {
 
   /**
    * @param {Machine} machine
-   * @param {{rules: Registry, activity: Activity, cacheDir?: string, clientVersion?: string, deviceLink?: DeviceLinks|null, studioMcp?: import('./studioMcpPath.js').StudioMcpResolver|null, endLeftovers?: import('./leftoverStudioMcp.js').EndLeftovers|null}} o
+   * @param {{rules: Registry, activity: Activity, cacheDir?: string, clientVersion?: string, deviceLink?: DeviceLinks|null, studioMcp?: import('./studioMcpPath.js').StudioMcpResolver|null, endLeftovers?: import('./leftoverStudioMcp.js').EndLeftovers|null, snapshot?: import('./linkLog.js').TakeSnapshot|null}} o
+   *   snapshot: keeps what this machine looks like in the Studio link log, when its Studio MCP server crashed and before each restart (linkLog.js)
    *   deviceLink: how a machine paired by code is reached (src/core/gateway.js passes the hub's device link)
    *   studioMcp: which StudioMCP.exe a local machine runs at each connect (studioMcpPath.js, MACHINES_FOLLOW_STUDIO_UPDATES);
    *     default on a Windows hub: the newest Studio version folder, without the registry (gateway.js passes one that reads it
@@ -174,12 +176,15 @@ export class Backend {
    *   closeTimeoutMs: how long stop() waits for the link to close (HEALTH_STOP_CLOSE_TIMEOUT_MS; tests shorten it);
    *   killTree: what ends the process tree after that (killProcessTree)
    */
-  constructor(machine, { rules, activity, cacheDir, clientVersion = '', deviceLink = null, studioMcp, endLeftovers = null }, { closeTimeoutMs = HEALTH_STOP_CLOSE_TIMEOUT_MS, killTree = killProcessTree } = {}) {
+  constructor(machine, { rules, activity, cacheDir, clientVersion = '', deviceLink = null, studioMcp, endLeftovers = null, snapshot = null }, { closeTimeoutMs = HEALTH_STOP_CLOSE_TIMEOUT_MS, killTree = killProcessTree } = {}) {
     this.machine = machine;
     this.closeTimeoutMs = closeTimeoutMs;
     this.killTree = killTree;
     this.deviceLink = deviceLink;
     this.endLeftovers = endLeftovers;
+    this.snapshot = snapshot;
+    /** The last lines of its Studio MCP server, as far as the hub hears them. */
+    this.stderrLines = createLineKeeper();
     this.studioMcp = studioMcp !== undefined ? studioMcp : process.platform === 'win32' ? createStudioMcpResolver() : null;
     /** @type {string|null} the StudioMCP command the last connect ran, so a change of path is logged once */
     this.studioMcpCommand = null;
@@ -509,8 +514,19 @@ export class Backend {
 
   /** Drops the link and connects again at once. @param {string} reason @returns {Promise<boolean>} */
   async restart(reason) {
-    if (!this.enabled) throw new Error(`machine '${this.id}' is not enabled`);
-    if (this.halted) throw new Error(`machine '${this.id}' is stopped`);
+    const check = () => {
+      if (!this.enabled) throw new Error(`machine '${this.id}' is not enabled`);
+      if (this.halted) throw new Error(`machine '${this.id}' is stopped`);
+    };
+    check();
+    if (this.snapshot) {
+      // First, while the server it is about still runs.
+      const { generation } = this;
+      await this.snapshot(this, `restarting: ${reason}`, this.stderrLines.lines()).catch(() => {});
+      check();
+      // The link was replaced meanwhile (another restart, a reconnect): that one is new already.
+      if (generation !== this.generation) return this.connect();
+    }
     this.lastRestart = { at: new Date().toISOString(), reason };
     this.restarts += 1;
     this.activity.event({ type: 'machine', machine: this.id, message: `restarting: ${reason}` });
@@ -611,9 +627,14 @@ export class Backend {
    * One line of the Studio MCP server's stderr: when it says a Studio's connection dropped
    * (HEALTH_STUDIO_DISCONNECT_PATTERNS), every call waiting on that Studio ends now with StudioDisconnected instead of
    * waiting out its time limit (its answer can no longer come), and the onStudioDisconnected listeners hear of it.
+   * When it says the server crashed (HEALTH_STUDIO_MCP_CRASH_PATTERNS), a snapshot of the machine is taken.
    * @param {string} line
    */
   noteStderrLine(line) {
+    const crash = this.stderrLines.add(line);
+    // The hub's own server: every line is in Activity already (DATA_LOGS_BACKEND_STDERR).
+    if (crash && this.remote) this.activity.event({ type: 'stderr', machine: this.id, message: line });
+    if (crash === 'crash') void this.snapshot?.(this, `its Studio MCP server crashed: ${line}`, this.stderrLines.lines()).catch(() => {});
     if (!HEALTH_END_CALLS_ON_STUDIO_DISCONNECT) return;
     const studioId = HEALTH_STUDIO_DISCONNECT_PATTERNS.map((p) => p.exec(line)?.[1]).find(Boolean);
     if (!studioId) return;

@@ -4,6 +4,7 @@
 // reads now while one holds it, is kept in the projects file across a gateway
 // restart, and is null for a project never synced. Fakes only
 // (createRojoWorld): no Rojo, no Studio.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

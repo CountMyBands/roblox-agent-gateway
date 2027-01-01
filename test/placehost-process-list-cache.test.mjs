@@ -1,6 +1,7 @@
 // One short-lived Studio process list per machine (placeHost.js createProcessListCache, STUDIO_PROCESS_LIST_CACHE_MS):
 // calls landing close together share one tasklist/ps; the gateway's own launches and closes forget it, and callers
 // that act on the list (close_studio, restart, the launcher right after a spawn) ask for a fresh one.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createProcessListCache } from '../src/machines/placeHost.js';

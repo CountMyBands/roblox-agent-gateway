@@ -3,6 +3,7 @@
 // the next process once its machine is ready, so the window is adopted when
 // it connects, and a test copy that never connects is closed. Fake world only:
 // no processes, no Studio, virtual time.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

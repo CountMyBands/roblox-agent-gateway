@@ -1,5 +1,6 @@
 // settings_list / settings_get / settings_update / settings_revert: the gateway's
 // settings over MCP, through the same service as the dashboard's /api/settings.
+import './temp.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

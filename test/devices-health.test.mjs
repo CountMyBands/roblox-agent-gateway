@@ -2,6 +2,7 @@
 // (src/features/signIn/studioMcp.js, the hosts' account read and settings
 // write), and the plugin API's "old plugin" reason (rojo manager.js). Fakes
 // and temp folders only: no Studio, no machine, no network.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

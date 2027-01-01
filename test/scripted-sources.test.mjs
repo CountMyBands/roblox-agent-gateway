@@ -2,6 +2,7 @@
 // folder, links as real files, and nothing changes there afterwards. A folder that changes while it is copied is copied
 // again until one look finds nothing new; one that never stands still, names a file that is not there or would take more
 // disk than is set ends the run untested. Only temp folders are used.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

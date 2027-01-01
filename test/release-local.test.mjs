@@ -1,5 +1,6 @@
 // npm run release (scripts/release.mjs): the version, when a run builds nothing, what a Mac that was
 // asleep still needs, what staging prunes, the SSH command it borrows from machines.json, and latest.json.
+import './temp.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';

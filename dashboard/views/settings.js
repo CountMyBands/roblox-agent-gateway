@@ -10,6 +10,7 @@
 // still shows, under "Other", so a new rule is never hidden.
 import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon, agoText, routeName, routeEntry, MODES, blenderFailed, blenderOffer, blenderPost } from '../ui.js';
 import { get, getShared, post, del, isHub, can, deviceMayChange } from '../api.js';
+import { agentAccessPage, loadAgents, waiting } from './agentAccess.js';
 
 const INSTALL_POLL_MS = 1500;
 
@@ -32,6 +33,8 @@ export const PAGES = {
       { title: 'Saved images', rows: ['capture.saveImage.allowedFolders'] },
     ],
   },
+  // Which agents may fix machines and change protected settings: a page of its own (agentAccess.js), not rules.
+  access: { title: 'Agent access', group: 'Rules', icon: 'shield', sections: [] },
   // Screening first: an image is screened, then approved (the user, 2026-12-04). '@approval' is the two lists by asset type.
   uploads: {
     title: 'Uploads & screening', group: 'Rules', icon: 'upload', sections: [
@@ -144,7 +147,7 @@ const PERMISSION_ROWS = ['devices.canApprove', 'devices.canReviewDeclined', 'dev
 export const MACHINE_SECTIONS = [
   { title: 'Connection', rows: ['machines.label', 'machines.id', 'machines.formFactor', '@reach', 'machines.enabled', 'app.launchAtLogin'] },
   { title: 'Routes', note: 'Tried in this order', rows: ['devices.routes'] },
-  { title: 'Mode', rows: ['machines.mode', 'testCopies.maxPerMachine', 'studio.launch.placesAgentsCantOpen'] },
+  { title: 'Mode', rows: ['machines.mode', 'testCopies.maxPerMachine', 'studio.launch.placesAgentsCantOpen', 'machines.agentsMayFix'] },
   { title: 'Blender', rows: ['@blender', 'blender.allowed', 'blender.slots', 'blender.cpuPercent', 'health.inUse.minutes', 'health.inUse.gpuPercent'] },
   { title: 'Permissions', rows: PERMISSION_ROWS },
   { title: 'Playtests', rows: ['playtests.takeOutFailingMachines', 'testCopies.idleCloseMinutes', 'capture.focusGuard'] },
@@ -214,6 +217,7 @@ const LINE = {
   'app.notify.updating': 'The app restarts to install.',
   'app.notify.overload': 'A machine’s processor or memory stays full.',
   'blender.allowed': 'Agents’ scripts run in it as you, in the background.',
+  'machines.agentsMayFix': 'Only agents with Agent access.',
   'blender.slots': 'How many test copies one Blender job counts as.',
   'blender.cpuPercent': 'The most of its processor one Blender job may use.',
   'health.overload.cpuPercent': 'Above this, a machine counts as overloaded.',
@@ -401,7 +405,7 @@ export const TOOL_GROUPS = [
   { title: 'Uploads', test: (n) => /^(upload_|update_)/.test(n) || ['asset_request_status', 'cancel_asset_request', 'asset_context'].includes(n) },
   { title: 'Studio windows', test: (n) => ['open_place', 'open_test_copy', 'close_studio', 'save_place', 'list_roblox_studios', 'get_studio_state', 'list_devices', 'gateway_status', 'gateway_restart', 'report_gateway_problem'].includes(n) },
   { title: 'Playtests', test: (n) => ['start_stop_play', 'wait_for_playtest', 'run_playtest', 'user_mouse_input', 'user_keyboard_input', 'character_navigation', 'get_console_output', 'set_emulated_device', 'video_capture', 'screen_capture', 'machine_screenshot'].includes(n) },
-  { title: 'Read the place', test: (n) => ['search_game_tree', 'inspect_instance', 'script_read', 'script_search', 'script_grep', 'list_plugin_actions'].includes(n) },
+  { title: 'Read the place', test: (n) => ['search_game_tree', 'inspect_instance', 'script_read', 'script_search', 'script_grep', 'list_plugin_actions', 'save_instances'].includes(n) },
   { title: 'Edit the place', test: (n) => ['execute_luau', 'multi_edit', 'insert_asset', 'insert_instance', 'copy_instance', 'paste_instance', 'open_plugin', 'search_asset'].includes(n) || n.startsWith('rojo_') },
   { title: 'Generate', test: (n) => n.startsWith('generate_') || ['auto_setup_avatar', 'segment_mesh', 'wait_job_finished'].includes(n) },
   { title: 'Images', test: (n) => ['save_image', 'store_image'].includes(n) },
@@ -642,7 +646,7 @@ export function machineNavShows({ loaded, hub }) {
 }
 
 /** Last answers, so moving between pages redraws at once. */
-const cache = { settings: null, status: null, map: null, tools: null, history: null };
+const cache = { settings: null, status: null, map: null, tools: null, history: null, agents: null };
 /** How long a first open waits for its data before it shows Loading… (a local hub answers well inside it). */
 const SETTINGS_FIRST_PAINT_WAIT_MS = 700;
 
@@ -675,13 +679,14 @@ export async function mount(ctx) {
 
   async function load() {
     try {
-      const [settings, status, map, tools, history, setup] = await Promise.all([
+      const [settings, status, map, tools, history, setup, agents] = await Promise.all([
         get('/settings'), getShared('/status').catch(() => null), getShared('/devices-map').catch(() => null), get('/tools').catch(() => null),
         get('/settings/history').then((x) => x?.changes ?? [], () => null),
         // Get started (GET /api/setup), for General's Show row.
         mayMachines ? get('/setup').catch(() => null) : Promise.resolve(null),
+        mayAll ? loadAgents() : Promise.resolve(null),
       ]);
-      Object.assign(cache, { settings, status, map, tools, history, setup });
+      Object.assign(cache, { settings, status, map, tools, history, setup, agents });
       bumpDataRev();
       lastLoadedAt = Date.now();
       st.loadError = null;
@@ -1435,7 +1440,14 @@ export async function mount(ctx) {
 
   // -------------------------------------------------------------- pages
 
+  const accessPage = agentAccessPage({
+    data: () => cache.agents, hub, sw, section, machines, nameOf,
+    take: (data) => { cache.agents = data; bumpDataRev(); if (alive) draw(); },
+    redraw: () => { bumpDataRev(); if (alive) draw(); },
+  });
+
   function globalPage(pageId) {
+    if (pageId === 'access') return accessPage();
     const R = rules(); const p = PAGES[pageId]; const placed = placedRules();
     const out = p.sections.map((s) => {
       if (s.rows[0] === '@tools') return toolsSection('global');
@@ -1668,7 +1680,9 @@ export async function mount(ctx) {
     const page = (id) => item(`#/settings/${id}`, sicon(PAGES[id].icon), PAGES[id].title, false, null, id);
     return h('nav', { class: 'set-nav', 'aria-label': 'Settings pages' },
       page('general'),
-      h('div', { class: 'set-nav-h' }, 'Rules'), page('agents'), page('uploads'), page('rojo'),
+      h('div', { class: 'set-nav-h' }, 'Rules'), page('agents'),
+      item('#/settings/access', sicon(PAGES.access.icon), PAGES.access.title, false, waiting(cache.agents) ? h('span', { class: 'tag warn' }, String(waiting(cache.agents))) : null, 'access'),
+      page('uploads'), page('rojo'),
       h('div', { class: 'set-nav-h' }, 'Machines'), page('all'),
       !shows.machines ? null : ms.map((m) => item(`#/settings/machine/${encodeURIComponent(m.id)}`, icon(machineIcon(m)), m.name, false,
         m.signedOut ? problemIcon('signedOut') : m.hub ? h('span', { class: 'tag set-hub' }, 'Hub') : !m.enabled ? h('span', { class: 'set-off' }, 'off') : null, `machine:${m.id}`)),
@@ -1794,7 +1808,7 @@ export async function mount(ctx) {
     const searching = Boolean(q);
     const rm = routeMachine();
     // Rebuild the Settings sidebar ONLY when the machine list/badges change — page switches just toggle .on in O(1).
-    const navDataSig = `${Boolean(cache.settings)}|${ms.map((m) => `${m.id}:${m.name}:${m.hub ? 1 : 0}:${m.enabled ? 1 : 0}:${m.signedOut ? 1 : 0}:${m.formFactor ?? ''}`).join(',')}`;
+    const navDataSig = `${Boolean(cache.settings)}|${waiting(cache.agents)}|${ms.map((m) => `${m.id}:${m.name}:${m.hub ? 1 : 0}:${m.enabled ? 1 : 0}:${m.signedOut ? 1 : 0}:${m.formFactor ?? ''}`).join(',')}`;
     if (navDataSig !== lastNavDataSig && navSlotEl) {
       lastNavDataSig = navDataSig;
       render(navSlotEl, nav());

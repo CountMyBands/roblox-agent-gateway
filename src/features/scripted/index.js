@@ -71,6 +71,7 @@ import {
 } from './harness.js';
 import { parseOverrides, resolveModule } from './overrides.js';
 import { gameFileOf, notRead, parsePlace, placeText, planPlaces, planSettings, readBack, readGameFile, refusedOverride, suitePlace } from './placeRows.js';
+import { refArgs, refSchema } from './gitRefs.js';
 import { createSources } from './sources.js';
 import { createCodeCheck, deliveryError } from './codeCheck.js';
 import { createScriptList, eachScript, emptyRoot, namesText, shownPath, shownScript } from './scriptList.js';
@@ -734,6 +735,11 @@ export function createFeature(ctx) {
   };
   /** The machines a share may go to (allows). @param {Set<string>|undefined} avoid @param {{id: string, slots: number, cap?: number}[]} machines @param {number} weight */
   const usableFor = (avoid, machines, weight) => (avoid?.size ? machines.filter((m) => allows(avoid, m.id, machines, weight)) : machines);
+  /**
+   * A run in line may go to this machine, now or once enough of it is free: it is big enough, and allowed (allows).
+   * @param {Pick<SlotWaiter, 'weight'|'avoid'>} w @param {{id: string, slots: number, cap?: number}} m @param {{id: string, slots: number, cap?: number}[]} machines
+   */
+  const waitsFor = (w, m, machines) => sizeOf(m) >= needOf(w.weight, machines) && allows(w.avoid, m.id, machines, w.weight);
 
   // ------------------------------------------------------------ assets a copy failed to load
   // PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN: what a copy's Play logged failing to load is reported on the run, never held
@@ -972,8 +978,9 @@ export function createFeature(ctx) {
    * About how long a queued group waits (s), or null when nothing says: in rounds, each as long as recent copies held
    * their slot. The line is played through on the machines there are now, front to back: a slot in use frees after one
    * round, and each run takes the slots it needs on the machine of its size that has them first, so a multiplayer run
-   * counts only the machines that can hold it and what goes there before it. Null: no machine can take a copy, or those
-   * its size wait for agents' copies and Blender jobs to end, which nothing here can tell.
+   * counts only the machines that can hold it and what goes there before it, and starts on none of them before an older
+   * run that waits for it too (admit). Null: no machine can take a copy, or those its size wait for agents' copies and
+   * Blender jobs to end, which nothing here can tell.
    * @param {Group} group @returns {number|null}
    */
   function estimateSeconds(group) {
@@ -984,6 +991,8 @@ export function createFeature(ctx) {
     const own = slotQueue.findIndex((w) => w.group === group);
     if (own < 0) return null;
     const frees = new Map(machines.map((m) => [m.id, Array.from({ length: m.slots }, (_, i) => (i < busyOn(m.id) ? 1 : 0))]));
+    /** @type {{w: SlotWaiter, at: number}[]} the runs before it that may go now, and the round each starts in (Infinity: nothing says) */
+    const older = [];
     /** The round it starts in, its slots taken from then on. @param {Pick<SlotWaiter, 'weight'|'avoid'>} w @returns {number|null} */
     const start = (w) => {
       const need = needOf(w.weight, machines);
@@ -991,7 +1000,9 @@ export function createFeature(ctx) {
       let best = null;
       for (const m of usableFor(w.avoid, machines, w.weight)) {
         const slots = (frees.get(m.id) ?? []).sort((a, b) => a - b);
-        if (slots.length >= need && need > 0 && (!best || slots[need - 1] < best.at)) best = { slots, at: slots[need - 1] };
+        if (slots.length < need || need <= 0) continue;
+        const at = Math.max(slots[need - 1], ...(w.weight > 1 ? older.filter((o) => waitsFor(o.w, m, machines)).map((o) => o.at) : []));
+        if (at < (best?.at ?? Infinity)) best = { slots, at };
       }
       if (!best) return null;
       best.slots.fill(best.at + 1, 0, need);
@@ -1000,7 +1011,11 @@ export function createFeature(ctx) {
     // Agents' copies waiting for room go first (positionOf counts them too); the runs waiting there have their slots.
     const runsThere = [...live.values()].flatMap((e) => e.groups).filter((g) => g.room).length;
     for (let i = roomWaiting() - runsThere; i > 0; i--) start({ weight: 1 });
-    for (const w of slotQueue.slice(0, own)) start(w);
+    for (const w of slotQueue.slice(0, own)) {
+      const at = start(w) ?? Infinity;
+      // One that stays in line for an update is passed (goes).
+      if (!(w.stays() && updateWaits())) older.push({ w, at });
+    }
     const at = start(slotQueue[own]);
     return at === null ? null : Math.round(at * recentHolds);
   }
@@ -1182,7 +1197,8 @@ export function createFeature(ctx) {
    * Lets the first ready one in line in while its weight fits on some machine (the one with the most slots free); while
    * it fits nowhere, a bounded number of ready runs behind it needing one slot take slots that would sit free
    * (backfill). A machine the first in line never goes to (its slots could never hold it, or it failed it) takes runs
-   * behind it freely: that takes nothing from it. Runs whose hub save is still going keep their place and are passed over until it settles.
+   * behind it freely, whatever their size: that takes nothing from it. One needing several slots passes no older run that
+   * waits for that machine, the first in line or not: it would take the slots that one is waiting for. Runs whose hub save is still going keep their place and are passed over until it settles.
    * @returns {boolean} anyone was let in
    */
   function admit() {
@@ -1234,13 +1250,21 @@ export function createFeature(ctx) {
     const head = slotQueue.find(goes);
     if (!head) return any;
     const w = needOf(head.weight, machines);
+    /** Where a run needing several slots may go now: a machine none of the older ones waits for. @param {SlotWaiter} x */
+    const largeFor = (x) => {
+      const older = slotQueue.slice(0, slotQueue.indexOf(x)).filter(goes);
+      const id = pickFor(needOf(x.weight, machines), usableFor(x.avoid, machines, x.weight).filter((m) => !older.some((o) => waitsFor(o, m, machines))));
+      const m = machines.find((o) => o.id === id);
+      return m ? { m, never: m } : null;
+    };
     // Only slots that would sit free: on a machine the first in line never goes to (too small for it, or one that failed it),
     // any run behind it; on one it waits for, PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS runs.
     /** Where a run behind the first in line may go now. @param {SlotWaiter} x */
     const spareFor = (x) => {
-      if (x === head || x.weight !== 1 || !goes(x)) return null;
+      if (x === head || !goes(x)) return null;
+      if (x.weight !== 1) return largeFor(x);
       const open = machines.filter((m) => busyOn(m.id) < m.slots && allows(x.avoid, m.id, machines, 1));
-      const never = open.find((m) => sizeOf(m) < w || !allows(head.avoid, m.id, machines, head.weight));
+      const never = open.find((m) => !waitsFor(head, m, machines));
       const m = never ?? (head.backfilled < PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS ? open.find((o) => busyOn(o.id) + w > o.slots) : undefined);
       return m ? { m, never } : null;
     };
@@ -1251,8 +1275,9 @@ export function createFeature(ctx) {
       if (!spare) break;
       const { m, never } = spare;
       const [next] = slotQueue.splice(i, 1);
+      const need = needOf(next.weight, machines);
       pickedDecision(next.label, m.id, machines);
-      take(m.id, 1);
+      take(m.id, need);
       if (!never) {
         head.backfilled++;
         activity.decide({
@@ -1261,7 +1286,7 @@ export function createFeature(ctx) {
           detail: { label: next.label, ahead: head.label, backfilled: head.backfilled, running: runningNow(), machine: m.id },
         });
       }
-      next.resolve({ machine: m.id, weight: 1 });
+      next.resolve({ machine: m.id, weight: need });
       any = true;
     }
     if (slotQueue.length) armRecheck();
@@ -2790,7 +2815,7 @@ export function createFeature(ctx) {
     const base = { project: { id: project.id, name: project.name } };
     const halted = () => { halt(callCtx); if (stopping) throw Object.assign(new Error('the gateway is stopping'), { keep: callCtx.left?.() }); };
     // Fetching main, or another checkout's work, may take a while: the call has its answer meanwhile.
-    if (args.change || args.source_dir || args.staged_dir) callCtx.placed?.();
+    if (args.change || args.source_dir || args.staged_dir || args.ref) callCtx.placed?.();
     const held = heldPlace(project, callCtx);
     /** @type {import('./sources.js').Frozen} */
     let frozen;
@@ -2805,7 +2830,7 @@ export function createFeature(ctx) {
         kept = await read;
         halted();
       }
-      if (kept && 'code' in kept) { frozen = kept; callCtx.kept?.(id); } else frozen = await sources().freeze({ earlier: kept?.atCall ?? null, onKept: () => callCtx.kept?.(id), id, project, change: args.change ?? null, sourceDir: args.source_dir ?? null, stagedDir: args.staged_dir ?? null, halt: halted, say: callCtx.progress, line: held });
+      if (kept && 'code' in kept) { frozen = kept; callCtx.kept?.(id); } else frozen = await sources().freeze({ earlier: kept?.atCall ?? null, onKept: () => callCtx.kept?.(id), id, project, change: args.change ?? null, sourceDir: args.source_dir ?? null, stagedDir: args.staged_dir ?? null, ref: args.ref ?? null, linkedRefs: args.linked_refs ?? null, halt: halted, say: callCtx.progress, line: held });
       // Neither its code nor what the folder held at the call was on the disk yet when the gateway stopped.
       if (callCtx.resumed && !kept) frozen.code.changed_since_call = fill(PLAYTESTS_SCRIPTED_CALL_CODE_UNKNOWN_TEXT, { time: clockOf(frozen.code.taken_at) });
       held.settled();
@@ -3350,13 +3375,13 @@ export function createFeature(ctx) {
    * @param {string} projectRef @param {string} target
    * @returns {Promise<{ok: true, units: number, suites: string[], note: string}|{ok: false, error: string}>}
    */
-  async function injectHarness(projectRef, target) {
+  async function injectHarness(projectRef, target, from = null) {
     const found = deps.projects?.find(projectRef);
     if (!found || !('project' in found)) return { ok: false, error: found && 'error' in found ? found.error : `No Rojo project '${projectRef}'.` };
     const project = found.project;
     const away = hostedElsewhere(project);
     if (away) return { ok: false, error: away };
-    const repoDir = path.dirname(project.projectPath);
+    const repoDir = from ?? path.dirname(project.projectPath);
     const tests = discoverTests(repoDir, files);
     if (!hasHarness(tests)) return { ok: false, error: `${project.name} has no PlayTest harness with a ${RUNNER_MODULE} (looked for PlayTest/${SERVER_MODULE}.lua, ${CLIENT_MODULE}.lua and ${RUNNER_MODULE}.lua under ${repoDir}/src).` };
     try {
@@ -3366,7 +3391,32 @@ export function createFeature(ctx) {
       return { ok: false, error: `writing the harness into the copy failed: ${e instanceof Error ? e.message : e}` };
     }
     activity.event({ type: 'run-playtest', machine: machineOf(target), studio: target, message: `wrote ${project.name}'s PlayTest harness and tests into ${target} (open_test_copy harness: true)` });
-    return { ok: true, units: unitModules(tests).length, suites: suiteNames(tests), note: "The harness and tests were written in from disk; the game code is the copy's (the saved place)." };
+    return { ok: true, units: unitModules(tests).length, suites: suiteNames(tests), note: from ? 'The harness and tests are those of the ref.' : "The harness and tests were written in from disk; the game code is the copy's (the saved place)." };
+  }
+
+  /**
+   * A project's code at a git ref, frozen and served for one test copy (open_test_copy and sync_test_copy ref). Throws,
+   * saying why, when there is no such code; whoever asked closes it once the copy has it.
+   * @param {string} projectRef @param {{ref: string, linkedRefs: Record<string, string>}} at
+   * @returns {Promise<{id: string, ready: () => Promise<unknown>, repoDir: string, code: import('./sources.js').CodeInfo, close: () => Promise<void>}>}
+   */
+  async function codeAt(projectRef, { ref, linkedRefs }) {
+    const found = need('projects').find(projectRef);
+    const error = 'error' in found ? found.error : hostedElsewhere(found.project);
+    if (error) throw Object.assign(new Error(error), { fault: 'yours' });
+    const { project } = found;
+    const id = `copy_${crypto.randomUUID()}`;
+    const frozen = await sources().freeze({ id, project, ref, linkedRefs });
+    try {
+      if (!frozen.mapsFiles) throw Object.assign(new Error(`${project.name}'s project file maps no files at ${ref}, so there is no code to put in a copy`), { fault: 'yours' });
+      const served = /** @type {import('../rojo/exports.js').Served} */ (need('exports').open({
+        id, from: { id: project.id, name: project.name, folderPath: path.dirname(project.projectPath) }, projectFile: frozen.projectFile, placeIds: frozen.placeIds, marker: frozen.marker,
+      }));
+      return {
+        id, repoDir: frozen.repoDir, code: frozen.code, ready: async () => { await Promise.all([served.use(), frozen.whole]); },
+        close: async () => { await served.close(); await frozen.drop(); },
+      };
+    } catch (e) { await frozen.drop(); throw e; }
   }
 
   /**
@@ -3660,6 +3710,14 @@ export function createFeature(ctx) {
       if (offLimits) return refusedAnswer(offLimits);
       projects = [found.project];
     }
+    // ref: which commits (gitRefs.js). Whether they are there is found as the run starts.
+    const at = refArgs(args);
+    if (at && 'error' in at) return refusedAnswer(at.error);
+    if (at) {
+      if (args.change != null || args.source_dir != null || args.staged_dir != null) return refusedAnswer('ref is tested from its commits alone: give it without change, source_dir and staged_dir.');
+      if (query.toLowerCase() === 'all') return refusedAnswer("ref names one game's code: run one project, not 'all'.");
+      args = { ...args, ref: at.ref, linked_refs: at.linkedRefs };
+    }
     // change, source_dir and staged_dir: which code (sources.js). Everything else about them is read as the run starts.
     if (args.change != null || args.source_dir != null || args.staged_dir != null) {
       if (args.change != null && args.source_dir != null) return refusedAnswer('Give change or source_dir, not both.');
@@ -3685,7 +3743,7 @@ export function createFeature(ctx) {
     let game = null;
     if (projects.length === 1 && query.toLowerCase() !== 'all') {
       // The run reads it again in its own frozen code; when that is the project folder, a mistake in it answers now.
-      const its = !args.change && !args.source_dir && !args.staged_dir;
+      const its = !args.change && !args.source_dir && !args.staged_dir && !args.ref;
       const text = files.readFile(gameFileOf(path.dirname(projects[0].projectPath)));
       try { game = text === null ? null : readGameFile(text); } catch (e) { if (its) return refusedAnswer(errorText(e)); }
       if (its && !game && playsAs.place != null) return refusedAnswer(fill(PLAYTESTS_SCRIPTED_PLACE_NEEDS_FILE_TEXT, { file: PLAYTESTS_SCRIPTED_GAME_FILE }));
@@ -3697,7 +3755,7 @@ export function createFeature(ctx) {
     if (asked) {
       if (query.toLowerCase() === 'all' || projects.length !== 1) return refusedAnswer("overrides name one game's settings: run one project, not 'all'.");
       // The run finds it in its own frozen code; when that is the project folder, a wrong path answers now.
-      const where = args.change || args.source_dir || args.staged_dir ? null : resolveModule(projects[0].projectPath, String(args.overrides_module), files);
+      const where = args.change || args.source_dir || args.staged_dir || args.ref ? null : resolveModule(projects[0].projectPath, String(args.overrides_module), files);
       if (where && 'error' in where) return refusedAnswer(where.error);
       const settingsAt = game && where ? resolveModule(projects[0].projectPath, game.settings, files) : null;
       // The game's own words on a key no run may pass, before anything is frozen or opened.
@@ -3921,6 +3979,7 @@ export function createFeature(ctx) {
         change: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'The files this run is about, as paths in the project folder: it then tests the newest main plus only these, leaving out everything else unfinished there. List every file you added, edited or deleted. Default: the whole project folder as it is now.' },
         source_dir: { type: 'string', description: "Only when your task tells you to test a git worktree: its folder on the hub. The run tests that worktree's files as they are (commits, uncommitted edits and new files) merged with the newest main; a conflict ends it before anything opens, naming the files. A linked repo beside the worktree is used in place of the project folder's. Your worktree is not changed. Default: the registered project folder." },
         staged_dir: { type: 'string', description: `A folder on the hub with work that is not in the project folder yet: the run tests the newest main plus its code and its Roblox model files, in its own copies only. Its ${PLAYTESTS_SCRIPTED_STAGED_LIST} says what to take: {"code": "src" (the folder in it whose files lie by their path in the repo), "gone": [repo files to leave out], "models": [{"file", "parent": "ReplicatedStorage.Assets", "roots": [names of its top instances], "instances": how many it holds with them, "replace": true to take out what has those names there}]}. Models go in in that order and hold no scripts. Anything that is not as the list says leaves the run untested. With change: each file in one of the two.` },
+        ...refSchema('Test a branch, pull request or commit instead of the project folder.'),
         device: { type: 'string', description: 'Emulated device during Play, as set_emulated_device.' },
         orientation: { type: 'string', enum: ['portrait', 'landscape'] },
         clip: { type: 'boolean', description: 'Record one clip of the suite run.' },
@@ -4015,7 +4074,7 @@ export function createFeature(ctx) {
       /** A finished run's whole answer (the compact one leaves out timings and lines past the budget), or null. @param {string} id */
       answer: (id) => (answers.has(id) ? structuredClone(answers.get(id)) : null),
     },
-    injectHarness,
+    injectHarness, codeAt,
     /** An agent's execute_luau, for the router's agentLuau hook: a multi-client test it starts waits its turn (PLAYTESTS_AGENT_TESTS_TAKE_TURN). */
     agentLuau: agentTests.run,
     /** run_playtest network: beforeStart for the launcher (each launch on a machine where a run plays with delay). */

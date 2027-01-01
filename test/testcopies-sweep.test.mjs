@@ -2,6 +2,7 @@
 // copies left unused, unresponsive or open with no Studio connected are
 // closed and their files deleted; never an active copy, never the user's own
 // window, and strays only on machines whose Studio list came back.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

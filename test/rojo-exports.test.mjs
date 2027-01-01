@@ -1,6 +1,7 @@
 // Serving a test run's frozen code (src/features/rojo/exports.js): a Rojo server of its own beside the project's live
 // one, up only while someone uses it, known only to the copy syncing it, and gone with its run: when it closes, when
 // the gateway stops, and after a crash. Rojo, the plugin, Studio and the device link are fakes.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
