@@ -74,6 +74,8 @@ const WORK = {
     const inside = folders?.some((/** @type {string} */ f) => { try { return within(real(plain(f)), at); } catch { return false; } });
     return { path: at, ...(s ? facts(s) : { kind: 'none' }), ...(folders ? { inside } : {}) };
   },
+  // A first look into a folder, which on a Mac may wait for a person. Nothing of it is answered.
+  touch({ path: given }) { fs.readdirSync(plain(given)); return {}; },
   list({ path: given, deep }, a) {
     const top = allowed(given, a);
     const own = real(a.dataDir);

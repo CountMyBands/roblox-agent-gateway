@@ -340,6 +340,31 @@ path in a tool mean the PC of the agent that wrote it ([EVERY-PC.md](EVERY-PC.md
   other call go on.
 - **In memory** a file is never whole: it crosses in pieces of `DEVICES_LINK_CHUNK_BYTES`. One that changes meanwhile is an error.
 
+### Code
+
+The app can freeze the code of a project or checkout on its machine for a test run (`src/devices/codeHost.js`), with the hub's own
+code (`features/scripted/sources.js`), git's part of it included, at one moment. The hub (`features/scripted/codeThere.js`) reads
+that copy into the run's own folder. No tool asks for it yet: that comes with the next update, once every app knows these requests.
+
+```
+hub -> app  code.start {"code","project"|"inRepo":{"file","origin"},"name","change"?,"sourceDir"?,"stagedDir"?,"ref"?,"linkedRefs"?,"rules"}   {}
+hub -> app  code.state {"code","version","turn"}     {"version","doing","began","late"?,"done"?:{"size"},"error"?,"fault"?}
+hub -> app  code.read {"code","parts":[{"file","offset","length"}]}   {"data"}: gzip, base64; file 0 says what the copy is
+hub -> app  code.drop {"code"}                       the copy there goes
+hub -> app  code.game {"project"}                    {"text"|null,"place"}: the game's own file for run_playtest beside the project file, and whether it names a place file
+hub -> app  code.git {"project"}                     {"commit","uncommitted"} | null
+```
+
+- **What the app opens** (`features/scripted/reach.js`): of what the project file maps, only what is really in the project folder's
+  own git checkout, in the `source_dir` or `staged_dir` the call names, or in another git checkout that the project on that machine
+  leads to already (a linked repo). A branch that maps or links to more of that disk is refused (`DEVICES_CODE_OUTSIDE_TEXT`), and so
+  is a folder in no checkout. Never its own data folder. The hub reads its own projects as its live Rojo servers do.
+- **What the hub checks** before it writes anything: every name stays inside the run's folder, no two differ only by case, and the
+  bytes of each file have the hash the app gave. Files the hub already has from another run are not sent again.
+- **Settings** are the hub's (`DEVICES_CODE_RULES`): the app gets them with `code.start`.
+- **Left behind.** The copy on the app's machine goes when the hub has it, when the run ends, when the hub has not asked for
+  `DEVICES_LINK_PIECES_ABANDONED_MS`, and at the app's next start.
+
 ### Blender jobs
 
 An agent runs Blender with `run_blender`: a Python script, a `.blend` to open and any files it needs go in, and what the
