@@ -9,7 +9,6 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createDoorway, DRAINING_HEADER, UPDATE_HOLD } from '../app/doorway.js';
 import { createDoorwayControl, doorwayConfig, doorwayPorts, findNode, DOORWAY_SOURCE, NODE_ENV_VAR } from '../app/doorwayControl.js';
@@ -19,7 +18,7 @@ import {
 } from '../src/constants/network.js';
 import { TRANSFER_RELAY_PORT, TRANSFER_RELAY_V3_DEV_PORT } from '../src/constants/transfer.js';
 import { createGateway } from './closing.mjs';
-import { BUSY_PC_MS, mockMachine, sleep, testDeps, tmpDir, waitFor } from './helpers.mjs';
+import { BUSY_PC_MS, mcpClient, mockMachine, sleep, testDeps, tmpDir, waitFor } from './helpers.mjs';
 import { besideByDefault, besidePort } from '../src/core/beside.js';
 
 const LIVE_PORTS = new Set([4747, 4748, 4750, 4751, 4760, 34871]);
@@ -454,7 +453,7 @@ test('a v3 gateway restart behind the doorway: agents on the public port are hel
   const dataDir = tmpDir();
   const start = () => createGateway({ machines: [mockMachine('alpha')], dataDir, port: ports.gateway, deps: testDeps({ features: { transfer: { relayPort: undefined, relayListenPort: ports.relayUpstream } } }) });
   let gw = await start();
-  const client = new Client({ name: 'doorway-restart-test', version: '1.0.0' });
+  const client = mcpClient({ name: 'doorway-restart-test', version: '1.0.0' });
   try {
     await waitFor(() => gw.backends.get('alpha')?.state === 'connected', 20_000, 'alpha');
     await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${ports.public}/mcp`)));
@@ -631,16 +630,18 @@ test('APP_UPDATE_QUEUES_HELD_CALLS end to end: a playtest call during a pending 
   // The gateway closes right after the doorway's first ask is answered, and the next ask comes updateRetryMs later, so
   // no ask is ever on its way while the gateway closes (one cut mid-request is never replayed: NEVER_REPLAY_CHANGES).
   let heldNow = () => {};
+  /** @type {string[]} */
+  const lines = [];
   const firstHold = new Promise((resolve) => { heldNow = resolve; });
   const doorway = createDoorway({
     ...doorwayConfig(ports), ...FAST, updateRetryMs: 10_000, token: 't', version: 'test',
-    log: (line) => { if (/^holding run_playtest/.test(line)) heldNow(); },
+    log: (line) => { lines.push(line); if (/^holding run_playtest/.test(line)) heldNow(); },
   });
   await doorway.listen();
   const dataDir = tmpDir();
   const start = () => createGateway({ machines: [mockMachine('alpha')], dataDir, port: ports.gateway, deps: testDeps({ features: { transfer: { relayPort: undefined, relayListenPort: ports.relayUpstream } } }) });
   let gw = await start();
-  const client = new Client({ name: 'update-hold-test', version: '1.0.0' });
+  const client = mcpClient({ name: 'update-hold-test', version: '1.0.0' });
   try {
     await waitFor(() => gw.backends.get('alpha')?.state === 'connected', 20_000, 'alpha');
     await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${ports.public}/mcp`)));
@@ -654,6 +655,7 @@ test('APP_UPDATE_QUEUES_HELD_CALLS end to end: a playtest call during a pending 
     gw = await start();
     const out = JSON.stringify(await during);
     assert.doesNotMatch(out, /The gateway is updating/, 'it ran on the new gateway');
+    assert.equal(lines.filter((l) => /^delivered run_playtest, held \d+s for the gateway's update/.test(l)).length, 1, 'delivered, once');
   } finally {
     await client.close().catch(() => {});
     await gw.close().catch(() => {});

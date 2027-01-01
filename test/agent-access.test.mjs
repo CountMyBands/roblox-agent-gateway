@@ -4,13 +4,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createRepairHost, biggest, mayEnd } from '../src/machines/repairHost.js';
 import { createAgentAccess } from '../src/core/agentAccess.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { TOOLS_ACCESS_KEY_HEADER, TOOLS_ACCESS_SECRET_NAME } from '../src/constants/tools.js';
-import { appMachine, mockMachine, startGateway, textOf, tmpDir, waitFor } from './helpers.mjs';
+import { appMachine, mcpClient, mockMachine, startGateway, textOf, tmpDir, waitFor } from './helpers.mjs';
 
 const POWERED = ['machine_check', 'machine_fix', 'machine_command', 'machine_restart'];
 
@@ -33,7 +32,7 @@ async function world(t, { machines = [mockMachine('win'), mockMachine('agent')],
   const g = await startGateway(machines, { mode: 'full', deps: { features: { agentAccess: { local, inUse: () => null, personAt: () => false, ...deps } } } });
   t.after(() => g.close());
   const connect = async (key) => {
-    const client = new Client({ name: 'claude-code', version: '1.0.0' });
+    const client = mcpClient({ name: 'claude-code', version: '1.0.0' });
     await client.connect(new StreamableHTTPClientTransport(new URL(g.gw.url), { requestInit: { headers: key ? { [TOOLS_ACCESS_KEY_HEADER]: key } : {} } }));
     t.after(() => client.close().catch(() => {}));
     return {

@@ -4,11 +4,10 @@
 // change the list) and on the answer stream of its next tool call (a held call, a paired device's agent).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import { createToolListWatch, signatureOf } from '../src/core/toolListChanged.js';
-import { startGateway, mockMachine, tmpDir, waitFor } from './helpers.mjs';
+import { mcpClient, startGateway, mockMachine, tmpDir, waitFor } from './helpers.mjs';
 
 const tool = (/** @type {string} */ name, /** @type {*} */ props = {}) => ({ name, description: `${name} now`, inputSchema: { type: 'object', properties: props } });
 
@@ -39,7 +38,7 @@ test('the watch: told once per new list, only a session that listed, and it surv
 
 /** An MCP client that counts list_changed notifications. @param {string} url */
 async function agent(url) {
-  const client = new Client({ name: 'old-session', version: '1.0.0' });
+  const client = mcpClient({ name: 'old-session', version: '1.0.0' });
   let heard = 0;
   client.setNotificationHandler(ToolListChangedNotificationSchema, () => { heard += 1; });
   let listening = false;
