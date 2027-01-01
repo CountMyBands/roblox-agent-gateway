@@ -6,6 +6,7 @@
 //   - codeWarning: why a test copy of the place may hold old code (down, not synced anywhere, no window);
 //   - a window in Play is not reconnected until it is back in Edit, and waiting spends no try (ROJO_SYNC_REATTACH_WAIT_FOR_EDIT).
 // Fakes only: never touches a real Studio or machine.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';

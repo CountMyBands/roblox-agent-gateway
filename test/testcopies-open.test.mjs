@@ -2,6 +2,7 @@
 // download the place with the account (a fake Roblox here), name the file
 // uniquely, deliver it, open it through open_place on a machine
 // playtestPick.js chose, and record its purpose for the Devices map.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

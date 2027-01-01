@@ -1,4 +1,5 @@
 // check-personal-literals.mjs: no value tied to one person's setup in code.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

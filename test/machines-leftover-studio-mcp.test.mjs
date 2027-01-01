@@ -1,6 +1,7 @@
 // Before a Studio link opens, the Studio MCP servers left over from an earlier app are ended (leftoverStudioMcp.js): one
 // that hung and outlived its app kept the port every Studio there connects to, so no test copy connected on that machine
 // until a person ended it by hand (2026-12-31). Only fake process lists here: no real process is listed or ended.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createEndLeftovers } from '../src/machines/leftoverStudioMcp.js';

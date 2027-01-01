@@ -5,6 +5,7 @@
 // its PlayTest folder under src, whatever the layout. And no file anywhere in
 // the repo (code, tests, docs, comments) holds a real network address, login,
 // Roblox ID or account name: tests use fakes.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';

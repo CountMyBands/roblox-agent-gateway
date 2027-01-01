@@ -2,6 +2,7 @@
 // remote, a checkout of it with work of its own, and a worktree. The code is freshly fetched main plus only the files
 // named, or another checkout merged with it; a conflict or a file that is not there names itself; and no checkout is
 // written to: not its files, its index, its HEAD, its branches or its remote branches.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

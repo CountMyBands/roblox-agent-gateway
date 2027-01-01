@@ -3,6 +3,7 @@
 // restarted with backoff after a crash, adopted across gateway restarts,
 // stopped on quit, and only ever served where rojo.mayHost allows. Every
 // process is a fake (src/features/rojo/fakes.js): nothing is started.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

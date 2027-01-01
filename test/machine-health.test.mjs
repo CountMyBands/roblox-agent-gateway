@@ -2,6 +2,7 @@
 // a whole multi-client test, is checked with an empty place at once. It opens and plays: the game was at fault and the
 // machine stays in. It fails too: the machine takes no playtests until a later trial passes. The real launcher, test copies, router pick
 // and run_playtest over pretend machines (src/machines/placeHostFake.js): nothing starts a Studio, and minutes pass at once.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

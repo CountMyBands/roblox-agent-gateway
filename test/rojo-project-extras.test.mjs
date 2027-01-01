@@ -1,6 +1,7 @@
 // The Projects drawer's extras (Alex, 2026-12-07): Open folder (Explorer or Finder on the machine that hosts it), one
 // grey line (git branch · last synced, the port only when it failed), and its log in the app (its server log plus its
 // lines in logs/rojo-sync.jsonl). Fakes only (createRojoWorld): no Rojo, no Studio, no Explorer.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
