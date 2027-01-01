@@ -476,7 +476,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       injectHarness: (/** @type {string} */ projectId, /** @type {string} */ target, /** @type {string|null} */ from = null) => scripted.injectHarness(projectId, target, from),
       // open_test_copy and sync_test_copy ref: the project's code at a commit, frozen and served as a run's is.
       codeAt: (/** @type {string} */ projectId, /** @type {{ref: string, linkedRefs: Record<string, string>}} */ at) => scripted.codeAt(projectId, at),
-      unresponsive: () => S.healthSummary().filter((h) => h.quarantined).map((h) => ({ targetStudioId: h.targetStudioId, since: h.since, quarantined: true })),
+      unresponsive: () => S.stuckStudios(),
       ...fd.testCopies,
     },
   });
