@@ -67,10 +67,12 @@ const facts = (s) => ({ kind: s.isFile() ? 'file' : s.isDirectory() ? 'folder' :
 
 /** @type {Record<string, (p: *, a: Allowed) => *>} */
 const WORK = {
-  stat({ path: given }, a) {
+  // within: folders a setting allows, '~' this PC's own home. Answered here: only this PC knows where its links lead.
+  stat({ path: given, within: folders }, a) {
     const at = allowed(given, a);
     const s = fs.statSync(at, { throwIfNoEntry: false });
-    return s ? { path: at, ...facts(s) } : { path: at, kind: 'none' };
+    const inside = folders?.some((/** @type {string} */ f) => { try { return within(real(plain(f)), at); } catch { return false; } });
+    return { path: at, ...(s ? facts(s) : { kind: 'none' }), ...(folders ? { inside } : {}) };
   },
   list({ path: given, deep }, a) {
     const top = allowed(given, a);

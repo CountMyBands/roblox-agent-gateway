@@ -128,6 +128,24 @@ test('results: saved in the app\'s own results folder without a call, opened aga
   } finally { f.host.close(); }
 });
 
+test('a folder setting counts by where a path really is on this PC', async () => {
+  const f = fixture();
+  try {
+    const inside = async (file, within) => (await f.m('stat', { path: file, within })).inside;
+    fs.symlinkSync(f.art, path.join(f.home, 'pictures'), 'junction');
+    fs.mkdirSync(path.join(f.home, 'art-old'));
+    const sign = path.join(f.art, 'shop', 'sign.png');
+    const over = f.host.calling(call({ a: f.home }));
+    assert.equal(await inside(sign, [path.join(f.home, 'none'), path.join(f.home, 'pictures')]), true, 'through a link');
+    assert.equal(await inside(path.join(f.art, 'new.png'), [f.art]), true, 'a file still to be made');
+    assert.equal(await inside(path.join(f.home, 'art-old', 'x.png'), [f.art]), false);
+    assert.equal(await inside(sign, []), false);
+    assert.equal(await inside(sign, ['art', '//other/share', process.platform === 'win32' ? '/Users/x' : 'C:/x', '~/no-such-folder']), false, 'folders that are not paths here');
+    assert.ok(!('inside' in await f.m('stat', { path: sign })));
+    over();
+  } finally { f.host.close(); }
+});
+
 test('a results folder that cannot be made fails only what is saved there: the rest works, and so does saving once it can', async () => {
   const f = fixture();
   try {

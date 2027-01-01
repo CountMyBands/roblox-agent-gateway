@@ -2,7 +2,8 @@
 // This machine's own files for its own agents (docs/EVERY-PC.md, docs/DEVICES.md "Files"): the app's end of the device link.
 // A call of an agent here runs on the hub; when it names a path here, the hub asks this app for it.
 //
-//   files.stat {path}                       {path, kind: file|folder|other|none, size, modifiedAt}
+//   files.stat {path, within}               {path, kind: file|folder|other|none, size, modifiedAt, inside}; within: a
+//                                           folder setting's list, inside: whether the real path is under one of them here
 //   files.list {path, deep}                 {path, entries: [{name, kind, size, modifiedAt}]}; links are left out
 //   files.read {path, offset, size, modifiedAt}   {data}: one piece (base64) of the file as stat saw it
 //   files.begin {path | result, size, overwrite, folders}   {upload}; result: a name in this app's results folder instead
@@ -182,7 +183,7 @@ export function createFilesHost({ dataDir, threads = createFilesThreads(), platf
   return {
     /** What the hub may ask, by method (client.js METHODS). @type {Record<string, (p: *) => Promise<*>>} */
     methods: {
-      'files.stat': held((p) => run('stat', { path: String(p.path ?? '') })),
+      'files.stat': held((p) => run('stat', { path: String(p.path ?? ''), within: Array.isArray(p.within) ? p.within.map(String) : null })),
       'files.list': held((p) => run('list', { path: String(p.path ?? ''), deep: p.deep === true })),
       'files.read': held((p) => run('read', { path: String(p.path ?? ''), offset: int(p.offset, 'an offset'), length: chunkBytes, size: int(p.size, 'a size'), modifiedAt: Number(p.modifiedAt) })),
       'files.begin': held(begin),
