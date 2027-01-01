@@ -85,7 +85,8 @@ Lookups below ask no Studio unless marked *(asks)*.
 | `targetGone(fullId)` *(asks the machine)* | a Studio call failed: if the window is no longer listed, the text the router adds: the window that replaced it under the same name (`replaced_by`) or the Studios open there now; null while it is listed |
 | `snapshot()` | the dashboard's rows from caches only |
 | `agentPlay(machine)`, `autoPick(machine)` | per machine: the start_stop_play switch, and "Playtests here" (`router.playtestsHere`, which playtests.autoPick merged into) |
-| `callStudio(fullId, tool, args, ms)` *(asks)* | the gateway's own guarded call, never throws: `{text}` or `{error}` |
+| `callStudio(fullId, tool, args, ms, {own})` *(asks)* | the gateway's own guarded call, never throws: `{text}` or `{error}`. `own: true` (place reads): nobody waits for it, so its timeout marks the Studio unresponsive but never quarantines it on its own |
+| `stuckStudios()` | `[{targetStudioId, since}]`: Studios that left `HEALTH_QUARANTINE_AFTER` checks in a row unanswered, quarantined or not. Test copies among them are closed after `TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES` |
 | `rawCall`, `busyWhile` | unguarded call / mark busy around work (Play readiness polls) |
 | `transitionWhile(fullId, fn)`, `transitionBarrier(fullId, tool)` | start_stop_play runs its send and its wait for READY in `transitionWhile`; the router awaits `transitionBarrier` before an agent's `execute_luau`, `search_game_tree` or `script_read` there (`PLAYTESTS_TRANSITION_BARRIER_TOOLS`), up to `playtests.transitionWaitSeconds` (0 off). A get_studio_state that times out meanwhile, or while another call runs, answers `State: transitioning` or `busy` (not an error) |
 | `onGone(fn)` | `fn(fullId)` when a Studio leaves its machine's list; returns unsubscribe |

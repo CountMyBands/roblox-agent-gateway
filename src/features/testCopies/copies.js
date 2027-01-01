@@ -89,7 +89,7 @@ import { BLENDER_NO_MACHINE_TEXT } from '../../constants/blender.js';
  * @property {() => import('../../core/testCopy.js').PlaySession[]} [playSessions]  the server and client windows of multi-client tests running now
  *   (the studios feature's list), whoever started them: openCount counts them between picks, which list the processes themselves
  * @property {(targetStudioId: string) => boolean} [isActive]  a playtest is held or a call is running there (playtests + router)
- * @property {() => {targetStudioId: string, since: string, quarantined: boolean}[]} [unresponsive]  the health feature's quarantined Studios
+ * @property {() => {targetStudioId: string, since: string}[]} [unresponsive]  the studios feature's Studios that stopped answering (stuckStudios)
  * @property {(targetStudioId: string) => string} [studioStatus]  the studios feature's status ('idle', 'busy', 'unresponsive', 'quarantined', 'gone'); only idle or busy hub Studios are saved (TEST_COPIES_SAVE_ONLY_STATUSES)
  * @property {(projectId: string, target: string, from?: string|null) => Promise<{ok: boolean, error?: string}>} [injectHarness]  open_test_copy harness: true (the scripted feature's injectHarness); from: the folder of a ref's code
  * @property {(projectId: string, at: {ref: string, linkedRefs: Record<string, string>}) => Promise<CodeAt>} [codeAt]  ref: a project's code at a commit (the scripted feature's codeAt)
@@ -1930,7 +1930,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * processes no listed Studio accounts for (TEST_COPIES_STRAY_CLOSE_MINUTES).
    * Only ever test copies, and never one that is active.
    * @param {{target_studio_id: string}[]} listedStudios every listed Studio
-   * @param {{machines?: string[], listedMachines?: Set<string>|null, listedAt?: number, unresponsive?: {targetStudioId: string, since: string, quarantined: boolean}[], isActive?: (id: string) => boolean}} [o]
+   * @param {{machines?: string[], listedMachines?: Set<string>|null, listedAt?: number, unresponsive?: {targetStudioId: string, since: string}[], isActive?: (id: string) => boolean}} [o]
    *   listedMachines: the machines whose list worked; listedAt: when the list was asked for (default now)
    */
   async function closeIdle(listedStudios, { machines = [], listedMachines = null, listedAt, unresponsive = [], isActive = () => false } = {}) {
@@ -1971,7 +1971,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       for (const entry of unresponsive || []) {
         const id = entry.targetStudioId;
         const since = Date.parse(entry.since || '');
-        if (!entry.quarantined || !Number.isFinite(since) || t - since < stuckMs || !testCopyOf(id) || active(id)) continue;
+        if (!Number.isFinite(since) || t - since < stuckMs || !testCopyOf(id) || active(id)) continue;
         closed.push(await closeCopy(id, `unresponsive for ${Math.round((t - since) / MINUTE)} min`, { constant: 'testCopies.TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES', detail: { minutes: Math.round((t - since) / MINUTE) } }));
         lastUsed.delete(id);
       }
