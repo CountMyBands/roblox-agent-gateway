@@ -2001,6 +2001,17 @@ export const PLAYTESTS_SCRIPTED_CANCEL_TEXT = 'Cancelled by the session that sta
 export const PLAYTESTS_SCRIPTED_CANCEL_AT_TEXT = 'Cancelled by the session that started it (run_playtest cancel), while {step}.';
 
 /**
+ * What a copy's share of a run answers once the user pressed Close, Restart or Save on that copy on the dashboard, and why
+ * its suites left were not run; {step} is what the share was doing. It never goes back in line for a fresh copy.
+ *
+ * Why: the dashboard's buttons were all off while a playtest ran, and a run whose copy just goes away takes it for a
+ * crash and opens another one. The run's other copies go on.
+ * Applies to: run_playtest
+ * Learned from: the user, 2027-01-01 (a test copy on a laptop: "why do i have to stop the playtest to use the buttons")
+ */
+export const PLAYTESTS_SCRIPTED_COPY_TAKEN_TEXT = 'The user ended this playtest from the dashboard, while {step}. Ask before running it again.';
+
+/**
  * Label of a scripted run: its playtest-queue label and its test copies' purpose; {project} is the game's name.
  *
  * Why: Agents behind a run in the queue and the Devices map both see what the copy is for.

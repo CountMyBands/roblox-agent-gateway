@@ -45,7 +45,7 @@ async function setup(o = {}) {
   };
   const roblox = fakeRoblox(o.roblox);
   const signIn = createSignIn({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost } });
-  const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, signIn: signIn.watch, sleep: w.clock.sleep, findUniverse: async (id) => id, ...(o.playtestHolder ? { playtestHolder: o.playtestHolder } : {}) } });
+  const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, signIn: signIn.watch, sleep: w.clock.sleep, findUniverse: async (id) => id, ...(o.playtestHolder ? { playtestHolder: o.playtestHolder } : {}), ...(o.fromRun ? { fromRun: o.fromRun } : {}) } });
   const tcDeps = { launch, signIn: signIn.watch, projects, sleep: w.clock.sleep, fetch: roblox.fetch, credentials: () => ({ apiKey: 'KEY', cookie: 'COOKIE' }), gitState: async () => ({ commit: 'abc123', branch: 'main', uncommittedFiles: 0 }), ...o.deps };
   const tc = createTestCopies({ ...w, now: w.clock.now, deps: tcDeps });
   const open = async (args, callCtx) => (await tc.tools[0].handler(args, callCtx)).structuredContent;
@@ -1468,6 +1468,30 @@ test("the user's Restart on a copy keeps its file and purpose (even with edits);
   assert.deepEqual(s.tc.copies.list(), [], 'closed and gone from the list');
 });
 
+test("the user's Restart and Close on a copy in Play go at once (the user 2027-01-01): a run using it lets go first, and the reopened copy is no run's", async () => {
+  /** @type {string[]} */
+  const from = [];
+  /** @type {*} */
+  let s = null;
+  s = await setup({ playtestHolder: () => ({ state: 'playing' }), fromRun: async (/** @type {string} */ id, /** @type {() => Promise<*>} */ work) => { from.push(id); s.tc.copies.leaveRun(id); return work(); } });
+  await s.tc.copies.open({ project: 'harbor', purpose: 'Prove dash' }, { room: { run: 'run_abc' } });
+  const id = s.tc.copies.list()[0].target;
+  assert.equal(s.tc.copies.runOf(id), 'run_abc');
+  assert.equal(s.tc.copies.openCount('agent', { others: true }), 0, "counted in the run's slots");
+  s.studios.get(id).mode = 'Play';
+  const restarted = await s.launch.userActions.run(id, 'restart');
+  assert.equal(restarted.ok, true, restarted.error);
+  for (let i = 0; i < 20 && s.tc.copies.list()[0]?.state !== 'open'; i += 1) await s.clock.sleep(1000);
+  const [copy] = s.tc.copies.list();
+  assert.deepEqual([copy.purpose, copy.run], ['Prove dash', undefined]);
+  assert.equal(s.tc.copies.openCount('agent', { others: true }), 1, "a copy like any other now");
+  s.studios.get(copy.target).mode = 'Play';
+  const closed = await s.launch.userActions.close(copy.target);
+  assert.equal(closed.closed, true, JSON.stringify(closed));
+  assert.deepEqual(from, [id, copy.target]);
+  assert.deepEqual(s.tc.copies.list(), []);
+});
+
 test("the user's Restart on a copy that does not answer reopens it, found by its file when its Studio runs under another pid; it keeps its purpose and slot while the launch waits its turn", async () => {
   /** @type {{state: string}|null} */
   let holder = null;
@@ -1475,12 +1499,8 @@ test("the user's Restart on a copy that does not answer reopens it, found by its
   const r = await s.open({ project: 'harbor' }, { intent: 'Verify the edge cleanup fix' });
   const id = r.opened.target_studio_id;
   const host = s.hosts.get('agent');
-  // It answers and an agent plays in it: Restart leaves it alone.
+  // An agent's turn is still held there as it hangs, and its Studio had relaunched itself: the recorded pid is gone.
   holder = { state: 'playing' };
-  const busy = await s.launch.userActions.run(id, 'restart');
-  assert.equal(busy.ok, false);
-  assert.match(busy.error, /a playtest is running there/);
-  // Then it hangs, and its Studio had relaunched itself: the recorded pid is gone.
   s.studios.get(id).answers = false;
   host.processes.clear();
   const pid = host.addProcess({ file: r.file }, 5);

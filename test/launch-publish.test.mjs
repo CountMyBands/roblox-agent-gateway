@@ -117,9 +117,10 @@ test('Publish refuses, and publishes nothing: a file, an unknown place, a playte
   s.studios.add('win', { id: 'blank', name: 'Untitled' });
   assert.equal((await s.check('win:blank')).publish.off, 'Not a published place');
   s.studios.add('win', { id: 'mine', name: 'Hollow Game (placeId: 5)', placeId: 5 });
-  s.holders.set('win:mine', { state: 'playing', label: 'tester' });
-  assert.match((await s.run('win:mine', 'publish')).error, /a playtest is running there/);
-  s.holders.clear();
+  s.studios.get('win:mine').mode = 'Play';
+  const playing = await s.run('win:mine', 'publish');
+  assert.deepEqual([playing.needsConfirm, playing.reason, s.studios.saved], [true, 'playtest_running', []], 'it asks before it stops a playtest');
+  s.studios.get('win:mine').mode = 'Edit';
   s.studios.get('win:mine').saveStatus = 'NeedsUserAction';
   assert.match((await s.run('win:mine', 'publish')).error, /^Could not publish Hollow Game: Studio is waiting for someone at that machine/);
   assert.equal(s.posts().length, 0, 'nothing reached Place Publishing');

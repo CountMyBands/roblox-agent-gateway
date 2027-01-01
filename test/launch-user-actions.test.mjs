@@ -74,20 +74,58 @@ test("Save saves that window; Activity records it as the user's", async () => {
   assert.equal(s.mine().at(-1).failed, true);
 });
 
-test("Stop closes the user's own window even with edits (the dashboard confirmed), never during a playtest", async () => {
+test("Stop closes the user's own window even with edits and during a playtest (the dashboard confirmed); an agent's close_studio is still refused", async () => {
   const s = await setup();
   s.studios.add('win', { id: 'mine', name: 'Hollow Game (placeId: 5)', placeId: 5, undo: 'Move' });
   const pid = s.hosts.get('win').addProcess({ placeId: 5 }, 600);
   s.holders.set('win:mine', { state: 'playing', label: 'tester' });
-  const busy = await s.run('win:mine', 'stop');
-  assert.equal(busy.ok, false);
-  assert.match(busy.error, /^Could not stop Hollow Game: .*holds a playtest turn/);
-  s.holders.clear();
+  s.studios.get('win:mine').mode = 'Play';
+  const agent = (await s.launch.tools.find((t) => t.name === 'close_studio').handler({ target_studio_id: 'win:mine', user_studio: true, discard_unsaved: true, byUser: true })).structuredContent;
+  assert.equal(agent.reason, 'playtest_running', 'STUDIO_CLOSE_NOT_DURING_PLAYTEST: no argument gets an agent past it');
+  assert.ok(s.hosts.get('win').processes.has(pid));
   const r = await s.run('win:mine', 'stop');
   assert.equal(r.ok, true, r.error);
   assert.equal(r.unsaved_work, 'discarded');
   assert.ok(!s.hosts.get('win').processes.has(pid), 'its process ended');
   assert.equal(s.mine().at(-1).message, 'Stopped Hollow Game');
+});
+
+test('Restart during a playtest ends it with the window and reopens the place', async () => {
+  const s = await setup();
+  s.studios.add('win', { id: 'mine', name: 'Hollow Game (placeId: 5)', placeId: 5, mode: 'Play' });
+  s.hosts.get('win').addProcess({ placeId: 5 }, 600);
+  s.holders.set('win:mine', { state: 'playing', label: 'tester' });
+  const r = await s.run('win:mine', 'restart');
+  assert.equal(r.ok, true, r.error);
+  assert.deepEqual(s.hosts.get('win').launches[0].spec, { placeId: 5, universeId: 5 });
+});
+
+test('Save and Publish during a playtest ask first, then stop Play and go on; a Play that will not stop is said', async () => {
+  const stops = [];
+  let sticks = false;
+  const s = await setup({}, {
+    stopPlay: async (id) => { stops.push(id); if (sticks) return { ok: false, error: 'Studio is still in Play mode' }; s.studios.get(id).mode = 'Edit'; return { ok: true }; },
+    publisher: { whyNot: async () => null, publish: async () => ({ ok: true, version: 3 }) },
+  });
+  s.studios.add('win', { id: 'mine', name: 'Hollow Game (placeId: 5)', placeId: 5 });
+  for (const action of ['save', 'publish']) {
+    s.studios.get('win:mine').mode = 'Play';
+    s.studios.saved.length = 0;
+    stops.length = 0;
+    assert.deepEqual(await s.run('win:mine', action), { ok: false, needsConfirm: true, reason: 'playtest_running', error: 'A playtest is running in Hollow Game' });
+    assert.deepEqual([stops, s.studios.saved], [[], []], 'nothing happens before the yes');
+    const r = await s.launch.userActions.run('win:mine', action, { stopPlaytest: true });
+    assert.equal(r.ok, true, r.error);
+    assert.deepEqual([stops, s.studios.saved], [['win:mine'], ['win:mine']]);
+  }
+  s.studios.get('win:mine').mode = 'Play';
+  sticks = true;
+  const stuck = await s.launch.userActions.run('win:mine', 'save', { stopPlaytest: true });
+  assert.equal(stuck.error, 'Could not stop the playtest in Hollow Game: Studio is still in Play mode');
+  // A turn handed out but not started yet (Edit mode) is nothing to ask about.
+  s.studios.get('win:mine').mode = 'Edit';
+  s.holders.set('win:mine', { state: 'granted', label: 'tester' });
+  assert.equal((await s.run('win:mine', 'save')).ok, true);
 });
 
 test('Restart closes the window and opens the same place on the same machine through the launch path', async () => {

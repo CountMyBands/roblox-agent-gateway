@@ -1932,6 +1932,40 @@ test('run_playtest cancel: a running run has Play stopped and its copy closed on
   assert.equal(s.feature.summary().running, 0, 'its slot is free');
 });
 
+test('the user closes a run\'s copy from the dashboard (takeCopy): its share ends there with what answered, no fresh copy opens, the run never closes it again, and its slot waits for the close (PLAYTESTS_SCRIPTED_COPY_TAKEN_TEXT, the user 2027-01-01)', async () => {
+  const { projects } = oneProject(tmp(), { serverSuites: ['Bank', 'Round', 'Shop'], clientSuites: [] });
+  let polls = 0;
+  let gone = false;
+  // The first suite answers; the second never does, and once the copy is closed nothing there answers.
+  const s = setup({ projects, studio: (kind) => {
+    if (gone) return text('No Roblox Studio instances are connected.', true);
+    if (kind !== 'poll') return undefined;
+    polls += 1;
+    return polls === 1 ? undefined : new Promise((r) => { setTimeout(() => r(gone ? text('No Roblox Studio instances are connected.', true) : 'PENDING'), 2); });
+  } });
+  const call = async (args, callCtx) => { const r = await s.feature.tools[0].handler(args, callCtx); return { isError: r.isError, value: JSON.parse(textOf(r)) }; };
+  const started = (await call({ project: 'Game', copies: 1 }, { intent: 'all suites', session: 'owner' })).value;
+  await until(() => polls > 2);
+  /** @type {() => void} */
+  let finish = () => {};
+  const closing = s.feature.takeCopy('agent:copy1', () => { gone = true; return new Promise((r) => { finish = () => r('closed'); }); });
+  await until(() => s.feature.runs.list().find((r) => r.id === started.run)?.state !== 'running');
+  assert.equal(s.feature.summary().running, 1, 'its slot is held until the close is done');
+  finish();
+  assert.equal(await closing, 'closed', 'takeCopy answers what the work did');
+  await s.feature.idle();
+  assert.equal(s.feature.summary().running, 0);
+  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 1, 'no fresh copy');
+  assert.equal(s.calls.filter((c) => c.tool === 'close_studio').length, 0, "the close is the user's");
+  const whole = s.feature.runs.answer(started.run);
+  assert.equal(whole.suites.passed, 1, 'the suite that answered keeps its result');
+  assert.equal(whole.suites.not_run.length, 2);
+  assert.match(whole.error, /^The user ended this playtest from the dashboard, while playing suite/);
+  assert.equal(whole.fault, 'user');
+  // A window no run uses: only the work.
+  assert.equal(await s.feature.takeCopy('agent:other', async () => 7), 7);
+});
+
 test('run_playtest cancel during Play start: the run answers cancelled with the step it was at, never the not-connected error the closed copy gave (PLAYTESTS_SCRIPTED_CANCEL_AT_TEXT, EDU 2026-12-12)', async () => {
   const { projects } = oneProject(tmp(), { serverSuites: ['Round'], clientSuites: [] });
   /** @type {() => void} */
