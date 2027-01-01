@@ -1241,7 +1241,8 @@ export const DEVICES_AGENT_MCP_VIA_LINK = true;
 
 /**
  * What an agent on a paired device is told when its call cannot reach the hub (DEVICES_AGENT_MCP_VIA_LINK); {reason} says why.
- * Why: One line, at once: the call fails fast instead of waiting for a link that is not there.
+ * Why: One line. A call waits for the link until NETWORK_DOORWAY_HOLD_MS after it dropped, so one through a hub restart goes on. On a
+ * device offline for longer, not paired or refused by the hub it fails at once, instead of waiting for a link that is not there.
  */
 export const DEVICES_AGENT_MCP_LINK_DOWN_TEXT = "This machine's link to the hub is down ({reason}). Agent calls work again when it reconnects.";
 

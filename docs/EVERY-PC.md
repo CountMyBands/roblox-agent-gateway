@@ -127,7 +127,9 @@ as it does today, except for the refused paths above.
 1. **Own files,** in two parts: first the apps learn `files.*` and nothing changes for agents; then paths mean the caller's PC,
    results land there, and the new switch counts. Apps update after the hub, so in one part its agents would lose their paths meanwhile.
 2. **Own projects and test copies.** `rojo_project add` takes a folder on the caller's PC. Its app freezes the code there, and
-   `run_playtest`, `open_test_copy` and `sync_test_copy` use it on any machine (`docs/DEVICES.md`, "Code").
+   `run_playtest`, `open_test_copy` and `sync_test_copy` use it on any machine (`docs/DEVICES.md`, "Code"). The place file a project
+   names may be anywhere on that PC's own disks, but only a `.rbxl` or `.rbxlx`, never in the app's data folder, and **Places agents
+   can't playtest** there judges its name.
 3. **Own gateway.** The app answers its agents itself, for its own PC first. Behind a switch per machine until it has proved itself
    on one. It gets its own design first: how an app drains its agents' work and keeps their connections through an update, which
    versions have to work together, how to go back, and what it costs on the smallest machine. Steps 1 and 2 don't depend on it.
