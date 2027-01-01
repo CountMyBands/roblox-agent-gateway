@@ -735,6 +735,11 @@ export function createFeature(ctx) {
   };
   /** The machines a share may go to (allows). @param {Set<string>|undefined} avoid @param {{id: string, slots: number, cap?: number}[]} machines @param {number} weight */
   const usableFor = (avoid, machines, weight) => (avoid?.size ? machines.filter((m) => allows(avoid, m.id, machines, weight)) : machines);
+  /**
+   * A run in line may go to this machine, now or once enough of it is free: it is big enough, and allowed (allows).
+   * @param {Pick<SlotWaiter, 'weight'|'avoid'>} w @param {{id: string, slots: number, cap?: number}} m @param {{id: string, slots: number, cap?: number}[]} machines
+   */
+  const waitsFor = (w, m, machines) => sizeOf(m) >= needOf(w.weight, machines) && allows(w.avoid, m.id, machines, w.weight);
 
   // ------------------------------------------------------------ assets a copy failed to load
   // PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN: what a copy's Play logged failing to load is reported on the run, never held
@@ -973,8 +978,9 @@ export function createFeature(ctx) {
    * About how long a queued group waits (s), or null when nothing says: in rounds, each as long as recent copies held
    * their slot. The line is played through on the machines there are now, front to back: a slot in use frees after one
    * round, and each run takes the slots it needs on the machine of its size that has them first, so a multiplayer run
-   * counts only the machines that can hold it and what goes there before it. Null: no machine can take a copy, or those
-   * its size wait for agents' copies and Blender jobs to end, which nothing here can tell.
+   * counts only the machines that can hold it and what goes there before it, and starts on none of them before an older
+   * run that waits for it too (admit). Null: no machine can take a copy, or those its size wait for agents' copies and
+   * Blender jobs to end, which nothing here can tell.
    * @param {Group} group @returns {number|null}
    */
   function estimateSeconds(group) {
@@ -985,6 +991,8 @@ export function createFeature(ctx) {
     const own = slotQueue.findIndex((w) => w.group === group);
     if (own < 0) return null;
     const frees = new Map(machines.map((m) => [m.id, Array.from({ length: m.slots }, (_, i) => (i < busyOn(m.id) ? 1 : 0))]));
+    /** @type {{w: SlotWaiter, at: number}[]} the runs before it that may go now, and the round each starts in (Infinity: nothing says) */
+    const older = [];
     /** The round it starts in, its slots taken from then on. @param {Pick<SlotWaiter, 'weight'|'avoid'>} w @returns {number|null} */
     const start = (w) => {
       const need = needOf(w.weight, machines);
@@ -992,7 +1000,9 @@ export function createFeature(ctx) {
       let best = null;
       for (const m of usableFor(w.avoid, machines, w.weight)) {
         const slots = (frees.get(m.id) ?? []).sort((a, b) => a - b);
-        if (slots.length >= need && need > 0 && (!best || slots[need - 1] < best.at)) best = { slots, at: slots[need - 1] };
+        if (slots.length < need || need <= 0) continue;
+        const at = Math.max(slots[need - 1], ...(w.weight > 1 ? older.filter((o) => waitsFor(o.w, m, machines)).map((o) => o.at) : []));
+        if (at < (best?.at ?? Infinity)) best = { slots, at };
       }
       if (!best) return null;
       best.slots.fill(best.at + 1, 0, need);
@@ -1001,7 +1011,11 @@ export function createFeature(ctx) {
     // Agents' copies waiting for room go first (positionOf counts them too); the runs waiting there have their slots.
     const runsThere = [...live.values()].flatMap((e) => e.groups).filter((g) => g.room).length;
     for (let i = roomWaiting() - runsThere; i > 0; i--) start({ weight: 1 });
-    for (const w of slotQueue.slice(0, own)) start(w);
+    for (const w of slotQueue.slice(0, own)) {
+      const at = start(w) ?? Infinity;
+      // One that stays in line for an update is passed (goes).
+      if (!(w.stays() && updateWaits())) older.push({ w, at });
+    }
     const at = start(slotQueue[own]);
     return at === null ? null : Math.round(at * recentHolds);
   }
@@ -1183,7 +1197,8 @@ export function createFeature(ctx) {
    * Lets the first ready one in line in while its weight fits on some machine (the one with the most slots free); while
    * it fits nowhere, a bounded number of ready runs behind it needing one slot take slots that would sit free
    * (backfill). A machine the first in line never goes to (its slots could never hold it, or it failed it) takes runs
-   * behind it freely: that takes nothing from it. Runs whose hub save is still going keep their place and are passed over until it settles.
+   * behind it freely, whatever their size: that takes nothing from it. One needing several slots passes no older run that
+   * waits for that machine, the first in line or not: it would take the slots that one is waiting for. Runs whose hub save is still going keep their place and are passed over until it settles.
    * @returns {boolean} anyone was let in
    */
   function admit() {
@@ -1235,13 +1250,21 @@ export function createFeature(ctx) {
     const head = slotQueue.find(goes);
     if (!head) return any;
     const w = needOf(head.weight, machines);
+    /** Where a run needing several slots may go now: a machine none of the older ones waits for. @param {SlotWaiter} x */
+    const largeFor = (x) => {
+      const older = slotQueue.slice(0, slotQueue.indexOf(x)).filter(goes);
+      const id = pickFor(needOf(x.weight, machines), usableFor(x.avoid, machines, x.weight).filter((m) => !older.some((o) => waitsFor(o, m, machines))));
+      const m = machines.find((o) => o.id === id);
+      return m ? { m, never: m } : null;
+    };
     // Only slots that would sit free: on a machine the first in line never goes to (too small for it, or one that failed it),
     // any run behind it; on one it waits for, PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS runs.
     /** Where a run behind the first in line may go now. @param {SlotWaiter} x */
     const spareFor = (x) => {
-      if (x === head || x.weight !== 1 || !goes(x)) return null;
+      if (x === head || !goes(x)) return null;
+      if (x.weight !== 1) return largeFor(x);
       const open = machines.filter((m) => busyOn(m.id) < m.slots && allows(x.avoid, m.id, machines, 1));
-      const never = open.find((m) => sizeOf(m) < w || !allows(head.avoid, m.id, machines, head.weight));
+      const never = open.find((m) => !waitsFor(head, m, machines));
       const m = never ?? (head.backfilled < PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS ? open.find((o) => busyOn(o.id) + w > o.slots) : undefined);
       return m ? { m, never } : null;
     };
@@ -1252,8 +1275,9 @@ export function createFeature(ctx) {
       if (!spare) break;
       const { m, never } = spare;
       const [next] = slotQueue.splice(i, 1);
+      const need = needOf(next.weight, machines);
       pickedDecision(next.label, m.id, machines);
-      take(m.id, 1);
+      take(m.id, need);
       if (!never) {
         head.backfilled++;
         activity.decide({
@@ -1262,7 +1286,7 @@ export function createFeature(ctx) {
           detail: { label: next.label, ahead: head.label, backfilled: head.backfilled, running: runningNow(), machine: m.id },
         });
       }
-      next.resolve({ machine: m.id, weight: 1 });
+      next.resolve({ machine: m.id, weight: need });
       any = true;
     }
     if (slotQueue.length) armRecheck();
