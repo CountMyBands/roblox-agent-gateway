@@ -60,7 +60,7 @@ import {
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS, PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS, PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS,
   PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE, PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS, PLAYTESTS_SCRIPTED_HOSTED_ELSEWHERE_TEXT,
-  PLAYTESTS_SCRIPTED_FOREIGN_PLACE_TEXT, PLAYTESTS_SCRIPTED_GAME_FILE, PLAYTESTS_SCRIPTED_MARKS_NOT_READ_TEXT, PLAYTESTS_SCRIPTED_OTHER_PLACE_TEXT, PLAYTESTS_SCRIPTED_PLACE_LINES_UNUSED_TEXT, PLAYTESTS_SCRIPTED_PLACE_NEEDS_FILE_TEXT,
+  PLAYTESTS_SCRIPTED_FOREIGN_PLACE_TEXT, PLAYTESTS_SCRIPTED_GAME_FILE, PLAYTESTS_SCRIPTED_MARKS_NOT_READ_TEXT, PLAYTESTS_SCRIPTED_OTHER_PLACE_TEXT, PLAYTESTS_SCRIPTED_OTHER_PROJECT_TEXT, PLAYTESTS_SCRIPTED_PLACE_LINES_UNUSED_TEXT, PLAYTESTS_SCRIPTED_PLACE_NEEDS_FILE_TEXT,
   PLAYTESTS_SCRIPTED_PLACE_NO_ROW_TEXT, PLAYTESTS_SCRIPTED_PLACE_ROW_NOT_SET_TEXT, PLAYTESTS_SCRIPTED_PLACE_UNSET, PLAYTESTS_SCRIPTED_SETTINGS_NOT_TAKEN_TEXT,
   PLAYTESTS_SCRIPTED_STAGED_LIST, PLAYTESTS_SCRIPTED_STAGED_MODEL_NOT_PLACED_TEXT, PLAYTESTS_SCRIPTED_STAGED_MODELS_NOT_IN_TEXT, PLAYTESTS_SCRIPTED_STAGED_NO_LIST_TEXT,
 } from '../../constants/playtests.js';
@@ -84,7 +84,8 @@ import {
   PLAYTESTS_MACHINE_GAME_FAULT_TEXT, PLAYTESTS_MACHINE_TRIAL_CLIENTS, PLAYTESTS_MACHINE_TRIAL_DID_TEXT, PLAYTESTS_MACHINE_VERDICT_TEXT, PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, PLAYTESTS_SCRIPTED_REPORT_UNREADABLE_TEXT, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
 } from '../../constants/playtests.js';
 import { createAgentTests } from './agentTests.js';
-import { bannedPlace } from '../testCopies/project.js';
+import { bannedPlace, servedPlaceIds } from '../testCopies/project.js';
+import { sameFile } from '../../machines/placeHost.js';
 import { createMachineHealth } from './machineHealth.js';
 import { causeOf } from '../launch/copyStreaks.js';
 import { createNetwork, parseNetwork } from './network.js';
@@ -2917,8 +2918,24 @@ export function createFeature(ctx) {
   }
 
   /**
+   * The other registered projects of this one's checkout, and the places each serves: those whose files are in the same
+   * folder on the same PC. That folder is where a run finds its tests and the game's playtest file, so they have the same
+   * suites; another worktree or PC with the same repo is another folder.
+   * @param {Project} project @returns {import('./placeRows.js').OtherProject[]}
+   */
+  function besideProject(project) {
+    const projects = need('projects');
+    return (projects.list?.() ?? []).flatMap(({ id }) => {
+      const found = projects.find(id);
+      const p = 'project' in found ? found.project : null;
+      if (!p?.projectPath || p.id === project.id || (p.host ?? null) !== (project.host ?? null) || !sameFile(path.dirname(p.projectPath), path.dirname(project.projectPath))) return [];
+      return [{ id: p.id, name: p.name, placeIds: servedPlaceIds(p) }];
+    });
+  }
+
+  /**
    * What each place's copies have set, and which suites play as it (placeRows.js), from the game's playtest file in the
-   * run's frozen code. out: the answer's fields on suites left out.
+   * run's frozen code. out: the answer's fields on suites left out, or to run in another project.
    * @param {{project: Project, tests: Tests, frozen: import('./sources.js').Frozen, args: Record<string, *>, suites: string[], wantUnits: boolean, allSuites: boolean, overrides: OverridePlan|null, out: Record<string, *>}} o
    * @returns {{groups: (import('./placeRows.js').PlaceGroup & {settings: import('./placeRows.js').SettingsPlan|null})[], badLines: {suite: string, why: string}[], notes: string[], error?: string}}
    */
@@ -2937,11 +2954,17 @@ export function createFeature(ctx) {
     try { game = readGameFile(text); } catch (e) { return { ...none, error: errorText(e) }; }
     const where = resolveModule(frozen.projectFile, game.settings, files);
     if ('error' in where) return { ...none, error: where.error };
-    const split = planPlaces({ game, tests, suites, units: wantUnits, everySuite: allSuites, asked: args.playsAs, project: { name: project.name, file: path.basename(project.projectPath), placeIds: frozen.placeIds } });
+    const belongs = (/** @type {{suite: string, place: number}[]} */ all) => namesText(all.map((s) => `${s.suite} belongs to place ${s.place}`));
+    const split = planPlaces({ game, tests, suites, units: wantUnits, everySuite: allSuites, asked: args.playsAs, others: () => besideProject(project), project: { id: project.id, name: project.name, file: path.basename(project.projectPath), placeIds: frozen.placeIds } });
     if ('error' in split) return { ...none, error: split.error };
+    if ('runIn' in split) {
+      // Every suite by name, for the calls to make; the text has the first few.
+      out.run_in = split.runIn;
+      return { ...none, error: fill(PLAYTESTS_SCRIPTED_OTHER_PROJECT_TEXT, { suites: belongs(split.foreign), project: project.name, split: split.runIn.map((r) => `${playedText({ units: r.unit === true, suites: r.suites })} in ${r.name} (project '${r.project}')`).join('; ') }) };
+    }
     if (split.leftOut.length) {
       const n = split.leftOut.length;
-      out.other_place = fill(PLAYTESTS_SCRIPTED_OTHER_PLACE_TEXT, { count: `${n} ${n === 1 ? 'suite' : 'suites'}`, suites: namesText(split.leftOut.map((s) => `${s.suite} belongs to place ${s.place}`)) });
+      out.other_place = fill(PLAYTESTS_SCRIPTED_OTHER_PLACE_TEXT, { count: `${n} ${n === 1 ? 'suite' : 'suites'}`, suites: belongs(split.leftOut) });
       // Every one of them, in the whole answer.
       out.other_place_suites = split.leftOut;
     }
@@ -4005,7 +4028,7 @@ export function createFeature(ctx) {
         wait_seconds: { type: 'integer', minimum: 0, maximum: PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS, description: 'With result_of (old name): as playtest_result wait_seconds.' },
         async: { type: 'boolean', description: 'Default true. false: wait for the whole run in this call.' },
         overrides: { type: 'object', description: 'This run only: settings to change in its own copies before Units and Play, as dotted keys into the table overrides_module returns, e.g. {"Body.Machine": true}. Values: JSON, no null. A key that does not resolve fails the run before Play. Nothing on disk or in other runs changes.', additionalProperties: true },
-        place: { description: `This run only: the place whose settings row every suite asked plays with, as a place id, or '${PLAYTESTS_SCRIPTED_PLACE_UNSET}' to leave the place unset. Needs the game's ${PLAYTESTS_SCRIPTED_GAME_FILE}. Default: the project's own place, and a suite's own '-- place = N' line before that; place_row in the answer names the row played.`, anyOf: [{ type: 'integer', minimum: 1 }, { type: 'string' }] },
+        place: { description: `This run only: the place whose settings row every suite asked plays with, as a place id, or '${PLAYTESTS_SCRIPTED_PLACE_UNSET}' to leave the place unset. Needs the game's ${PLAYTESTS_SCRIPTED_GAME_FILE}. Default: the project's own place, and a suite's own '-- place = N' line before that (a named suite whose place another project of the repo serves is refused: run_in says where to run it); place_row in the answer names the row played.`, anyOf: [{ type: 'integer', minimum: 1 }, { type: 'string' }] },
         overrides_module: { type: 'string', description: 'Not needed when the game has a playtest file and the keys are its settings. The settings ModuleScript overrides change, or a Folder of them (each key starting with its child module): a repo path (src/Common/Shared/Settings) or a DataModel path (ReplicatedStorage.Common.Shared.Settings).' },
         network: {
           type: 'object',

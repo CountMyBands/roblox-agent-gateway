@@ -683,9 +683,18 @@ export const PLAYTESTS_SCRIPTED_PLACE_NO_ROW_TEXT = 'the settings have no row fo
 /** Applies to: run_playtest. Settings that did not take. {side}: "the copy", "the server", "client 1"; {what}: each key, what it should be and what it is. */
 export const PLAYTESTS_SCRIPTED_SETTINGS_NOT_TAKEN_TEXT = 'the settings of this run did not take on {side}: {what}';
 /** Applies to: run_playtest. A suites 'all' pass leaves out suites of places the project does not play. {suites}: "A belongs to place 1, B to place 2". */
-export const PLAYTESTS_SCRIPTED_OTHER_PLACE_TEXT = '{count} left out: {suites} (they run here only when named in suites)';
+export const PLAYTESTS_SCRIPTED_OTHER_PLACE_TEXT = '{count} left out: {suites} (named in suites, they run here unless another project of this repo serves their place)';
 /** Applies to: run_playtest. A suite that played as a place its project is not for. {suites}, {place}, {project}. */
 export const PLAYTESTS_SCRIPTED_FOREIGN_PLACE_TEXT = "{suites} played with the settings of place {place}, in the place file of {project}, which is not that place's";
+/**
+ * A named suite whose place line is none of its project's places, while exactly one other registered project in the same
+ * folder serves that place: nothing opens, and run_in in the answer has the calls to make instead. {suites}: "A belongs to
+ * place 1, B to place 2"; {project}: the one asked; {split}: "A in Orchard (project 'id')", one project after another.
+ *
+ * Why: what such a suite needs is in its own project's place, so in another's a good suite goes red.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_OTHER_PROJECT_TEXT = 'nothing was tested: {suites}, which {project} does not play and another project of this repo does. Run each in its own project, the rest of the call as it was: {split}. To play them all here anyway, pass place';
 
 /**
  * Workspace attribute the wire meter cuts its samples on: the suite's server half sets it to the phase's name; each
