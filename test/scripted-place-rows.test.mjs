@@ -21,16 +21,25 @@ const GAME = {
   alsoPlays: { 'default.project.json': [IGLOO] },
 };
 
-/** A game with these suites ({name: its server half's first lines}), a playtest file (null: none) and one project of `places`. */
-function world({ suites = { Round: '' }, client = {}, game = GAME, places = [HARBOR], units = ['Alpha'], fake = {}, ...more } = {}) {
+/**
+ * A game with these suites ({name: its server half's first lines}), a playtest file (null: none) and one project of `places`.
+ * others: more registered projects ({id, name, places, folder: null for the game's own, host}); registered: the places the
+ * gateway's list has for the game's own project, when not those of its file.
+ */
+function world({ suites = { Round: '' }, client = {}, game = GAME, places = [HARBOR], units = ['Alpha'], fake = {}, others = [], registered = null, ...more } = {}) {
   const root = tmp();
   const repo = makeRepo(root, { units, serverSuites: Object.keys(suites), clientSuites: Object.keys(client) });
   for (const [name, lines] of Object.entries(suites)) fs.writeFileSync(path.join(repo.server, 'Suites', `${name}.lua`), `${lines}\nreturn function(t) end`);
   for (const [name, lines] of Object.entries(client)) fs.writeFileSync(path.join(repo.client, 'Suites', `${name}.luau`), `${lines}\nreturn function(t) end`);
   if (game) fs.writeFileSync(path.join(root, 'playtest.json'), JSON.stringify(game));
   fs.writeFileSync(repo.projectPath, JSON.stringify({ name: 'Game', servePlaceIds: places }));
-  const project = { id: 'p1', name: 'Game', projectPath: repo.projectPath };
-  const projects = { find: () => ({ project }), list: () => [{ id: 'p1' }] };
+  const project = { id: 'p1', name: 'Game', projectPath: repo.projectPath, ...(registered ? { placeIds: registered } : {}) };
+  const beside = others.map(({ id, name, places: serves, folder = null, host = null }) => {
+    const projectPath = path.join(folder ?? path.dirname(repo.projectPath), `${id}.project.json`);
+    if (!host) { fs.mkdirSync(path.dirname(projectPath), { recursive: true }); fs.writeFileSync(projectPath, JSON.stringify({ name, servePlaceIds: serves })); }
+    return { id, name, projectPath, host, ...(host ? { placeIds: serves } : {}) };
+  });
+  const projects = { find: (q) => ({ project: beside.find((p) => p.id === q) ?? project }), list: () => [project, ...beside].map(({ id }) => ({ id })) };
   const set = new Map(); // copy -> what is set in its settings
   const { shipped = 0, onRead = () => undefined } = fake;
   const rowOf = (id) => ROWS[id] ?? 'Default';
@@ -99,7 +108,7 @@ test("suites 'all': a line's suites play in copies of their own, one of a place 
   assert.deepEqual(w.settingsOf().map((c) => [c['Places.StandIn'], w.suitesOf(c.copy).sort()]).sort(), [[HARBOR, ['Hop', 'Round']], [IGLOO, ['Snow']]]);
   const units = w.calls.filter((c) => c.tool === 'units');
   assert.deepEqual(units.map((c) => w.set.get(c.target).get('Places.StandIn')), [HARBOR], "the units play as the run's place");
-  assert.equal(value.other_place, `1 suite left out: Pick belongs to place ${ORCHARD} (they run here only when named in suites)`);
+  assert.equal(value.other_place, `1 suite left out: Pick belongs to place ${ORCHARD} (named in suites, they run here unless another project of this repo serves their place)`);
   assert.deepEqual(value.other_place_suites, [{ suite: 'Pick', place: ORCHARD }]);
   assert.deepEqual(value.place_row, [`Harbor (place ${HARBOR}): the units, Hop, Round`, `Igloo (place ${IGLOO}): Snow`]);
   assert.match(fs.readFileSync(value.report.markdown, 'utf8'), /1 suite left out: Pick belongs to place 222/);
@@ -109,7 +118,7 @@ test('a run that leaves out or passes over many suites names the first few', asy
   const many = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`Far${i + 10}`, `-- place = ${ORCHARD}`]));
   const w = world({ suites: { Round: '', ...many } });
   const { value, shown } = await w.run({ project: 'Game', unit: false });
-  assert.match(value.other_place, /^30 suites left out: Far10 belongs to place 222, .* and \d+ more \(they run here/);
+  assert.match(value.other_place, /^30 suites left out: Far10 belongs to place 222, .* and \d+ more \(named in suites/);
   assert.equal(value.other_place_suites.length, 30);
   assert.equal(shown.other_place_suites, undefined, 'the whole answer has them all');
   const bare = world({ game: null, suites: { Round: '', ...many } });
@@ -122,6 +131,102 @@ test('named in a project of another place, a suite plays there with its own row,
   assert.equal(value.ok, true, JSON.stringify(value));
   assert.equal(value.place_row, `Orchard (place ${ORCHARD})`);
   assert.match(value.notes.join(), /Pick played with the settings of place 222, in the place file of Game, which is not that place's/);
+});
+
+const ORCHARD_PROJECT = { id: 'p2', name: 'Orchard', places: [ORCHARD] };
+const IGLOO_PROJECT = { id: 'p3', name: 'Igloo', places: [IGLOO, NOWHERE] };
+/** Nothing was saved, opened or asked of a Studio, and the run is out of the line. */
+const nothingOpened = (w, saves) => {
+  assert.deepEqual([w.opened(), w.calls.length, saves.length], [0, 0, 0]);
+  assert.equal(w.feature.summary().inLine, 0);
+};
+
+test("a named suite of another project's place is refused before anything opens, naming the project to run it in", async () => {
+  const saves = [];
+  const w = world({ suites: { Round: '', Pick: `-- place = ${ORCHARD}`, Hop: `-- place = ${ORCHARD}` }, others: [ORCHARD_PROJECT, IGLOO_PROJECT], saveFirst: async (id) => { saves.push(id); return { status: 'saved', windows: [] }; } });
+  const { value, shown, result } = await w.run({ project: 'Game', suites: ['Pick', 'Hop'] });
+  assert.equal(value.verdict, 'untested');
+  assert.equal(value.fault, 'yours');
+  assert.equal(result.isError, true);
+  assert.deepEqual(shown.run_in, [{ project: 'p2', name: 'Orchard', suites: ['Pick', 'Hop'] }]);
+  assert.match(value.error, /^nothing was tested: Pick belongs to place 222, Hop belongs to place 222, which Game does not play .*: Pick, Hop in Orchard \(project 'p2'\)\. /);
+  nothingOpened(w, saves);
+  // In its own project the same suite plays, as that place.
+  const own = (await w.run({ project: 'p2', suites: ['Pick'] })).value;
+  assert.equal(own.ok, true, JSON.stringify(own));
+  assert.equal(own.place_row, `Orchard (place ${ORCHARD})`);
+  assert.equal(own.notes?.join().includes('which is not that place') ?? false, false);
+});
+
+test('a run that names suites of several projects is refused whole, with every suite and the units in their own', async () => {
+  const saves = [];
+  const w = world({
+    suites: { Round: '', Pick: `-- place = ${ORCHARD}`, Snow: `-- place = ${IGLOO}`, Far: `-- place = ${NOWHERE}`, Lost: '-- place = 888' }, others: [ORCHARD_PROJECT, IGLOO_PROJECT],
+    saveFirst: async (id) => { saves.push(id); return { status: 'saved', windows: [] }; },
+  });
+  const suites = ['Round', 'Pick', 'Snow', 'Far', 'Lost'];
+  const { value } = await w.run({ project: 'Game', suites });
+  // Snow's place is one Game also plays (alsoPlays), and nobody serves Lost's: both stay.
+  assert.deepEqual(value.run_in, [{ project: 'p2', name: 'Orchard', suites: ['Pick'] }, { project: 'p3', name: 'Igloo', suites: ['Far'] }, { project: 'p1', name: 'Game', suites: ['Round', 'Snow', 'Lost'] }]);
+  assert.match(value.error, /: Pick in Orchard \(project 'p2'\); Far in Igloo \(project 'p3'\); Round, Snow, Lost in Game \(project 'p1'\)\. /);
+  nothingOpened(w, saves);
+  const units = (await w.run({ project: 'Game', suites: ['Pick'], unit: true })).value;
+  assert.deepEqual(units.run_in.at(-1), { project: 'p1', name: 'Game', suites: [], unit: true });
+  assert.match(units.error, /; the units in Game \(project 'p1'\)/);
+  nothingOpened(w, saves);
+});
+
+test("a project of several places is told where its foreign suites go before it is asked which place it plays as", async () => {
+  const w = world({ places: [HARBOR, 777], suites: { Round: '', Pick: `-- place = ${ORCHARD}` }, others: [ORCHARD_PROJECT] });
+  assert.deepEqual((await w.run({ project: 'Game', suites: ['Round', 'Pick'] })).value.run_in.map((r) => r.project), ['p2', 'p1']);
+});
+
+test('a suite plays where it is named, with the note, when no other project of the checkout serves its place, or several do', async () => {
+  const elsewhere = tmp();
+  for (const [why, others] of [
+    ['none serves it', [IGLOO_PROJECT]],
+    ['two serve it', [ORCHARD_PROJECT, { ...ORCHARD_PROJECT, id: 'p4', name: 'Orchard Night' }]],
+    ['only another checkout does', [{ ...ORCHARD_PROJECT, folder: elsewhere }]],
+  ]) {
+    const w = world({ suites: { Pick: `-- place = ${ORCHARD}` }, others });
+    const { value } = await w.run({ project: 'Game', suites: ['Pick'] });
+    assert.equal(value.ok, true, `${why}: ${JSON.stringify(value)}`);
+    assert.equal(value.run_in, undefined, why);
+    assert.equal(value.place_row, `Orchard (place ${ORCHARD})`);
+    assert.match(value.notes.join(), /in the place file of Game, which is not that place's/, why);
+  }
+});
+
+test('the same project in another checkout or on another PC does not make one right answer several', async () => {
+  const w = world({ suites: { Pick: `-- place = ${ORCHARD}` }, others: [{ ...ORCHARD_PROJECT, id: 'p5', folder: tmp() }, { ...ORCHARD_PROJECT, id: 'p6', host: 'laptop' }, ORCHARD_PROJECT] });
+  const { value } = await w.run({ project: 'Game', suites: ['Pick'] });
+  assert.deepEqual(value.run_in, [{ project: 'p2', name: 'Orchard', suites: ['Pick'] }]);
+  assert.equal(w.opened(), 0);
+});
+
+test("place, suites 'all', an unmarked suite and a game without playtest.json go on as ever beside a project that serves the place", async () => {
+  const suites = { Round: '', Pick: `-- place = ${ORCHARD}` };
+  const w = world({ suites, others: [ORCHARD_PROJECT] });
+  for (const [place, row] of [[HARBOR, `Harbor (place ${HARBOR})`], [ORCHARD, `Orchard (place ${ORCHARD})`], ['none', 'Default (no place)']]) {
+    const { value } = await w.run({ project: 'Game', suites: ['Pick'], place });
+    assert.equal(value.ok, true, JSON.stringify(value));
+    assert.equal(value.place_row, row);
+  }
+  const all = (await w.run({ project: 'Game' })).value;
+  assert.equal(all.ok, true, JSON.stringify(all));
+  assert.deepEqual(all.other_place_suites, [{ suite: 'Pick', place: ORCHARD }]);
+  assert.equal(all.run_in, undefined);
+  assert.equal((await w.run({ project: 'Game', suites: ['Round'] })).value.place_row, `Harbor (place ${HARBOR})`);
+  const bare = (await world({ suites, game: null, others: [ORCHARD_PROJECT] }).run({ project: 'Game', suites: ['Pick'] })).value;
+  assert.equal(bare.ok, true, JSON.stringify(bare));
+  assert.match(bare.notes.join(), /the '-- place' line of Pick was not used/);
+});
+
+test("the project's places are those of the run's frozen code, not the gateway's list of them", async () => {
+  const w = world({ places: [HARBOR, ORCHARD], registered: [HARBOR], suites: { Pick: `-- place = ${ORCHARD}` }, others: [ORCHARD_PROJECT] });
+  assert.equal((await w.run({ project: 'Game', suites: ['Pick'] })).value.place_row, `Orchard (place ${ORCHARD})`);
+  const gone = world({ places: [HARBOR], registered: [HARBOR, ORCHARD], suites: { Pick: `-- place = ${ORCHARD}` }, others: [ORCHARD_PROJECT] });
+  assert.equal((await gone.run({ project: 'Game', suites: ['Pick'] })).value.run_in[0].project, 'p2');
 });
 
 test("place: an id is every named suite's, whatever its line; 'none' leaves the place unset and still names the row", async () => {
@@ -257,10 +362,10 @@ test('the planner: groups by place, reads back what is comparable, and shares co
   assert.deepEqual(suitePlace(tests, 'A'), { place: 5 });
   assert.deepEqual(notRead(tests, ['A', 'B']), []);
   const game = readGameFile(JSON.stringify(GAME));
-  const split = planPlaces({ game, tests, suites: ['A', 'B'], units: true, everySuite: false, asked: undefined, project: { name: 'G', file: 'g.project.json', placeIds: [7] } });
+  const split = planPlaces({ game, tests, suites: ['A', 'B'], units: true, everySuite: false, asked: undefined, others: () => [], project: { id: 'g', name: 'G', file: 'g.project.json', placeIds: [7] } });
   assert.deepEqual(split.groups, [{ place: 7, suites: ['B'], units: true }, { place: 5, suites: ['A'], units: false }]);
   // Nothing in the run needs the project's own place: it need not be told.
-  assert.deepEqual(planPlaces({ game, tests, suites: ['A'], units: false, everySuite: false, asked: undefined, project: { name: 'G', file: 'g.project.json', placeIds: [] } }).groups, [{ place: 5, suites: ['A'], units: false }]);
+  assert.deepEqual(planPlaces({ game, tests, suites: ['A'], units: false, everySuite: false, asked: undefined, others: () => [], project: { id: 'g', name: 'G', file: 'g.project.json', placeIds: [] } }).groups, [{ place: 5, suites: ['A'], units: false }]);
   const o = (key, value) => ({ key, path: key.split('.'), value });
   const plan = planSettings({ game, settingsPath: ['ServerStorage', 'S'], place: 7, overrides: { module: 'S', path: ['ServerStorage', 'S'], overrides: [o('Look', { Hair: 1 }), o('Look.Hair', 2)] } });
   const [read] = readBack(plan, 'Server', 'Harbor');

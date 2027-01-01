@@ -49,7 +49,7 @@ test('placeFileFor: the file asked for, else the one the project names, else the
 
   assert.match(of({ asked: 'core.rbxl' }).error, /full path/);
   assert.match(of({ asked: '' }).error, /full path/);
-  assert.match(of({ asked: path.join(g.top, 'gone.rbxl') }).error, /there is no place file at .*gone\.rbxl on the hub/);
+  assert.match(of({ asked: path.join(g.top, 'gone.rbxl') }).error, /there is no place file at .*gone\.rbxl$/);
   assert.match(of({ asked: g.repo.projectPath }).error, /is not a \.rbxl or \.rbxlx/);
   fs.mkdirSync(path.join(g.top, 'folder.rbxl'));
   assert.match(of({ asked: path.join(g.top, 'folder.rbxl') }).error, /there is no place file/);

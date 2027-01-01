@@ -1346,6 +1346,52 @@ export const DEVICES_FILES_OWN_DATA_TEXT = "'{path}' is in the gateway app's own
  */
 export const DEVICES_FILES_NETWORK_TEXT = "'{path}' is on another computer. Copy it to a disk of this PC first.";
 
+// ------------------------------------------------- a run's code on a paired PC (devices/codeHost.js, scripted/codeThere.js)
+
+/**
+ * The hub's settings that count while a paired PC's app freezes a run's code; the hub sends their values with each request.
+ *
+ * Why: The code is frozen on that PC, and the settings are the hub's. Without them its app would go by their defaults.
+ * Applies to: code.start
+ */
+export const DEVICES_CODE_RULES = Object.freeze(['playtests.scripted.settleSeconds', 'playtests.scripted.exportsMaxMb', 'playtests.scripted.baseBranch', 'transfer.insert.allowedFolders']);
+
+/**
+ * Requests for a run's files on their way at once.
+ *
+ * Why: Each holds up to DEVICES_LINK_CHUNK_BYTES in memory on both PCs, and one at a time leaves a far link waiting between them.
+ * Applies to: code.read
+ */
+export const DEVICES_CODE_READS_AT_ONCE = 4;
+
+/** What a run says when the app on the PC its code is on is from before code.*. Applies to: run_playtest, open_test_copy, sync_test_copy */
+export const DEVICES_CODE_APP_TOO_OLD_TEXT = "nothing was tested: the code is on '{machine}', and the Roblox Agent Gateway app there is too old to hand it over. Update the app on that PC.";
+
+/**
+ * What a run says when its code leads to a folder that is neither the project's nor one of its linked repos.
+ *
+ * Why: The app on a paired PC hands over only the project a call names, and a branch may come from any PC. The hub's own projects
+ * are read as its live Rojo servers read them.
+ * Applies to: code.start
+ */
+export const DEVICES_CODE_OUTSIDE_TEXT = "'{path}' is outside the project's folder. An app hands over only that folder and the git checkouts it leads to on its own PC.";
+
+/**
+ * The form of what code.* carries between the hub and a paired PC's app. Counted up whenever either end asks for or answers
+ * something new that a run would go wrong without.
+ *
+ * Why: The hub and its apps update at different times, and a run tests the wrong thing when one end leaves out what it does not
+ * know. Both ends also refuse a name they do not know, so a forgotten count stops a run instead.
+ * Applies to: code.start
+ */
+export const DEVICES_CODE_FORMAT = 1;
+
+/** What a run says when the app its code is on is newer than the hub. Applies to: run_playtest, open_test_copy, sync_test_copy */
+export const DEVICES_CODE_HUB_TOO_OLD_TEXT = "nothing was tested: the code is on '{machine}', and the Roblox Agent Gateway app there is newer than the one on the hub. Update the hub.";
+
+/** What a run says when a paired PC's code did not come. Applies to: run_playtest, open_test_copy, sync_test_copy */
+export const DEVICES_CODE_FAILED_TEXT = "nothing was tested: the code on '{machine}' could not be taken: {why}";
+
 // ------------------------------------------------- whose disk a path is on (core/callerFiles.js)
 
 /**

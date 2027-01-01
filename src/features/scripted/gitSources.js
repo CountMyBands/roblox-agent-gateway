@@ -22,14 +22,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   PLAYTESTS_SCRIPTED_BASES_SUBDIR, PLAYTESTS_SCRIPTED_BLOB_BATCH_BYTES, PLAYTESTS_SCRIPTED_EXPORT_SETTLE_PAUSE_MS, PLAYTESTS_SCRIPTED_FETCH_TIMEOUT_MS, PLAYTESTS_SCRIPTED_GIT_MAX_BUFFER_BYTES,
-  PLAYTESTS_SCRIPTED_GIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_LINK_HOPS, PLAYTESTS_SCRIPTED_SOURCE_CONFLICT_TEXT, PLAYTESTS_SCRIPTED_SOURCE_FETCH_TEXT,
+  PLAYTESTS_SCRIPTED_GIT_STOPPED_TEXT, PLAYTESTS_SCRIPTED_GIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_LINK_HOPS, PLAYTESTS_SCRIPTED_SOURCE_CONFLICT_TEXT, PLAYTESTS_SCRIPTED_SOURCE_FETCH_TEXT,
   PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT, PLAYTESTS_SCRIPTED_SOURCE_UNSETTLED_TEXT, PLAYTESTS_SCRIPTED_SOURCE_WHAT_TEXT,
   PLAYTESTS_SCRIPTED_STAGED_BOTH_TEXT, PLAYTESTS_SCRIPTED_STAGED_GONE_TEXT, PLAYTESTS_SCRIPTED_STAGED_LIST, PLAYTESTS_SCRIPTED_STAGED_LIST_WRONG_TEXT,
   PLAYTESTS_SCRIPTED_STAGED_OUTSIDE_TEXT, PLAYTESTS_SCRIPTED_STAGED_UNUSED_TEXT,
 } from '../../constants/playtests.js';
 import { STUDIO_HOST_INPUT_CHUNK_BYTES, STUDIO_HOST_STDERR_KEEP_CHARS } from '../../constants/launches.js';
 import { runOffThread } from '../../core/offThreadExec.js';
-import { fill } from '../../core/text.js';
+import { errorText, fill } from '../../core/text.js';
 import { createGitRefs } from './gitRefs.js';
 import { diskLayer, each, isIn, sourceError } from './layers.js';
 import { namesText } from './scriptList.js';
@@ -42,6 +42,7 @@ import { namesText } from './scriptList.js';
  * @typedef {import('./sources.js').Plan} Plan
  * @typedef {{env?: Record<string, string>, input?: Buffer, timeoutMs?: number}} GitOptions
  * @typedef {(args: string[], o?: GitOptions) => Promise<{code: number|null, stdout: Buffer, stderr: string, problem?: string}>} RunGit
+ * @typedef {{files: {mode: string, sha: string, rel: string}[], links: Map<string, string>, sized?: Promise<void>}} Listing  a commit's files; links: where each link leads, by its content's hash; sized: once their sizes are known (sizesOf)
  * @typedef {{top: string, common: string}} Checkout  its folder and its shared .git folder
  * @typedef {'disk'|'gone'|{staged: string}} Over  what lies over a commit's file: the project folder's own, none, or a staged one (where it is)
  * @typedef {{layer: Layer, info: (plan: Plan) => Record<string, *>|Promise<Record<string, *>>, done: () => Promise<void>}} Opened
@@ -53,12 +54,14 @@ const LFS_POINTER = 'version https://git-lfs.github.com/spec/';
 /** git's file modes in a tree listing. */
 const LINK_MODE = '120000';
 const SUBMODULE_MODE = '160000';
+/** git's own exit codes end here; Windows' codes for a process that crashed or had no memory to start are far above. */
+const GIT_LAST_EXIT_CODE = 255; // not-a-rule: how programs end
 
-/** git, started off the main thread; never asks for a password, never takes a checkout's optional locks. @type {RunGit} */
+/** git, started off the main thread; never asks for a password, never takes a checkout's optional locks. Its time limit counts from its last output: one that is still printing is not hung. @type {RunGit} */
 export const runGit = async (args, { env = {}, input, timeoutMs = PLAYTESTS_SCRIPTED_GIT_TIMEOUT_MS } = {}) => /** @type {*} */ (runOffThread(
   { timeoutMs, stallMs: timeoutMs, outputMaxBytes: PLAYTESTS_SCRIPTED_GIT_MAX_BUFFER_BYTES, stderrKeepChars: STUDIO_HOST_STDERR_KEEP_CHARS, inputChunkBytes: STUDIO_HOST_INPUT_CHUNK_BYTES },
   'git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.splitIndex=false', '-c', 'core.untrackedCache=false', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...args],
-  { binary: true, timeoutMs, ...(input ? { input } : {}), env: { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', ...env } },
+  { binary: true, timeoutMs, whileSilent: true, ...(input ? { input } : {}), env: { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', ...env } },
 ));
 
 /** @param {string} rel @returns {string} the folder a repo path is in ('' for the top) */
@@ -68,19 +71,46 @@ const fold = (s) => (process.platform === 'win32' || process.platform === 'darwi
 const slashed = (/** @type {string} */ p) => p.replaceAll('\\', '/');
 
 /**
+ * A remote's address without how it is reached (https, ssh) or who signs in, so two PCs' clones of one repo compare equal.
+ * A folder stays as it is. @param {string} url
+ */
+export function repoOf(url) {
+  const m = /^(?:\w+:\/\/(?:[^@/]*@)?([^/:]+)(?::\d+)?\/|(?:[^@/\\]+@)([^:/\\]+):)(.+)$/.exec(url.trim());
+  return (m ? `${m[1] ?? m[2]}/${m[3]}` : slashed(url.trim())).replace(/\/+$/, '').replace(/\.git$/i, '').toLowerCase();
+}
+
+/**
  * @param {{rules: import('../../rules/registry.js').Registry, dataDir: string, sleep: (ms: number) => Promise<void>, now: () => number, run?: RunGit}} o
  */
-export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
+export function createGitSources({ rules, dataDir, sleep, now, run: start = runGit }) {
+  /**
+   * One git command. When the PC was the trouble (no start, no answer in time, a crash) problem says so, in words for the answer.
+   * @type {RunGit}
+   */
+  async function run(args, o) {
+    /** @type {Awaited<ReturnType<RunGit>>} */
+    const r = await start(args, o).catch((e) => ({ code: null, stdout: Buffer.alloc(0), stderr: '', problem: `it did not start (${errorText(e)})` }));
+    const why = r.problem ?? (r.code === null || r.code > GIT_LAST_EXIT_CODE ? `it crashed (exit code ${r.code})` : null);
+    return why ? { ...r, problem: fill(PLAYTESTS_SCRIPTED_GIT_STOPPED_TEXT, { why }) } : r;
+  }
+
+  /** One git command whose answer may be no, which is the caller's to read; one that gave no answer ends the run. @param {string} what @param {string[]} args @param {GitOptions} [o] */
+  async function ask(what, args, o) {
+    const r = await run(args, o);
+    if (r.problem) throw sourceError(`${what}: ${r.problem}`, 'gateway');
+    return r;
+  }
+
   /** One git command whose failure ends the run. @param {string[]} args @param {GitOptions & {what: string, fault?: string}} o */
   async function git(args, { what, fault = 'gateway', ...o }) {
     const r = await run(args, o);
-    if (r.code !== 0 || r.problem) throw sourceError(`${what}: ${(r.problem ?? r.stderr.trim()) || `git ended with ${r.code}`}`, fault);
+    if (r.code !== 0 || r.problem) throw sourceError(`${what}: ${(r.problem ?? r.stderr.trim()) || `git ended with ${r.code}`}`, r.problem ? 'gateway' : fault);
     return r.stdout.toString('utf8');
   }
 
   /** @param {string} dir @returns {Promise<Checkout|null>} */
   async function checkoutOf(dir) {
-    const r = await run(['-C', dir, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir']);
+    const r = await ask(`could not look at ${dir}`, ['-C', dir, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir']);
     const [top, common] = r.code === 0 ? r.stdout.toString('utf8').split(/\r?\n/) : [];
     return top && common ? { top: path.resolve(top), common: path.resolve(common) } : null;
   }
@@ -122,16 +152,30 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
   /** The branch a run's work is put on or merged with. */
   const baseBranch = () => String(rules.get('playtests.scripted.baseBranch') ?? '').trim() || 'main';
 
-  /** The remote's base branch now, in the gateway's own repo for this checkout. @param {Checkout} checkout @param {string} url */
+  /** Each repo's next fetch of its base branch, until it starts. @type {Map<string, Promise<{gitDir: string, branch: string, commit: string}>>} */
+  const nextFetch = new Map();
+
+  /**
+   * The remote's base branch now, in the gateway's own repo for this checkout. Runs that wait for the same fetch to start share
+   * it: it asks the remote after every one of them came. @param {Checkout} checkout @param {string} url
+   */
   function fetchBase(checkout, url) {
     const branch = baseBranch();
-    return withRepo(checkout, async ({ gitDir, fetch }) => {
+    const key = [checkout.common.toLowerCase(), url, branch].join('\0');
+    const waiting = nextFetch.get(key);
+    if (waiting) return waiting;
+    const begun = () => { if (nextFetch.get(key) === mine) nextFetch.delete(key); };
+    const mine = withRepo(checkout, async ({ gitDir, fetch }) => {
+      begun();
       const ref = `refs/playtest/${branch}`;
       const got = await fetch(url, [[`refs/heads/${branch}`, ref]]);
       if (got.code !== 0) throw sourceError(fill(PLAYTESTS_SCRIPTED_SOURCE_FETCH_TEXT, { branch, why: (got.problem ?? got.stderr.trim()) || `git ended with ${got.code}` }), 'gateway');
       const commit = (await git(['--git-dir', gitDir, 'rev-parse', '--verify', `${ref}^{commit}`], { what: `could not read ${branch}` })).trim();
       return { gitDir, branch, commit };
     });
+    nextFetch.set(key, mine);
+    mine.catch(begun); // its repo could not be made, so it never started
+    return mine;
   }
 
   /** Deletes the gateway's own repos whose checkout is gone. */
@@ -186,6 +230,66 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
     return { commit, head, env };
   }
 
+  /** @param {string} gitDir @param {Record<string, string>} env @param {string[]} shas @param {(sha: string, bytes: Buffer) => Promise<void>} take */
+  async function blobs(gitDir, env, shas, take) {
+    if (!shas.length) return;
+    const r = await run(['--git-dir', gitDir, 'cat-file', '--batch'], { env, input: Buffer.from(`${shas.join('\n')}\n`), timeoutMs: PLAYTESTS_SCRIPTED_FETCH_TIMEOUT_MS });
+    // What a stopped git had printed may end inside a file.
+    if (r.problem) throw sourceError(`could not read the files from git: ${r.problem}`, 'gateway');
+    let at = 0;
+    for (const sha of shas) {
+      const end = r.stdout.indexOf('\n', at);
+      const m = end < 0 ? null : /^[0-9a-f]+ blob (\d+)$/.exec(r.stdout.toString('latin1', at, end));
+      if (!m) throw sourceError(`could not read the files from git: ${r.stderr.trim() || `${sha} is not there`}`, 'gateway');
+      const bytes = r.stdout.subarray(end + 1, end + 1 + Number(m[1]));
+      at = end + 1 + Number(m[1]) + 1;
+      await take(sha, bytes);
+    }
+  }
+
+  /** How large each content is, by its hash, once git was asked: it never changes. @type {Map<string, number>} */
+  const sizes = new Map();
+  /** Learns the sizes of a commit's files that are not known yet, in one go for all its runs. @param {string} gitDir @param {Record<string, string>} env @param {Listing} listing @returns {Promise<void>} */
+  function sizesOf(gitDir, env, listing) {
+    listing.sized ??= learnSizes(gitDir, env, listing).catch((e) => { listing.sized = undefined; throw e; });
+    return listing.sized;
+  }
+  /** @param {string} gitDir @param {Record<string, string>} env @param {Listing} listing */
+  async function learnSizes(gitDir, env, { files }) {
+    const unknown = [...new Set(files.filter((e) => e.mode !== SUBMODULE_MODE && !sizes.has(e.sha)).map((e) => e.sha))];
+    if (!unknown.length) return;
+    const rows = await git(['--git-dir', gitDir, 'cat-file', '--batch-check=%(objectname) %(objectsize)'], { env, input: Buffer.from(`${unknown.join('\n')}\n`), what: 'could not read how large the files are', timeoutMs: PLAYTESTS_SCRIPTED_FETCH_TIMEOUT_MS });
+    for (const row of rows.split('\n')) { const m = /^([0-9a-f]+) (\d+)$/.exec(row); if (m) sizes.set(m[1], Number(m[2])); }
+  }
+
+  /**
+   * The last commit listed in each of the gateway's own repos. A commit's files never change, so the runs that want the same
+   * one share one listing. @type {Map<string, {treeish: string, files: Promise<Listing>}>}
+   */
+  const listed = new Map();
+  /** Every file of a commit, and what its links say. Without sizes: for those git opens every object. @param {string} gitDir @param {string} treeish @param {Record<string, string>} env @returns {Promise<Listing>} */
+  function listingOf(gitDir, treeish, env) {
+    const known = listed.get(gitDir);
+    if (known?.treeish === treeish) return known.files;
+    const read = async () => {
+      /** @type {Listing} */
+      const all = { files: [], links: new Map() };
+      for (const row of (await git(['--git-dir', gitDir, 'ls-tree', '-r', '-z', '--full-tree', treeish], { env, what: 'could not list the files' })).split('\0')) {
+        const m = /^(\d+) \w+ ([0-9a-f]+)\t([\s\S]+)$/.exec(row);
+        if (m) all.files.push({ mode: m[1], sha: m[2], rel: m[3] }); // not-a-rule: the row's parts
+      }
+      await blobs(gitDir, env, [...new Set(all.files.filter((e) => e.mode === LINK_MODE).map((e) => e.sha))], async (sha, bytes) => { all.links.set(sha, bytes.toString('utf8')); });
+      return all;
+    };
+    const mine = { treeish, files: read() };
+    // What a run merged for itself is in its own folder (env) and wanted by no other.
+    if (!Object.keys(env).length) {
+      listed.set(gitDir, mine);
+      mine.files.catch(() => { if (listed.get(gitDir) === mine) listed.delete(gitDir); });
+    }
+    return mine.files;
+  }
+
   /**
    * A commit's files (treeish in gitDir), with some of the checkout's own on top.
    * @param {{root: string, gitDir: string, treeish: string, env: Record<string, string>, overlay: Map<string, Over>, ignored: Map<string, string>, reals: string[], outside?: (at: string) => string, others?: import('./gitRefs.js').Others|null}} o
@@ -198,7 +302,7 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
     /** Over a path, whatever its case where the disk has none. @type {Map<string, Over>} */
     const over = new Map([...overlay].map(([rel, how]) => [fold(rel), how]));
     const staged = diskLayer();
-    /** @type {Map<string, {rel: string, mode: string, sha: string, size: number}>} */
+    /** @type {Map<string, Listing['files'][number]>} */
     const entries = new Map();
     /** @type {Map<string, Map<string, string>>} each folder's names */
     const folders = new Map([['', new Map()]]);
@@ -212,34 +316,15 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
         names.set(fold(own), own);
       }
     };
-    for (const row of (await git(['--git-dir', gitDir, 'ls-tree', '-r', '-z', '-l', '--full-tree', treeish], { env, what: 'could not list the files' })).split('\0')) {
-      const m = /^(\d+) \w+ ([0-9a-f]+) +(\d+|-)\t([\s\S]+)$/.exec(row);
-      if (!m) continue;
-      const [, mode, sha, size, rel] = m;
-      if (over.get(fold(rel)) === 'gone') continue;
-      entries.set(fold(rel), { rel, mode, sha, size: Number(size) || 0 });
-      name(rel);
+    const listing = await listingOf(gitDir, treeish, env);
+    const targets = listing.links;
+    for (const entry of listing.files) {
+      if (over.get(fold(entry.rel)) === 'gone') continue;
+      entries.set(fold(entry.rel), entry);
+      name(entry.rel);
     }
     for (const [rel, how] of overlay) if (how !== 'gone') name(rel);
     for (const rel of ignored.keys()) if (!folders.has(fold(rel)) && !entries.has(fold(rel))) name(rel);
-
-    /** @param {string[]} shas @param {(sha: string, bytes: Buffer) => Promise<void>} take */
-    async function blobs(shas, take) {
-      if (!shas.length) return;
-      const r = await run(['--git-dir', gitDir, 'cat-file', '--batch'], { env, input: Buffer.from(`${shas.join('\n')}\n`), timeoutMs: PLAYTESTS_SCRIPTED_FETCH_TIMEOUT_MS });
-      let at = 0;
-      for (const sha of shas) {
-        const end = r.stdout.indexOf('\n', at);
-        const m = end < 0 ? null : /^[0-9a-f]+ blob (\d+)$/.exec(r.stdout.toString('latin1', at, end));
-        if (!m) throw sourceError(`could not read the files from git: ${(r.problem ?? r.stderr.trim()) || `${sha} is not there`}`, 'gateway');
-        const bytes = r.stdout.subarray(end + 1, end + 1 + Number(m[1]));
-        at = end + 1 + Number(m[1]) + 1;
-        await take(sha, bytes);
-      }
-    }
-    /** @type {Map<string, string>} */
-    const targets = new Map();
-    await blobs([...new Set([...entries.values()].filter((e) => e.mode === LINK_MODE).map((e) => e.sha))], async (sha, bytes) => { targets.set(sha, bytes.toString('utf8')); });
 
     const ignoredAt = (/** @type {string} */ rel) => { for (let at = rel; at; at = parentOf(at)) if (ignored.has(at)) return ignored.get(at); return undefined; };
     // A link on disk back into a checkout leads to the commit's file there, never to the one on disk.
@@ -276,12 +361,12 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
       }
       if (entry?.mode === SUBMODULE_MODE) {
         const at = path.join(root, entry.rel);
-        const there = await run(['-C', at, 'rev-parse', 'HEAD']);
+        const there = await ask(`could not look at the submodule ${entry.rel}`, ['-C', at, 'rev-parse', 'HEAD']);
         const has = there.code === 0 && fs.existsSync(path.join(at, '.git')) ? there.stdout.toString('utf8').trim() : null;
         if (has !== entry.sha) throw sourceError(`the submodule ${entry.rel} is ${has ? `at ${has.slice(0, 7)}` : 'not checked out'} in the project folder, and this code needs ${entry.sha.slice(0, 7)}`, 'yours'); // not-a-rule: git's short hash length
         return { kind: 'dir', real: await fs.promises.realpath(at) };
       }
-      if (entry) return { kind: 'file', real: path.join(root, entry.rel), size: entry.size, stamp: entry.sha, blob: entry.sha };
+      if (entry) return { kind: 'file', real: path.join(root, entry.rel), stamp: entry.sha, blob: entry.sha };
       if (folders.has(fold(rel))) return { kind: 'dir', real: path.join(root, rel), tree: rel };
       const from = ignoredAt(rel);
       return from ? disk.look(path.join(from, rel)) : null;
@@ -316,18 +401,20 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
         /** @type {Map<string, FileNode[]>} */
         const bySha = new Map();
         for (const f of files) if (f.blob) bySha.set(f.blob, [...(bySha.get(f.blob) ?? []), f]);
+        if (bySha.size) await sizesOf(gitDir, env, listing);
         /** @type {string[][]} */
         const batches = [];
         let size = Infinity;
-        for (const [sha, [f]] of bySha) {
-          if (size + f.size > PLAYTESTS_SCRIPTED_BLOB_BATCH_BYTES) { batches.push([]); size = 0; }
+        for (const sha of bySha.keys()) {
+          const its = sizes.get(sha) ?? 0;
+          if (size + its > PLAYTESTS_SCRIPTED_BLOB_BATCH_BYTES) { batches.push([]); size = 0; }
           batches[batches.length - 1].push(sha);
-          size += f.size;
+          size += its;
         }
         for (const batch of batches) {
           /** @type {{file: FileNode, bytes: Buffer}[]} */
           const ready = [];
-          await blobs(batch, async (sha, bytes) => {
+          await blobs(gitDir, env, batch, async (sha, bytes) => {
             const of = bySha.get(sha) ?? [];
             if (bytes.subarray(0, LFS_POINTER.length).toString('latin1') === LFS_POINTER) throw sourceError(`${slashed(path.relative(root, of[0].real))} is a Git LFS file, which change and source_dir cannot read`, 'yours');
             for (const file of of) ready.push({ file, bytes });
@@ -341,14 +428,14 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
 
   /** A checkout's origin. @param {Checkout} c */
   const urlOf = async (c) => { const url = (await git(['-C', c.top, 'remote', 'get-url', 'origin'], { what: `${c.top} has no origin remote`, fault: 'yours' })).trim(); return /^\.{1,2}[\\/]/.test(url) ? path.resolve(c.top, url) : url; };
-  const refs = createGitRefs({ run, git, withRepo, baseBranch, checkoutOf, urlOf, ignoredIn, treeLayer, ignoredUsed });
+  const refs = createGitRefs({ run, ask, git, withRepo, baseBranch, checkoutOf, urlOf, ignoredIn, treeLayer, ignoredUsed });
 
   /**
    * The code for change, source_dir, staged_dir or ref, as a layer to freeze from.
-   * @param {{projectFile: string, change: string[]|null, sourceDir: string|null, staged?: import('./staged.js').Staged|null, ref?: string|null, linkedRefs?: Record<string, string>|null, scratch: string, halt: () => void, say: (text: string) => void}} o
+   * @param {{projectFile: string, change: string[]|null, sourceDir: string|null, staged?: import('./staged.js').Staged|null, ref?: string|null, linkedRefs?: Record<string, string>|null, origin?: string|null, scratch: string, halt: () => void, say: (text: string) => void}} o
    * @returns {Promise<Opened>}
    */
-  async function open({ projectFile, change, sourceDir, staged = null, ref = null, linkedRefs = null, scratch, halt, say }) {
+  async function open({ projectFile, change, sourceDir, staged = null, ref = null, linkedRefs = null, origin = null, scratch, halt, say }) {
     const folder = path.dirname(projectFile);
     const checkout = await checkoutOf(folder);
     if (!checkout) throw sourceError(`${folder} is not in a git checkout, so ${ref ? 'ref' : sourceDir ? 'source_dir' : change ? 'change' : 'staged_dir'} has no branch to start from`, 'yours');
@@ -357,6 +444,7 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
     const root = path.resolve(folder, ...path.relative(real, await fs.promises.realpath(folder)).split(/[\\/]/).filter(Boolean).map(() => '..'));
     if (ref) return refs.open({ checkout, root, real, ref, linkedRefs: linkedRefs ?? {}, scratch, halt, say });
     const url = await urlOf(checkout);
+    if (origin && repoOf(url) !== origin) throw sourceError(`source_dir ${sourceDir} is a checkout of another repo`, 'yours');
     say('fetching the base branch');
     const base = await fetchBase(checkout, url);
     halt();
@@ -379,7 +467,9 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
       for (const top of new Set([from.top, checkout.top])) for (const rel of await ignoredIn(top)) if (!ignored.has(rel)) ignored.set(rel, top);
       const { outside, borrowed } = besides(root, from.top);
       const layer = await treeLayer({ root, gitDir: base.gitDir, treeish: tree, env: work.env, overlay, ignored, reals: [fromReal, real], outside });
-      return { layer, info: (plan) => ({ main, source_commit: work.head, ...ignoredUsed(plan, ignored, [real], borrowed) }), done: () => fs.promises.rm(scratch, { recursive: true, force: true }) };
+      // A source_dir that is the project's own checkout borrows nothing from a project folder.
+      const lender = from.top.toLowerCase() === checkout.top.toLowerCase() ? [] : [real];
+      return { layer, info: (plan) => ({ main, source_commit: work.head, ...ignoredUsed(plan, ignored, lender, borrowed) }), done: () => fs.promises.rm(scratch, { recursive: true, force: true }) };
     }
     for (const rel of await ignoredIn(checkout.top)) ignored.set(rel, checkout.top);
     const bare = await treeLayer({ root, gitDir: base.gitDir, treeish: base.commit, env: {}, overlay: new Map(), ignored: new Map(), reals: [real] });
@@ -505,8 +595,8 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
       if (top && !own.has(top)) used.set(top, (used.get(top) ?? new Set()).add(slashed(path.relative(top, f.real))));
     }
     return Promise.all([...used].map(async ([top, files]) => {
-      const head = await run(['-C', top, 'rev-parse', '--verify', 'HEAD']);
-      const status = await run(['-C', top, 'status', '--porcelain=v1', '-z', '--untracked-files=all']);
+      const head = await ask(`could not read which commit ${top} is at`, ['-C', top, 'rev-parse', '--verify', 'HEAD']);
+      const status = await ask(`could not read ${top}'s state`, ['-C', top, 'status', '--porcelain=v1', '-z', '--untracked-files=all']);
       const changed = status.stdout.toString('utf8').split('\0').filter((row) => files.has(row.slice(3))).length; // not-a-rule: a status row's two letters and a space
       return { repo: path.basename(top), commit: head.code === 0 ? head.stdout.toString('utf8').trim() : 'unknown', changed_files: changed };
     }));
@@ -520,5 +610,27 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
     return fill(PLAYTESTS_SCRIPTED_SOURCE_WHAT_TEXT[kind], { staged: taken, branch: main?.branch ?? '', commit: main?.commit.slice(0, 7) ?? '', files: change?.length === 1 ? '1 file' : `${change?.length ?? 0} files` }); // not-a-rule: git's short hash length
   }
 
-  return { open, linkedRepos, describe, sweep };
+  /** Where a project's file is in its repo, and that repo's remote (repoOf). @param {string} projectFile @returns {Promise<{file: string, origin: string}>} */
+  async function whereIs(projectFile) {
+    const folder = path.dirname(projectFile);
+    const checkout = await checkoutOf(folder);
+    if (!checkout) throw sourceError(`${folder} is not in a git checkout, so source_dir has no branch to start from`, 'yours');
+    const file = slashed(path.relative(await fs.promises.realpath(checkout.top), await fs.promises.realpath(projectFile)));
+    return { file, origin: repoOf(await urlOf(checkout)) };
+  }
+
+  /**
+   * The project file at a path of a checkout's repo, for a project the hub knows and this PC does not: the main checkout's, as
+   * the project folder is for a worktree, else the checkout's own.
+   * @param {string} dir @param {string} file @returns {Promise<string>}
+   */
+  async function projectIn(dir, file) {
+    const from = path.isAbsolute(dir) ? await checkoutOf(dir) : null;
+    if (!from) throw sourceError(`source_dir ${dir} is not a git checkout`, 'yours');
+    const main = path.basename(from.common) === '.git' ? path.dirname(from.common) : from.top;
+    for (const top of [main, from.top]) if (fs.existsSync(path.join(top, file))) return path.join(top, ...file.split('/'));
+    throw sourceError(`source_dir ${dir} has no ${file}`, 'yours');
+  }
+
+  return { open, linkedRepos, describe, sweep, whereIs, projectIn };
 }

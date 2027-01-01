@@ -683,9 +683,18 @@ export const PLAYTESTS_SCRIPTED_PLACE_NO_ROW_TEXT = 'the settings have no row fo
 /** Applies to: run_playtest. Settings that did not take. {side}: "the copy", "the server", "client 1"; {what}: each key, what it should be and what it is. */
 export const PLAYTESTS_SCRIPTED_SETTINGS_NOT_TAKEN_TEXT = 'the settings of this run did not take on {side}: {what}';
 /** Applies to: run_playtest. A suites 'all' pass leaves out suites of places the project does not play. {suites}: "A belongs to place 1, B to place 2". */
-export const PLAYTESTS_SCRIPTED_OTHER_PLACE_TEXT = '{count} left out: {suites} (they run here only when named in suites)';
+export const PLAYTESTS_SCRIPTED_OTHER_PLACE_TEXT = '{count} left out: {suites} (named in suites, they run here unless another project of this repo serves their place)';
 /** Applies to: run_playtest. A suite that played as a place its project is not for. {suites}, {place}, {project}. */
 export const PLAYTESTS_SCRIPTED_FOREIGN_PLACE_TEXT = "{suites} played with the settings of place {place}, in the place file of {project}, which is not that place's";
+/**
+ * A named suite whose place line is none of its project's places, while exactly one other registered project in the same
+ * folder serves that place: nothing opens, and run_in in the answer has the calls to make instead. {suites}: "A belongs to
+ * place 1, B to place 2"; {project}: the one asked; {split}: "A in Orchard (project 'id')", one project after another.
+ *
+ * Why: what such a suite needs is in its own project's place, so in another's a good suite goes red.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_OTHER_PROJECT_TEXT = 'nothing was tested: {suites}, which {project} does not play and another project of this repo does. Run each in its own project, the rest of the call as it was: {split}. To play them all here anyway, pass place';
 
 /**
  * Workspace attribute the wire meter cuts its samples on: the suite's server half sets it to the phase's name; each
@@ -1712,13 +1721,23 @@ export const PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS = 3_600_000;
 export const PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN = 10;
 
 /**
- * One git command on a run's source, time limit (ms); fetching and reading every file have PLAYTESTS_SCRIPTED_FETCH_TIMEOUT_MS.
+ * How long one git command on a run's source may print nothing (ms); fetching and reading every file have PLAYTESTS_SCRIPTED_FETCH_TIMEOUT_MS.
  *
- * Why: a hung git must not hold the run.
+ * Why: a hung git must not hold the run. But a PC short of memory can stand still as a whole: the hub did for 30.6 s and for
+ * 23.9 s on 2027-01-01 (08:38Z and 08:39Z), computing nothing, and right after each a git command that takes under a second
+ * ended its run at the 15 s this was. Twice the longer of the two.
  * v2: lib/scripted-playtests.js:252 (execFile git timeout 15_000)
  * Applies to: run_playtest
  */
-export const PLAYTESTS_SCRIPTED_GIT_TIMEOUT_MS = 15_000;
+export const PLAYTESTS_SCRIPTED_GIT_TIMEOUT_MS = 60_000;
+
+/**
+ * Why git gave no answer while a run's code was read. {why}: no output in time, no start, or a crash.
+ *
+ * Why: "timed out after 15s" left the caller to guess whether their code was at fault.
+ * Applies to: run_playtest, open_test_copy, sync_test_copy
+ */
+export const PLAYTESTS_SCRIPTED_GIT_STOPPED_TEXT = 'git gave no answer: {why}. That is the gateway, not your code';
 
 /**
  * Largest text git may print for a run's source (bytes); file contents have no limit of their own.
@@ -1903,15 +1922,24 @@ export const PLAYTESTS_SCRIPTED_RUNS_FILE = 'playtest-runs.json';
 
 /**
  * The form in which a run waiting in line is kept for the next gateway: what it was asked (PLAYTESTS_SCRIPTED_RUNS_FILE)
- * and its frozen code (PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR). Counted up whenever either changes: a run kept in another
- * form ends untested, saying so.
+ * and its frozen code (PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR). Counted up whenever either changes: a run kept in a later
+ * form ends untested, saying so. 2: a place file, or code on a paired PC.
  *
  * Why: an update used to end every run still in line, and each went to the back of the line when asked for again. A run
  *   with no copy yet now takes none while an update waits, and goes on in the next gateway from the code it was asked to
  *   test. The same holds for a gateway that crashed and for a restarted PC.
  * Applies to: run_playtest, npm run update
  */
-export const PLAYTESTS_SCRIPTED_KEPT_FORMAT = 1;
+export const PLAYTESTS_SCRIPTED_KEPT_FORMAT = 2;
+
+/**
+ * The form of a kept run that has nothing the later form added. This gateway reads both.
+ *
+ * Why: an older gateway that is put back goes on with these runs as before. One it would test without its place file, or from a
+ *   folder of the hub instead of the PC it was asked for, it must not take up.
+ * Applies to: run_playtest, npm run update
+ */
+export const PLAYTESTS_SCRIPTED_KEPT_FORMAT_PLAIN = 1;
 
 /** A run kept over a restart whose request or code cannot be used. {why}. Applies to: run_playtest */
 export const PLAYTESTS_SCRIPTED_KEPT_CODE_LOST_TEXT = 'nothing was tested: the gateway restarted while this run waited in line, and what was kept of it cannot be used ({why}). Run it again';
@@ -2237,7 +2265,7 @@ export const PLAYTESTS_SCRIPTED_PLACE_FILE_INVALID_TEXT = 'nothing was tested: {
 /** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_PLACE_FILE_SUFFIX. */
 export const PLAYTESTS_SCRIPTED_PLACE_FILE_KIND_TEXT = 'nothing was tested: {file} is not a .rbxl or .rbxlx place file';
 /** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_PLACE_FILE_SUFFIX. */
-export const PLAYTESTS_SCRIPTED_PLACE_FILE_GONE_TEXT = 'nothing was tested: there is no place file at {file} on the hub';
+export const PLAYTESTS_SCRIPTED_PLACE_FILE_GONE_TEXT = 'nothing was tested: there is no place file at {file}';
 /** Applies to: run_playtest. A place file that is saved again and again while the run copies it. */
 export const PLAYTESTS_SCRIPTED_PLACE_FILE_UNSETTLED_TEXT = 'nothing was tested: {file} kept changing for {seconds} s while it was copied. Run again once it is saved';
 /** The folder in a run's frozen code that holds its place file. Applies to: run_playtest */
