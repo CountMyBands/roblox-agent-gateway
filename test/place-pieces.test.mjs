@@ -1,11 +1,14 @@
 // Looking inside a saved place and taking pieces out of it (src/places), on the small place of placeFixture.mjs.
+import './temp.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { lz4, string, u32, writeChunk, writeEnd, writeHeader, writeReferents } from '../src/places/format.js';
 import { PlaceFile, find, outline, pathOf } from '../src/places/pieces.js';
 import { searchPlace, takeFromPlace } from '../src/places/index.js';
+import { zstdProblem } from '../scripts/zstd-check.mjs';
 import { tmpDir } from './helpers.mjs';
 import { TYPED, column32, columns, strings, writePlace } from './placeFixture.mjs';
 
@@ -100,6 +103,30 @@ test('a chunk reads the same plain, as LZ4 and as zstd; big ones are read in pie
     assert.deepEqual(out['Script.Source'], strings('print(1)'));
     assert.equal((await propertiesOf(placeFile((await takeFromPlace(script(pack), ['game.A'])).bytes, 'A.rbxm'))).out['Script.Source'].length, big.length + 4);
   }
+});
+
+test('jobs run one after another, in the order they came, and one that fails holds up none', async () => {
+  const file = placeFile();
+  let running = 0; let most = 0; let threads = 0;
+  const count = (worker) => { threads++; most = Math.max(most, ++running); worker.once('exit', () => { running--; }); };
+  process.on('worker', count);
+  try {
+    const order = [];
+    const ask = (name, job) => job.then(() => order.push(name), () => order.push(`${name} failed`));
+    await Promise.all([
+      ask('first', searchPlace(file, { limit: 1 })), ask('gone', searchPlace(`${file}.gone`, { limit: 1 })), ask('not there', takeFromPlace(file, ['game.Workspace.Nope'])),
+      ask('piece', takeFromPlace(file, ['game.Workspace.House'])), ask('last', searchPlace(file, { limit: 1 })),
+    ]);
+    assert.deepEqual(order, ['first', 'gone failed', 'not there failed', 'piece', 'last']);
+    assert.deepEqual([threads, most], [4, 1]);
+  } finally { process.off('worker', count); }
+});
+
+test('the start test of a packed build fails one whose zlib cannot unpack zstd', async () => {
+  assert.equal(await zstdProblem(zlib), null);
+  assert.match(await zstdProblem({ ...zlib, createZstdDecompress: undefined }), /has no createZstdDecompress/);
+  assert.match(await zstdProblem({ ...zlib, zstdDecompressSync: () => Buffer.from('no') }), /something else/);
+  assert.match(await zstdProblem({ ...zlib, createZstdDecompress: () => { throw new Error('broken'); } }), /broken/);
 });
 
 test('a file that is not a place, or is cut off, says so', async () => {
