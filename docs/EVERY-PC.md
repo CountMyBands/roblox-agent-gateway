@@ -58,13 +58,21 @@ the hub on purpose. Everything needs step 3 to work while the hub is away.
 
 ### A path is the caller's
 
-- `C:/art/shop.png` is on the PC of the agent that wrote it. `mac_book:/Users/x/shop.png` is on that machine, in the same
+- `C:/art/shop.png` is on the PC of the agent that wrote it. `studio_mac:/art/shop.png` is on that machine, in the same
   form as a Studio id. The hub's agents see no change.
 - The hub asks the caller's app for the file over the device link (`files.stat`, `files.list`, `files.read`, `files.write`),
   in pieces, checked by hash. Big files take the transfer relay, as instances do.
-- An app opens its own disk only for a call one of its own agents is making right now. Files are taken while the call runs,
-  so nothing is read later behind anyone's back. The app's own data folder, where its pairing is, is never served.
-- Results are written to the caller's PC and the answer names them there. The hub keeps its copy for the dashboard.
+- Every result says which PC each path is on. A path that used to mean the hub's disk never quietly opens another file with the
+  same name on the caller's PC: the answer, or the refusal, names the PC that was looked at.
+- Who the caller is comes from its link, never from an argument.
+- An app opens only what a call of its own agents names, or what is under a folder that call names, and only while that call runs.
+  It decides by the real path, so a link leads nowhere else. The app's own data folder, where its pairing is, is never served.
+- The app reads off its main thread. On a Mac a first read of Documents, Desktop or Downloads waits for a person to click Allow:
+  the link and every other call go on, and the agent is told what it waits for.
+- Folder settings, such as the folders `save_image` may write to, count on the PC whose disk it is.
+- Files go in pieces, never whole in memory. Results are written to the caller's PC and follow the same deletion settings there
+  as the hub's copies.
+- A file used on another PC is in Activity: who, which PC, which path.
 - **An older app has no `files.*`:** a path from it is refused with "update the app on this PC". It never falls back to the
   hub's disk.
 
@@ -72,14 +80,16 @@ the hub on purpose. Everything needs step 3 to work while the hub is away.
 
 | On the PC itself | Between two PCs | On the hub only |
 |---|---|---|
-| its Studios, test copies, slots and playtest line | a call for another PC's Studio, project, Blender or file | pairing and permissions |
+| its Studios and test copies, and who gets a place there | a call for another PC's Studio, project, Blender or file | pairing and permissions |
 | its Rojo servers and checkouts, freezing their code | the bytes of copies, files and places | upload approval, screening, keys |
-| its files, Blender and results | asking a PC whether it has room | settings, updates, the whole history |
+| its files, Blender and results | a place for a run, asked from the PC that has it | the one playtest line, settings, updates, the whole history |
 
 - Each PC's app runs the same gateway code as the hub, as a member: its own machine, no keys, settings read-only from the
   hub. Its agents' calls go to it first. What is for this PC runs here, the rest goes to the PC it names.
-- Each PC owns its own state, such as its copy slots and who plays. The hub stops keeping that for it and asks it, as any
-  other PC does. So there is never a second, older version of it.
+- Each PC owns the truth about its own Studios, copies and places, and only it gives a place there. So there is never a second,
+  older version of it.
+- There is one playtest line, on the hub, because a run from any PC may go to any machine. The hub asks a PC for a place, and a
+  given place lasts until that copy is closed.
 - Calls between PCs go through the hub, which checks the permission each time. Their bytes go straight from PC to PC when the
   two can reach each other, with a key the hub gives for that one transfer, and through the hub when they can't.
 - Places are downloaded with a key only the hub has: it downloads and sends the file. A key never leaves the hub.
@@ -92,32 +102,36 @@ the hub on purpose. Everything needs step 3 to work while the hub is away.
   everything that involves another PC, even when the PC that lost it is away.
 - A PC can never change its sheet. An unpaired PC's sheet is refused everywhere, and its app drops it when it next
   reaches the hub.
-- Agents' calls are checked by the same switches as that PC's dashboard.
-- New switch: **Can use files on other machines**, off at first. It also covers the hub's disk, which agents on other PCs
+- Agents' calls are checked by the same switches as that PC's dashboard. A refusal names the switch and says it is changed on the
+  hub. This is its own change, and goes live only after the user has seen which tools each PC's agents would lose.
+- New switch: **Can use files on other machines**, off at first. Files on the caller's own PC work without it. It also covers the hub's disk, which agents on other PCs
   reach today without asking.
 
 ### While the hub is away
 
 A PC goes on working on itself with the last sheet it got. This is safe for its files, projects, Studios, test copies and
 Blender: whoever runs an agent there could do all that by hand. These wait for the hub, and say so: calls to other PCs,
-uploads and publishing, place downloads, and changes to settings. What happened meanwhile goes into the hub's history once it is back.
+uploads and publishing, place downloads, and changes to settings. It keeps a line for its own agents on its own machine only. When the hub is
+back, its open copies count at once, what still waits joins the one line with the time it was asked, and what happened meanwhile
+goes into the hub's history.
 
-## Open questions for the user
+## Open question for the user
 
-1. **Do agents follow the same switches as their PC's dashboard?** Recommended: yes. Today they don't, so an agent on another PC
-   can change settings, add a key or restart a machine's link where that PC's dashboard may not. It means agents on a PC whose
-   switches are off lose those tools until the hub gives them.
-2. **One switch for all other PCs, or a choice for each PC?** Recommended: one switch first, a list per PC with step 4.
+**Can a machine say no?** The switch above says which PC may reach out. Should each machine also get "Other machines may use its
+files"? Recommended: yes, off at first. Step 1 works with either answer.
 
 ## The steps
 
 Each ships alone. The hub looks at what an app says it can do (`capabilities`), so a PC on an older version keeps working
 as it does today, except for the refused paths above.
 
-1. **Own files.** `files.*`, paths as the caller's, results on the caller's PC, the new switch.
+1. **Own files,** in two parts: first the apps learn `files.*` and nothing changes for agents; then paths mean the caller's PC,
+   results land there, and the new switch counts. Apps update after the hub, so in one part its agents would lose their paths meanwhile.
 2. **Own projects and test copies.** `rojo_project add` takes a folder on the caller's PC. Its app freezes the code there, and
    `run_playtest`, `open_test_copy` and `sync_test_copy` use it on any machine.
-3. **Own gateway.** The app answers its agents itself, for its own PC first. Behind a switch per machine until it has proved itself on one.
+3. **Own gateway.** The app answers its agents itself, for its own PC first. Behind a switch per machine until it has proved itself
+   on one. It gets its own design first: how an app drains its agents' work and keeps their connections through an update, which
+   versions have to work together, how to go back, and what it costs on the smallest machine. Steps 1 and 2 don't depend on it.
 4. **PC to PC.** Calls and bytes as above, and permissions per pair of PCs.
 
 Reading a saved place without opening it (search it, take a piece out) is built for step 1: the file is on the caller's PC and is
