@@ -37,7 +37,7 @@ the hub on purpose. Everything needs step 3 to work while the hub is away.
 | `capture_plugin_gui`, `screen_capture`, `machine_screenshot`, `video_capture` | The picture comes back, its saved file is on the hub | Files: the saved file is on the caller's PC |
 | `save_image` | Writes to the hub's disk | Files |
 | `store_image`, `generate_animation_from_video`, `open_cloud_invoke` | The path is read on the target Studio's machine | Files: the caller's file is sent there first |
-| `insert_instance` | Reads the hub's disk | Files |
+| `insert_instance`, `search_place_file` (being added) | Reads the hub's disk | Files |
 | `upload_images`, `upload_audios`, `upload_meshes`, `upload_game_passes`, `upload_products`, `update_game_passes`, `update_products`, `upload_badges`, `update_badges` | Reads the hub's disk | Files. Every upload still waits for approval |
 | `upload_animations` | Same: taken from a Studio | |
 | `open_test_copy` | `place_file` is on the hub; `project` is the hub's | Files, then Projects |
