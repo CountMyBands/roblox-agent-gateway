@@ -184,15 +184,21 @@ test('a call held through a restart waits for the machine it names: a paired one
 });
 
 test('a machine that stays away holds a call for it only as long as warmMs', async () => {
-  await withDoorway({ warmMs: 300 }, async ({ origin, upstreamPort }) => {
-    const gateway = await fakeGateway(upstreamPort, { status: () => ({ machines: [{ name: 'agent', state: 'down', awaited: true }] }) });
+  // Far apart, so a busy PC's slow answer is never taken for a wait; and a call that waits reads the machines each time round.
+  const warmMs = 3000;
+  await withDoorway({ warmMs, holdMs: 60_000, warmProbeTimeoutMs: 15_000 }, async ({ origin, upstreamPort }) => {
+    let looks = 0;
+    const gateway = await fakeGateway(upstreamPort, { status: () => { looks++; return { machines: [{ name: 'agent', state: 'down', awaited: true }] }; } });
     try {
       const started = Date.now();
       assert.equal((await post(`${origin}/mcp`, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'open_place', arguments: { machine: 'agent' } } })).status, 200);
-      assert.ok(Date.now() - started >= 250, 'it waited');
+      assert.ok(Date.now() - started >= warmMs - 50, 'it waited');
+      assert.ok(looks > 1, 'looking whether the machine is back');
+      looks = 0;
       const second = Date.now();
       assert.equal((await post(`${origin}/mcp`, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'open_place', arguments: { machine: 'agent' } } })).status, 200);
-      assert.ok(Date.now() - second < 250, 'after that nothing waits');
+      assert.equal(looks, 0, 'after that nothing waits');
+      assert.ok(Date.now() - second < warmMs / 2, 'and it is answered at once');
     } finally { await gateway.close(); }
   });
 });
