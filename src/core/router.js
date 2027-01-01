@@ -69,6 +69,7 @@ import {
  * @property {*} inputSchema
  * @property {boolean} readOnly                 observe mode runs only read-only tools
  * @property {boolean} [hidden]                 callable, never listed (old names)
+ * @property {import('./agentAccess.js').Power} [access]  listed only for an agent with this power; its handler refuses the others
  * @property {boolean} [extendsStudioTool]      wraps the Studio tool of the same name
  * @property {(studioTool: Tool|undefined) => Tool} [describe]  with extendsStudioTool: the listed definition
  * @property {(args: Record<string, *>, callCtx: CallCtx) => Promise<ToolResult>} handler
@@ -77,6 +78,7 @@ import {
  * @property {string} [intent]                  the call's intent (stripped from args)
  * @property {Record<string, *>} rawArgs        the call as the agent sent it
  * @property {string} [session]                the MCP session it came in, naming the client
+ * @property {import('./agentAccess.js').Agent|{unknown: true}} [agent]  whom its key names (agentAccess.js); none for most agents
  * @property {(text: string) => void} [progress] says what a long call is doing; sent on its stream (keepAlive.js)
  * @property {(text: string) => void} [push]     the same, sent on its stream at once
  * @property {AbortSignal} [signal]              aborted when the client cancels the call (notifications/cancelled)
@@ -519,8 +521,12 @@ export class Router {
     return new Set(this.toolsOff(machine).here);
   }
 
-  /** Every machine's tools merged into the one catalog agents see. @returns {Tool[]} */
-  tools() {
+  /**
+   * Every machine's tools merged into the one catalog agents see.
+   * @param {{agent?: CallCtx['agent']}} [o] agent: one with powers sees their tools too @returns {Tool[]}
+   */
+  tools({ agent } = {}) {
+    const powers = agent && !('unknown' in agent) && !agent.paused ? agent.powers : [];
     const r = this.rules;
     const sources = this.enabled().filter((b) => TOOLS_LIST_OFFLINE_MACHINES || b.state === 'connected');
     /** @type {Map<string, Tool>} */
@@ -543,7 +549,7 @@ export class Router {
     /** @type {Map<string, Tool>} */
     const own = new Map();
     for (const ft of this.features.values()) {
-      if (ft.extendsStudioTool || ft.hidden) continue;
+      if (ft.extendsStudioTool || ft.hidden || (ft.access && !powers.includes(ft.access))) continue;
       own.set(ft.name, { name: ft.name, description: ft.description, inputSchema: structuredClone(ft.inputSchema ?? { type: 'object' }) });
     }
 
@@ -630,11 +636,11 @@ export class Router {
    * Decision's text, naming the rule. While it runs it is one of
    * activeCalls(); its Activity entry carries the client's name.
    * @param {string} name @param {Record<string, *>} [rawArgs]
-   * @param {{session?: string, progress?: (text: string) => void}} [o] session: the MCP session it came in (server.js), naming the client;
+   * @param {{session?: string, agent?: CallCtx['agent'], progress?: (text: string) => void, push?: (text: string) => void, signal?: AbortSignal}} [o] session: the MCP session it came in (server.js), naming the client;
    *   progress: what a long call is doing, for its keep-alive (agentEndpoint.js, NETWORK_MCP_KEEPALIVE_MS)
    * @returns {Promise<ToolResult>}
    */
-  async call(name, rawArgs = {}, { session, progress, push, signal } = {}) {
+  async call(name, rawArgs = {}, { session, agent, progress, push, signal } = {}) {
     // The intent is for History only; no machine or Studio sees it.
     const { intent, ...given } = rawArgs ?? {};
     // A machine's old id stops working when it is renamed: refused with the new one, never routed (MACHINES_OLD_ID_REFUSED).
@@ -644,7 +650,7 @@ export class Router {
     const target = typeof args.target_studio_id === 'string' && args.target_studio_id.includes(':') ? args.target_studio_id : null;
     const handle = this.clients.begin(session, name, { ...(typeof intent === 'string' && intent ? { intent } : {}), ...(target ? { target } : {}), ...(this.#collects(name, args) ? { collect: true } : {}) });
     try {
-      return await this.#run(name, rawArgs ?? {}, args, intent, target, session, { progress, push, signal });
+      return await this.#run(name, rawArgs ?? {}, args, intent, target, session, { agent, progress, push, signal });
     } finally {
       this.clients.end(handle);
     }
@@ -659,17 +665,17 @@ export class Router {
    * One call's work for call(): hooks, the call, saved images, the Activity entry.
    * @param {string} name @param {Record<string, *>} raw @param {Record<string, *>} args @param {*} intent
    * @param {string|null} target @param {string|undefined} session
-   * @param {{progress?: (text: string) => void, push?: (text: string) => void, signal?: AbortSignal}} live the call's stream (keepAlive.js) and cancel signal
+   * @param {{agent?: CallCtx['agent'], progress?: (text: string) => void, push?: (text: string) => void, signal?: AbortSignal}} live whom its key names, the call's stream (keepAlive.js) and cancel signal
    * @returns {Promise<ToolResult>}
    */
-  async #run(name, raw, args, intent, target, session, { progress, push, signal }) {
+  async #run(name, raw, args, intent, target, session, { agent, progress, push, signal }) {
     const startedAt = Date.now();
     // Every call naming a test copy resets its idle clock, before and after (TEST_COPIES_TOUCH_ON_EVERY_CALL).
     if (target) this.#hook(() => this.hooks.touch?.(target));
     /** @type {ToolResult} */
     let result;
     try {
-      result = await this.#call(name, args, { ...(typeof intent === 'string' ? { intent } : {}), rawArgs: raw, ...(session ? { session } : {}), ...(progress ? { progress } : {}), ...(push ? { push } : {}), ...(signal ? { signal } : {}) });
+      result = await this.#call(name, args, { ...(typeof intent === 'string' ? { intent } : {}), rawArgs: raw, ...(session ? { session } : {}), ...(agent ? { agent } : {}), ...(progress ? { progress } : {}), ...(push ? { push } : {}), ...(signal ? { signal } : {}) });
     } catch (e) {
       result = e instanceof RuleRefusal
         ? markFault(textResult(e.message, true), refusalFault(e.decision, e.message))
@@ -684,7 +690,8 @@ export class Router {
       result = this.#hook(() => this.hooks.saveImages?.(name, plain, args)) ?? plain;
     }
     const machine = this.#machineOf(target);
-    const client = this.clients.nameOf(session);
+    // An agent with a key goes by its own name, whatever program it runs in.
+    const client = agent && !('unknown' in agent) ? agent.name : this.clients.nameOf(session);
     // A call from an agent on a paired device names that device (Activity's Who: "<client> · <device label>").
     const via = this.clients.deviceOf(session);
     // Who called, as the MCP connection says: the session id the call carried and its initialize's clientInfo name and version.

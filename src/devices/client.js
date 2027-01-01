@@ -175,7 +175,7 @@ export { hubBase };
  *   mac?: MacAccess|null,
  *   pluginsDir?: string|null,
  *   rojoHost?: import('./rojoHost.js').RojoHost|null,
- *   releaseHost?: import('./releaseHost.js').ReleaseHost|null, blenderHost?: import('./blenderHost.js').BlenderHost|null,
+ *   releaseHost?: import('./releaseHost.js').ReleaseHost|null, blenderHost?: import('./blenderHost.js').BlenderHost|null, repairHost?: import('../machines/repairHost.js').RepairHost|null,
  *   loadMeter?: import('../machines/load.js').LoadMeter,
  *   endLeftovers?: import('../machines/leftoverStudioMcp.js').EndLeftovers|null,
  *   linkSnapshot?: (() => Promise<import('../machines/linkSnapshot.js').Snapshot>)|null,
@@ -202,6 +202,7 @@ export { hubBase };
  *   then says this app is too old to host them)
  *   releaseHost: release builds here for the hub's npm run release (releaseHost.js createReleaseHost); null: not offered
  *   blenderHost: Blender jobs here for the hub's agents (blenderHost.js createBlenderHost); null: not offered
+ *   repairHost: looking into and fixing this machine (machines/repairHost.js createRepairHost); null: not offered
  *   endLeftovers: ends the Studio MCP servers left over here before this app starts its own (index.js passes the real one)
  *   linkSnapshot: what this machine looks like for the hub's Studio link log (index.js passes the real one)
  *   loadMeter: how busy this machine is (machines/load.js; tests pass a fake)
@@ -213,7 +214,7 @@ export { hubBase };
  *   formFactor: this machine's laptop-or-desktop probe (machines/formFactor.js localFormFactor; tests: a fake)
  */
 export function createDeviceClient({
-  secrets, studioMcp, placeHost = null, mac = null, pluginsDir = null, rojoHost = null, releaseHost = null, blenderHost = null, endLeftovers = null, linkSnapshot = null, loadMeter = createLoadMeter(), version = '', hostname = os.hostname(), platform = process.platform,
+  secrets, studioMcp, placeHost = null, mac = null, pluginsDir = null, rojoHost = null, releaseHost = null, blenderHost = null, repairHost = null, endLeftovers = null, linkSnapshot = null, loadMeter = createLoadMeter(), version = '', hostname = os.hostname(), platform = process.platform,
   timing = {}, log = () => {}, onState = () => {}, onAgentPort = () => {}, fetch: doFetch = fetch, connect = (url, options) => new WebSocket(url, options), now = Date.now, rojoForward = {}, tlsConnect = undefined,
   formFactor = localFormFactor, tunnels: tunnelOptions = {},
 }) {
@@ -605,6 +606,8 @@ export function createDeviceClient({
     ...(releaseHost ? releaseHost.methods : {}),
     // Blender jobs here for the hub's agents (blenderHost.js): files and a script's name, never a program or a path here.
     ...(blenderHost ? blenderHost.methods : {}),
+    // Looking into this machine and fixing it, for an agent the user gave that power (machines/repairHost.js).
+    ...(repairHost ? repairHost.methods : {}),
     // The gateway's Studio plugin, written here; only the gateway's own plugin file names (checkPluginName).
     'plugin.install': async (p) => {
       const bytes = takeUpload(p, 'plugin');

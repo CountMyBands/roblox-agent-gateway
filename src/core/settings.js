@@ -5,13 +5,15 @@
 // history and applied exactly like one set on the dashboard.
 //
 // Agents may change ordinary settings only: a safety rail or a locked rule
-// is always refused, with a line that sends the user to Settings (the user,
+// is refused, with a line that sends the user to Settings (the user,
 // 2026-12-07: never by an agent, no approval card). Which rules are rails is
-// the catalog's safetyRail flag, so Settings shows the same shield.
+// the catalog's safetyRail flag, so Settings shows the same shield. Since
+// 2026-12-31 an agent a person gave the power Settings (agentAccess.js) may
+// change the rails too, except TOOLS_ACCESS_SETTINGS_NEVER.
 import { isDeepStrictEqual } from 'node:util';
 import { RuleLocked } from '../rules/store.js';
 import { fill } from './text.js';
-import { SETTINGS_AGENTS_SAFETY_RAIL_TEXT, SETTINGS_AGENTS_LOCKED_TEXT, SETTINGS_CHANGED_SINCE_TEXT } from '../constants/tools.js';
+import { SETTINGS_AGENTS_NEVER_TEXT, SETTINGS_AGENTS_SAFETY_RAIL_TEXT, SETTINGS_AGENTS_LOCKED_TEXT, SETTINGS_CHANGED_SINCE_TEXT, TOOLS_ACCESS_SETTINGS_NEVER } from '../constants/tools.js';
 import { MACHINES_ID_TAKEN_TEXT } from '../constants/machines.js';
 import { SCREENING_PROMPT_DEFAULT } from '../constants/screening.js';
 import { checkPromptFile } from '../features/uploads/screening.js';
@@ -34,6 +36,7 @@ import { idFromName } from '../machines/machineId.js';
  * @property {boolean} [unlock]  the dashboard's warning dialog confirmed a locked rule
  * @property {string} by         'dashboard' or 'agent'
  * @property {string} [who]      for the record: the agent's client name and intent
+ * @property {import('./router.js').CallCtx['agent']} [agent]  by 'agent': whom its key names (agentAccess.js)
  */
 
 /** An error the API answers with its own status. @param {string} message @param {number} status */
@@ -50,13 +53,14 @@ export const shown = (e) => ({ value: e.value, from: e.from, changed: e.changed 
 
 /**
  * @param {{rules: Registry, store: RuleStore, activity: Activity, machines: () => string[], onRulesChanged?: (() => void)|null,
- *   registry?: () => *, machineOf?: (id: string) => *, osOf?: (id: string) => (string|null)}} o
+ *   registry?: () => *, access?: Pick<import('./agentAccess.js').AgentAccess, 'refusal'|'note'>|null, machineOf?: (id: string) => *, osOf?: (id: string) => (string|null)}} o
  *   machines: the machine ids a machine value may name (the router's backends)
  *   registry: the machines registry (nextIdOf, previewId), for each machine's id after the next start and its clash check
  *   machineOf: a machine's entry (its former ids)
+ *   access: the agents with powers of their own: one with Settings may change a safety rail
  *   osOf: a machine's OS ('windows', 'mac' or null), so Settings shows a Mac-only setting only on Macs
  */
-export function createSettings({ rules, store, activity, machines, onRulesChanged = null, registry = () => null, machineOf = () => null, osOf = () => null }) {
+export function createSettings({ rules, store, activity, machines, onRulesChanged = null, registry = () => null, machineOf = () => null, osOf = () => null, access = null }) {
   /** Every rule with its values. @param {string|null} [only] one machine's values, or every machine's */
   function list(only = null) {
     const machineIds = machines();
@@ -91,12 +95,28 @@ export function createSettings({ rules, store, activity, machines, onRulesChange
     return rule === 'machines.id' && typeof value === 'string' ? idFromName(value) || undefined : value;
   }
 
-  /** Why an agent may not change this rule, or null when it may. @param {RuleDef} def @returns {{text: string, reason: string}|null} */
-  function agentRefusal(def) {
+  /** Whether no agent ever changes it, whatever it was given. @param {RuleDef} def */
+  const never = (def) => TOOLS_ACCESS_SETTINGS_NEVER.some((start) => def.id.startsWith(start));
+
+  /**
+   * Why an agent may not change this rule, or null when it may.
+   * @param {RuleDef} def @param {SetInput['agent']} [agent] whom its key names @param {string|null} [machine] the machine the value is for (null: every machine)
+   * @returns {{text: string, reason: string}|null}
+   */
+  function agentRefusal(def, agent, machine = null) {
     const at = { title: def.title, rule: def.id };
     if (def.lockedBy) return { text: fill(SETTINGS_AGENTS_LOCKED_TEXT, at), reason: 'locked' };
-    if (def.safetyRail) return { text: fill(SETTINGS_AGENTS_SAFETY_RAIL_TEXT, at), reason: 'safetyRail' };
-    return null;
+    if (!def.safetyRail) return null;
+    if (never(def)) return { text: fill(agent ? SETTINGS_AGENTS_NEVER_TEXT : SETTINGS_AGENTS_SAFETY_RAIL_TEXT, at), reason: 'safetyRail' };
+    if (!agent || !access) return { text: fill(SETTINGS_AGENTS_SAFETY_RAIL_TEXT, at), reason: 'safetyRail' };
+    const no = access.refusal(agent, 'settings', machine);
+    return no ? { text: no, reason: 'safetyRail' } : null;
+  }
+
+  /** Writes a change of an agent with a key into the access log. @param {SetInput['agent']} agent @param {Change} change @param {string} what @param {string|undefined} why */
+  function noteAgent(agent, change, what, why) {
+    if (!access || !agent || 'unknown' in agent) return;
+    access.note(agent, { power: 'settings', machine: change.scope === 'machine' ? change.target ?? null : null, what, ...(why ? { why } : {}), ok: true });
   }
 
   /** The rule, or a not-found error that points at settings_list. @param {*} id @returns {RuleDef} */
@@ -133,18 +153,19 @@ export function createSettings({ rules, store, activity, machines, onRulesChange
    * Sets or resets one value: checked by the registry, stored, recorded and applied.
    * @param {SetInput} input @returns {{change: Change, effective: ReturnType<typeof shown>}}
    */
-  function set({ rule, scope = 'global', target, value, reset = false, unlock = false, by, who }) {
+  function set({ rule, scope = 'global', target, value, reset = false, unlock = false, by, who, agent }) {
     const def = defOf(rule);
     if (value === undefined && reset !== true) throw statusError('Give a value, or reset: true to go back to the layer below.', BAD_REQUEST);
     if (by === 'agent') {
-      const no = agentRefusal(def);
+      const no = agentRefusal(def, agent, scope === 'machine' && target ? String(target) : null);
       if (no) throw statusError(no.text, FORBIDDEN);
       unlock = false;
     }
     checkTarget(scope, target);
     const kept = checkPrompt(rule, checkId(rule, scope, target, value, reset === true), reset === true);
     const change = store.set({ rule, scope, ...(target ? { target: String(target) } : {}), value: reset === true ? undefined : kept, by, unlock: unlock === true });
-    const from = by === 'agent' ? `by an agent${who ? ` (${who})` : ''}` : `from the dashboard${who ? ` (${who})` : ''}`;
+    noteAgent(agent, change, `${def.title}: ${reset === true ? 'reset' : JSON.stringify(value)}`, who);
+    const from = by === 'agent' ? `by ${agent && !('unknown' in agent) ? agent.name : 'an agent'}${who ? ` (${who})` : ''}` : `from the dashboard${who ? ` (${who})` : ''}`;
     activity.event({ type: 'setting', message: `${rule}${change.target ? ` on ${change.target}` : ''} ${reset === true ? 'reset' : `set to ${JSON.stringify(value)}`} ${from}`, ...(scope === 'machine' && target ? { machine: String(target) } : {}) });
     onRulesChanged?.();
     return { change, effective: shown(rules.effective(rule, ctxOf(change))) };
@@ -154,22 +175,22 @@ export function createSettings({ rules, store, activity, machines, onRulesChange
    * Undoes one recorded change ({id} from history()), or returns a value to
    * the layer below ({rule, scope?, target?}). Recorded as a decision naming the rule. A change whose value is no
    * longer the one stored is not undone: someone changed the setting since.
-   * @param {{id?: *, rule?: string, scope?: 'global'|'machine'|'place', target?: string, unlock?: boolean, by: string, who?: string}} o
+   * @param {{id?: *, rule?: string, scope?: 'global'|'machine'|'place', target?: string, unlock?: boolean, by: string, who?: string, agent?: SetInput['agent']}} o
    */
-  function revert({ id, rule, scope = 'global', target, unlock = false, by, who }) {
+  function revert({ id, rule, scope = 'global', target, unlock = false, by, who, agent }) {
     /** @type {Change} */
     let change;
     const asAgent = by === 'agent';
     if (id !== undefined && id !== null && id !== '') {
       const old = store.change(String(id));
       if (!old) throw statusError(`No settings change ${id}.`, NOT_FOUND);
-      if (asAgent) { const no = agentRefusal(defOf(old.rule)); if (no) throw statusError(no.text, FORBIDDEN); }
+      if (asAgent) { const no = agentRefusal(defOf(old.rule), agent, old.scope === 'machine' ? old.target ?? null : null); if (no) throw statusError(no.text, FORBIDDEN); }
       if (!isDeepStrictEqual(store.stored(old), old.to)) throw statusError(fill(SETTINGS_CHANGED_SINCE_TEXT, { title: defOf(old.rule).title }), CONFLICT);
       checkPrompt(old.rule, old.from, old.from === undefined);
       change = store.revert(old, by, { unlock: !asAgent && unlock === true });
     } else if (typeof rule === 'string' && rule) {
       const def = defOf(rule);
-      if (asAgent) { const no = agentRefusal(def); if (no) throw statusError(no.text, FORBIDDEN); }
+      if (asAgent) { const no = agentRefusal(def, agent, scope === 'machine' && target ? String(target) : null); if (no) throw statusError(no.text, FORBIDDEN); }
       checkTarget(scope, target);
       checkPrompt(rule, undefined, true);
       change = store.set({ rule, scope, ...(target ? { target: String(target) } : {}), value: undefined, by, unlock: !asAgent && unlock === true });
@@ -180,6 +201,7 @@ export function createSettings({ rules, store, activity, machines, onRulesChange
     const def = rules.def(change.rule);
     const where = change.target ? ` on ${change.target}` : '';
     const back = change.to === undefined ? (change.scope === 'global' ? 'its default' : 'the value every machine has') : JSON.stringify(change.to);
+    noteAgent(agent, change, `${def.title}: back to ${back}`, who);
     activity.decide({
       rule: change.rule, action: 'other', ...(machine ? { machine } : {}),
       summary: change.reverts ? `Undid a change to ${def.title}${where}: back to ${back}` : `Reset ${def.title}${where} to ${back}`,

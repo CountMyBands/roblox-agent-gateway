@@ -26,6 +26,7 @@ import { fill } from './text.js';
 import { APP_UPDATE_QUEUES_HELD_CALLS_TEXT } from '../constants/app.js';
 import { NETWORK_DRAINING_HEADER, NETWORK_DRAINING_UPDATE } from '../constants/network.js';
 import { LIST_CHANGED } from './toolListChanged.js';
+import { TOOLS_ACCESS_KEY_HEADER } from '../constants/tools.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -41,7 +42,7 @@ export const SESSION_HEADER = 'mcp-session-id';
 /** A session id as clients send it back: printable, bounded (the ids handed out are UUIDs). */
 const SESSION_ID = /^[\x21-\x7e]{1,128}$/; // not-a-rule: MCP spec, visible ASCII; bound for a map key
 /** Request headers a device's app passes on (the rest mean nothing to the endpoint). */
-export const AGENT_HEADERS = Object.freeze(['accept', 'content-type', 'mcp-protocol-version', SESSION_HEADER, 'last-event-id']);
+export const AGENT_HEADERS = Object.freeze(['accept', 'content-type', 'mcp-protocol-version', SESSION_HEADER, 'last-event-id', TOOLS_ACCESS_KEY_HEADER]);
 const OK = 200; // not-a-rule: HTTP status
 const NOT_ALLOWED = 405; // not-a-rule: HTTP status
 const FAILED = 500; // not-a-rule: HTTP status
@@ -68,18 +69,25 @@ export function heldReply(body, held) {
 }
 
 /**
- * @param {{rules: Registry, router: Router, version: string, keepAliveMs?: number, toolList?: import('./toolListChanged.js').ToolListWatch|null}} o
+ * @param {{rules: Registry, router: Router, version: string, keepAliveMs?: number, toolList?: import('./toolListChanged.js').ToolListWatch|null, access?: Pick<import('./agentAccess.js').AgentAccess, 'callerOf'>|null}} o
  *   keepAliveMs: tests only (default NETWORK_MCP_KEEPALIVE_MS); toolList: each session's last-fetched tool list, for
- *   notifications/tools/list_changed (TOOLS_LIST_CHANGED_NOTIFY)
+ *   notifications/tools/list_changed (TOOLS_LIST_CHANGED_NOTIFY); access: the agents with powers, known by the key in
+ *   TOOLS_ACCESS_KEY_HEADER on each request, never by a session, so one that is paused or removed is so at its next call
  */
-export function createAgentEndpoint({ rules, router, version, keepAliveMs, toolList = null }) {
-  /** A fresh MCP server for one request. @param {string|undefined} session the request's MCP session, naming its client */
-  const makeMcpServer = (session) => {
+export function createAgentEndpoint({ rules, router, version, keepAliveMs, toolList: watched = null, access = null }) {
+  /**
+   * A fresh MCP server for one request.
+   * @param {string|undefined} session the request's MCP session, naming its client
+   * @param {import('./router.js').CallCtx['agent']} [agent] whom its key names (agentOf)
+   */
+  const makeMcpServer = (session, agent) => {
+    // An agent with a key has a list of its own, which the watch (one list for everybody) would take for a changed one.
+    const toolList = agent ? null : watched;
     // logging: the keep-alive's fallback (keepAlive.js) is a debug log message when the client sent no progressToken.
     // tools.listChanged (TOOLS_LIST_CHANGED_NOTIFY): the client relists when told the list changed.
     const server = new Server({ name: 'agent-gateway', version }, { capabilities: { tools: { listChanged: Boolean(toolList) }, logging: {} }, instructions: instructions(rules, router) });
     server.setRequestHandler(ListToolsRequestSchema, async () => {
-      const tools = router.tools();
+      const tools = router.tools(agent ? { agent } : {});
       toolList?.noteListed(session, tools);
       return { tools: /** @type {*} */ (tools) };
     });
@@ -90,13 +98,16 @@ export function createAgentEndpoint({ rules, router, version, keepAliveMs, toolL
       const keep = keepAlive({ tool: params.name, progressToken: params._meta?.progressToken, send: (n) => extra.sendNotification(/** @type {*} */ (n)), ...(keepAliveMs ? { everyMs: keepAliveMs } : {}) });
       try {
         // signal: aborted when the client sends notifications/cancelled for this request (a tool that waits stops waiting).
-        return /** @type {*} */ (await router.call(params.name, params.arguments ?? {}, { session, progress: keep.say, push: keep.push, signal: extra.signal }));
+        return /** @type {*} */ (await router.call(params.name, params.arguments ?? {}, { session, ...(agent ? { agent } : {}), progress: keep.say, push: keep.push, signal: extra.signal }));
       } finally {
         keep.stop();
       }
     });
     return server;
   };
+
+  /** Whom a request's key names. @param {Record<string, string|string[]|undefined>} headers */
+  const agentOf = async (headers) => access?.callerOf(headers);
 
   /**
    * Who is calling, for one request: an initialize opens a new session for
@@ -138,7 +149,7 @@ export function createAgentEndpoint({ rules, router, version, keepAliveMs, toolL
     const sent = sessionIdOf(headers[SESSION_HEADER]);
     if (method === 'DELETE') {
       const ended = Boolean(sent) && router.clients.owns(/** @type {string} */ (sent), owner) && router.clients.close(sent);
-      if (ended) toolList?.forget(/** @type {string} */ (sent));
+      if (ended) watched?.forget(/** @type {string} */ (sent));
       return ended ? { status: OK, headers: {}, body: '' } : { status: NOT_ALLOWED, headers: { 'content-type': 'text/plain' }, body: 'Stateless MCP endpoint.' };
     }
     if (method !== 'POST') return { status: NOT_ALLOWED, headers: { 'content-type': 'text/plain' }, body: 'Stateless MCP endpoint; use POST.' };
@@ -147,7 +158,7 @@ export function createAgentEndpoint({ rules, router, version, keepAliveMs, toolL
     if (held) return heldReply(req.body, held);
     const { session, opened } = sessionFor(req.body, sent, owner, { strict: true });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-    const server = makeMcpServer(session);
+    const server = makeMcpServer(session, await agentOf(headers));
     try {
       await server.connect(transport);
       const response = await transport.handleRequest(new Request('http://device-link/mcp', { method: 'POST', headers, body: JSON.stringify(req.body ?? null) }), { parsedBody: req.body });
@@ -174,7 +185,7 @@ export function createAgentEndpoint({ rules, router, version, keepAliveMs, toolL
     }
   }
 
-  return { makeMcpServer, sessionFor, handleLink };
+  return { makeMcpServer, sessionFor, handleLink, agentOf };
 }
 
 /** @typedef {ReturnType<typeof createAgentEndpoint>} AgentEndpoint */

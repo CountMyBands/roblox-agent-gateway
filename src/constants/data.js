@@ -252,3 +252,29 @@ export const DATA_V2_FOLDER_NAME = 'roblox-agent-gateway';
  */
 export const DATA_MACHINES_FILE = 'machines.json';
 
+/**
+ * Everything done with an agent's extra powers, in <data>/logs: who, what, on which machine, why and how it went.
+ *
+ * Why: the user reads back what an agent did to a machine, also weeks later.
+ * v2: none: new in v3
+ * Applies to: machine_check, machine_fix, machine_command, machine_restart, settings_update, settings_revert, Settings
+ */
+export const DATA_LOGS_AGENT_ACCESS_FILE = 'agent-access.jsonl';
+
+/**
+ * That log is moved to one .old copy past this size (bytes).
+ *
+ * Why: a line is under 2 KB, so this keeps thousands of them.
+ * v2: none: new in v3
+ * Applies to: Settings
+ */
+export const DATA_LOGS_AGENT_ACCESS_MAX_BYTES = 5 * 1024 * 1024;
+
+/**
+ * How many of its newest lines Settings shows.
+ *
+ * Why: what happened lately; the file has the rest.
+ * v2: none: new in v3
+ * Applies to: Settings
+ */
+export const DATA_LOGS_AGENT_ACCESS_SHOWN = 50;
