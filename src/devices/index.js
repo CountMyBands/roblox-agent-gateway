@@ -22,6 +22,7 @@ import { startAgentMcp, resolveAgentMcpPort } from './agentMcp.js';
 import { createRojoHost } from './rojoHost.js';
 import { createReleaseHost } from './releaseHost.js';
 import { createBlenderHost } from './blenderHost.js';
+import { createFilesHost } from './filesHost.js';
 import { errorText } from '../machines/backend.js';
 import { createEndLeftovers } from '../machines/leftoverStudioMcp.js';
 import { DEVICES_LISTEN_RETRY_MS } from '../constants/devices.js';
@@ -32,7 +33,8 @@ import { DEVICES_LISTEN_RETRY_MS } from '../constants/devices.js';
  *   resolveAgentMcpPort() with the hub's gateway port, following the hub when it says another. dataDir: the app's
  *   data folder: with it this machine hosts Rojo projects for the hub (rojoHost.js; its server logs in
  *   <dataDir>/logs/rojo), cloning with run (the app's process runner), and builds releases for the hub's npm run release
- *   (releaseHost.js; their output in <dataDir>/logs/release) and runs its agents' Blender jobs (blenderHost.js).
+ *   (releaseHost.js; their output in <dataDir>/logs/release), runs its agents' Blender jobs (blenderHost.js) and opens
+ *   the files its own agents name (filesHost.js).
  *   With run, the Studio MCP servers left over here are ended before its Studio link opens (machines/leftoverStudioMcp.js)
  */
 export async function startDevice(o) {
@@ -40,6 +42,7 @@ export async function startDevice(o) {
   const rojoHost = o.rojoHost ?? (o.dataDir ? createRojoHost({ dataDir: o.dataDir, run: o.run ?? null, log: (line) => log(`Rojo: ${line}`) }) : null);
   const releaseHost = o.releaseHost ?? (o.dataDir ? createReleaseHost({ dataDir: o.dataDir, log: (line) => log(`Release: ${line}`) }) : null);
   const blenderHost = o.blenderHost ?? (o.dataDir ? createBlenderHost({ dataDir: o.dataDir, log: (line, o) => { log(`Blender: ${line}`); if (o?.serious) client.reportError(line, o.serious); } }) : null);
+  const filesHost = o.filesHost ?? (o.dataDir ? createFilesHost({ dataDir: o.dataDir }) : null);
   /** The hub's gateway port as it last said (null: not yet). @type {number|null} */
   let hubPort = null;
   /** Moves of the endpoint, one at a time. */
@@ -49,6 +52,7 @@ export async function startDevice(o) {
     rojoHost,
     releaseHost,
     blenderHost,
+    filesHost,
     endLeftovers: o.endLeftovers ?? (o.run ? createEndLeftovers({ run: o.run }) : null),
     onAgentPort: (port) => {
       o.onAgentPort?.(port);
@@ -106,6 +110,7 @@ export async function startDevice(o) {
       await releaseHost?.close();
       await blenderHost?.close();
       await client.stop(why);
+      filesHost?.close();
     },
   };
 }

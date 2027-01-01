@@ -314,6 +314,25 @@ hub -> app  rojo.picker.clone {"url","folder"}       {"dir","files"} | {"error",
 from the relay at its own `127.0.0.1`, and `tar` unpacks it. The key in the command opens those files only; they expire
 with the parked copies (`TRANSFER_RELAY_TTL_HOURS`). No path on the hub is taken from the caller or shown to another PC.
 
+### Files
+
+A paired machine's app opens files there for the calls of its own agents (`src/devices/filesHost.js`): the first part of making a
+path in a tool mean the PC of the agent that wrote it ([EVERY-PC.md](EVERY-PC.md)). No tool uses it yet.
+
+- **What it opens.** A path that a running call of an agent on that machine names, or that lies in a folder the call names.
+  The app passes the call on, so it knows its arguments itself. When the call ends, the path is closed again and an
+  unfinished file goes. It goes by where a path really is: a link leads nowhere else, and is left out of a listing.
+- **What it never opens.** Its own data folder, where the pairing is, except `<data>/results`, and other computers' disks
+  (`\\server\share`, or a drive letter that stands for one): opening one signs in there with that person's account.
+- **Results** of its agents' calls go into `<data>/results`. The hub names the age at which they go, from the same settings as
+  its own copies.
+- **Writing.** Into a file beside the target, checked by size and sha256, then put in its place. Never over a file unless the
+  call asks for it. A disk without room for the whole file is refused before the first piece.
+- **On a Mac** the first look into Documents, Desktop or Downloads waits for someone to click Allow. The work is on a thread of
+  its own, and the app answers "still waiting" with that reason after `DEVICES_FILES_ANSWER_HOLD_MS`, so the link and every
+  other call go on.
+- **In memory** a file is never whole: it crosses in pieces of `DEVICES_LINK_CHUNK_BYTES`. One that changes meanwhile is an error.
+
 ### Blender jobs
 
 An agent runs Blender with `run_blender`: a Python script, a `.blend` to open and any files it needs go in, and what the
