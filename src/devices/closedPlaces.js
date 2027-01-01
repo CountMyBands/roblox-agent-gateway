@@ -125,7 +125,8 @@ export function createClosedPlaces({ list, dataDir, results = [], writing = fals
       const result = open.some((f) => within(f, at));
       if (!result && within(own, at)) return 'data';
       if (closed.some((f) => within(f, at))) return 'folder';
-      const parts = at.split(path.sep).filter(Boolean);
+      // Windows drops dots and spaces at the end of a name it creates.
+      const parts = at.split(path.sep).map((p) => (windows ? p.replace(/[. ]+$/, '') : p)).filter(Boolean);
       const last = parts.at(-1) ?? '';
       const ordinary = DEVICES_SHARE_ORDINARY_EXTENSIONS.includes(path.extname(last).toLowerCase());
       if (parts.some((p) => FOLDER_NAMES.some((n) => n.test(p)) || names.some((n) => n.test(p))) || (!ordinary && FILE_NAMES.some((n) => n.test(last)))) return 'name';

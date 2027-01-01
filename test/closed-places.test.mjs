@@ -50,6 +50,8 @@ test('by name, wherever it is; a script or a picture is not what its name says',
   }
   for (const n of ['.git/config', '.ssh/known_hosts', 'private/a.png', '.aws/config']) assert.equal(p.why(path.join(top, 'Art', ...n.split('/'))), 'name', n);
   for (const n of ['Credentials.lua', 'cookies.png', 'environment.txt', 'keys.txt', 'keyboard.json', 'git/config.txt']) assert.equal(p.why(path.join(top, 'Art', ...n.split('/'))), null, n);
+  const onWindows = places({}, { system: system('win32') });
+  for (const n of ['server.pem.', 'server.pem. .', '.ssh./x.txt']) assert.equal(onWindows.why([top, 'Art', ...n.split('/')].join(path.sep)), 'name', `${n}: Windows drops the end`);
 });
 
 test('let through inside a closed place: the temp folder, what a setting names, and checkouts of registered projects', () => {
