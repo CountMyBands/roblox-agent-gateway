@@ -13,6 +13,7 @@
 // which also answers agents on paired devices (over their device link).
 // v2: server.js makeMcpServer(), app.post("/mcp"), createRequestGuard.
 import express from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -46,22 +47,40 @@ export const DASHBOARD_DIR = path.resolve(path.dirname(fileURLToPath(import.meta
 /** Content-Security-Policy for the dashboard: only its own files, no inline scripts, images also from data:/blob: (thumbnails) and Roblox's CDN (avatars, icons). */
 export const DASHBOARD_CSP = "default-src 'self'; img-src 'self' data: blob: https://*.rbxcdn.com; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'";
 
+/** One part of a dashboard file's path: no leading dot (so no "..", no dotfile), and no slash, backslash, colon or NUL. */
+const DASHBOARD_PATH_PART = /^[\w@-][\w@.-]*$/;
+/** What reading says when there is no such file: the request falls through. */
+const NO_SUCH_FILE = new Set(['ENOENT', 'ENOTDIR', 'EISDIR']);
+
+/** The dashboard file a request's path names, or null when it cannot name one. @param {string} urlPath @returns {string|null} */
+function dashboardFile(urlPath) {
+  let wanted;
+  try { wanted = decodeURIComponent(urlPath); } catch { return null; }
+  const parts = (wanted.endsWith('/') ? `${wanted}index.html` : wanted).split('/').filter(Boolean);
+  return parts.length && parts.every((part) => DASHBOARD_PATH_PART.test(part)) ? path.join(DASHBOARD_DIR, ...parts) : null;
+}
+
 /**
  * The dashboard's static files with the strict CSP, on an express app: here,
  * and on the device port for paired machines (machines/deviceLink.js).
  * Unknown paths fall through.
+ *
+ * Each file is read whole and sent, never opened or streamed (express.static, res.sendFile): to open a file inside
+ * app.asar, Electron first copies it to the temp folder and renames it there, and while another program holds that
+ * folder the rename fails, so every page was "not found" (seen while Windows cleaned up temp files).
  * @param {import('express').Express} app
  */
 export function serveDashboard(app) {
   app.use((_req, res, next) => { res.setHeader('Content-Security-Policy', DASHBOARD_CSP); res.setHeader('X-Content-Type-Options', 'nosniff'); next(); });
-  app.use(express.static(DASHBOARD_DIR, {
-    index: 'index.html',
-    fallthrough: true,
-    setHeaders(res, filePath) {
-      // Cache immutable font binaries; images/icons stay ETag-revalidated so updates never serve stale art.
-      if (/\.(?:woff2?|ttf|otf)$/i.test(filePath)) res.setHeader('Cache-Control', 'public, max-age=3600');
-    },
-  }));
+  app.use((req, res, next) => {
+    const file = req.method === 'GET' || req.method === 'HEAD' ? dashboardFile(req.path) : null;
+    if (!file) { next(); return; }
+    fs.promises.readFile(file).then((bytes) => {
+      // Cache font binaries; everything else stays ETag-revalidated so updates never serve stale art.
+      res.setHeader('Cache-Control', /\.(?:woff2?|ttf|otf)$/i.test(file) ? 'public, max-age=3600' : 'public, max-age=0');
+      res.type(path.extname(file) || 'application/octet-stream').send(bytes); // send: the ETag (of the bytes), 304 and HEAD
+    }).catch((e) => next(NO_SUCH_FILE.has(e?.code) ? undefined : e));
+  });
 }
 
 /** @param {string|undefined} hostHeader */

@@ -40,10 +40,11 @@ import { exeRuns, lastLogLines, readRunRecord, startApp as startOutsideJob, star
 import { DATA_FOLDER_NAME } from "../src/constants/data.js";
 import { APP_UPDATE_DRAIN, APP_UPDATE_DRAIN_WAIT_MAX_MS, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAIT_MAX_MS, APP_UPDATE_WAIT_POLL_MS, APP_UPDATE_WAITS_FOR_PLAYTESTS } from "../src/constants/app.js";
 import { applySets, checkSets, parseSet } from "./update-settings.mjs";
+import { dashboardProblem } from "./dashboard-check.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const EXE_NAME = "Roblox Agent Gateway.exe";
-/** How long the new build gets to start beside the live one and answer /api/status (it takes about a second). */
+/** How long the new build gets to start beside the live one and answer /api/status and the dashboard (it takes about a second). */
 const SMOKE_TIMEOUT_MS = 90_000;
 const LIVE = path.join(ROOT, "dist", "win-unpacked");
 const EXE = path.join(LIVE, EXE_NAME);
@@ -265,7 +266,7 @@ if (missing.length) {
   console.error(`[update] the packed app is missing ${missing.length} module(s) it needs: ${missing.slice(0, 12).join(", ")}${missing.length > 12 ? ", …" : ""}. The running app was not touched.${packRoot !== ROOT ? " It was packed from a clean copy because the checkout has uncommitted edits: commit them (or move them aside) and run the update again." : ""}`);
   process.exit(1);
 }
-// The new build must start and answer /api/status beside the live one before anything is held or stopped
+// The new build must start and answer /api/status and the dashboard beside the live one before anything is held or stopped
 // (scripts/smoke-start.mjs: its own Electron as Node, the gateway from its app.asar, observe mode, spare ports,
 // a temp data folder with a copy of the live rules.json, so a settings migration that throws is caught too).
 say("starting the new build beside the live one to check it answers...");
@@ -275,7 +276,7 @@ const smoke = spawnSync(path.join(NEXT, EXE_NAME), [path.join(ROOT, "scripts", "
 const smokeLine = `${smoke.stdout ?? ""}`.split(/\r?\n/).find((line) => line.startsWith("SMOKE ")) ?? "";
 if (!smokeLine.startsWith("SMOKE OK")) {
   const why = smokeLine.replace(/^SMOKE FAILED /, "") || (smoke.error ? smoke.error.message : `no answer (exit ${smoke.status}${smoke.signal ? `, ${smoke.signal}` : ""})`);
-  console.error(`[update] the new build did not start beside the live one: ${why}. The running app was not touched.`);
+  console.error(`[update] the new build failed its check beside the live one: ${why}. The running app was not touched.`);
   process.exit(1);
 }
 say(`the new build answers (${smokeLine.slice("SMOKE OK ".length)})`);
@@ -354,8 +355,11 @@ const still = startVerdict(readRunRecord(DATA_DIR), { pid: started.pid, since, a
 if (still.state !== "ready") notUp(still.text);
 const machines = (status.machines || status.backends || []).filter((backend) => backend.enabled !== false).map((backend) => `${backend.name}: ${backend.state}`).join(", ");
 const after = await json(`${origin}/__doorway`);
+// "up" is about the gateway; a dashboard that does not load is said too (2027-01-01: "up" while every page was "not found").
+const noDashboard = await dashboardProblem(origin);
 say(`up. ${machines || "no machines"}${after ? ` · doorway ${after.version}` : ""}`);
+if (noDashboard) console.error(`[update] the gateway is up, but its dashboard does NOT load: ${noDashboard}.`);
 if (notSet.length) console.error(`[update] the app is up, but ${notSet.join("; ")}. Change it in the dashboard's Settings.`);
 // Not process.exit(): with fetch sockets still closing, that trips a libuv
 // assertion on Windows. The event loop ends on its own.
-process.exitCode = pack.status === 0 && !notSet.length ? 0 : 1;
+process.exitCode = pack.status === 0 && !notSet.length && !noDashboard ? 0 : 1;
