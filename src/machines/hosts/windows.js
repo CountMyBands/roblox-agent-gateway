@@ -32,8 +32,8 @@ import {
 import { SIGN_IN_ASSISTANT_SETTINGS_FOLDERS, SIGN_IN_LOG_FOLDERS, SIGN_IN_LOGS_TO_SCAN, SIGN_IN_PATTERNS_DIALOG, SIGN_IN_PATTERNS_SUCCESS } from '../../constants/signIn.js';
 import { TEST_COPIES_MACHINE_FOLDER_WINDOWS } from '../../constants/testCopies.js';
 import {
-  MARK, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, commands, encodePowerShell, extractResult,
-  placeFromCommandLine, protocolLaunch, psDecode, readLocalAccount, readLocalTokenRenewal, swapLocalReplicationLag, writeLocalSettings,
+  MARK, below, captureSegments, checkLaunchFile, checkPid, commands, encodePowerShell, extractResult,
+  placeFromCommandLine, protocolLaunch, psDecode, readLocalAccount, readLocalTokenRenewal, reusePlaceFile, swapLocalReplicationLag, writeLocalSettings, writePlaceFile,
 } from './common.js';
 import { isTestCopyFile } from '../placeHost.js';
 
@@ -296,16 +296,9 @@ export function createWindowsHost({ run, env = process.env, home = os.homedir(),
       if (!extractResult(await powershell(psStopAll(pids))).ok) throw new Error(`processes ${pids.join(', ')} are still running after Stop-Process`);
     },
 
-    async writePlace(name, place) {
-      checkPlaceName(name);
-      const dir = path.join(localAppData(), PLACES_BELOW);
-      await files.mkdir(dir, { recursive: true });
-      const file = path.join(dir, name);
-      if (Buffer.isBuffer(place)) await files.writeFile(`${file}.part`, place);
-      else await files.copyFile(place.file, `${file}.part`);
-      await files.rename(`${file}.part`, file);
-      return { path: file };
-    },
+    async writePlace(name, place, { keepAs = null } = {}) { return writePlaceFile({ files, dir: path.join(localAppData(), PLACES_BELOW), name, place, keepAs }); },
+
+    async reusePlace(name, sha256) { return reusePlaceFile({ files, dir: path.join(localAppData(), PLACES_BELOW), name, sha256 }); },
 
     async scanSignIn() { return powershell(psSignInScan()); },
 

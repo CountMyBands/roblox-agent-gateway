@@ -4,6 +4,7 @@
 import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -293,6 +294,12 @@ test('Mac on this Mac: test copies, captures and the Studio account are plain fi
     const copied = await a.host.writePlace('harbor-20261204-120001.rbxl', { file: written.path });
     assert.equal(fs.readFileSync(copied.path, 'utf8'), 'place', 'from a file');
     assert.equal(fs.existsSync(`${copied.path}.part`), false);
+    const keepAs = createHash('sha256').update('place').digest('hex');
+    assert.equal(await a.host.reusePlace('harbor-20261204-120002.rbxl', keepAs), null);
+    await a.host.writePlace('harbor-20261204-120002.rbxl', { file: written.path }, { keepAs });
+    const reused = await a.host.reusePlace('harbor-20261204-120003.rbxl', keepAs);
+    assert.equal(path.dirname(reused.path), path.dirname(written.path));
+    assert.equal(fs.readFileSync(reused.path, 'utf8'), 'place', 'made from the one it kept');
     assert.equal(fs.existsSync(`${written.path}.part`), false);
     fs.mkdirSync(path.join(home, 'Library', 'Roblox', 'tmp-capture-storage', 'mcp'), { recursive: true });
     fs.writeFileSync(path.join(home, 'Library', 'Roblox', 'tmp-capture-storage', 'mcp', 'v.mp4'), 'mp4');
