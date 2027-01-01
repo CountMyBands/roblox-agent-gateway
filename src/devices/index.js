@@ -24,6 +24,7 @@ import { createReleaseHost } from './releaseHost.js';
 import { createBlenderHost } from './blenderHost.js';
 import { errorText } from '../machines/backend.js';
 import { createEndLeftovers } from '../machines/leftoverStudioMcp.js';
+import { createLinkSnapshot } from '../machines/linkSnapshot.js';
 import { DEVICES_LISTEN_RETRY_MS } from '../constants/devices.js';
 
 /**
@@ -50,6 +51,7 @@ export async function startDevice(o) {
     releaseHost,
     blenderHost,
     endLeftovers: o.endLeftovers ?? (o.run ? createEndLeftovers({ run: o.run }) : null),
+    linkSnapshot: o.linkSnapshot ?? (o.run ? createLinkSnapshot({ run: o.run }) : null),
     onAgentPort: (port) => {
       o.onAgentPort?.(port);
       hubPort = port;

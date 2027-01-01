@@ -391,6 +391,11 @@ machines Playtest order has in the same place. Nothing else is held or refused b
 - Data folder: `%APPDATA%\agent-gateway-v3` on Windows, `~/Library/Application Support/agent-gateway-v3`
   on a Mac (`DATA_FOLDER_NAME`, `DEVICES_MAC_DATA_DIR`). Its log is `desktop.log` there; the device link's
   own lines also reach the hub's Activity and `<data>/logs/devices.jsonl` on the hub.
+- When a machine's Studio MCP server stops working, look in `<data>/logs/studio-link.jsonl` on the hub
+  (`DATA_LOGS_STUDIO_LINK_FILE`). It has every connect, restart and crash line of each machine, and a
+  `kind: "snapshot"` line when a server crashed, before each restart and when test copies stop connecting: how full
+  the memory was and who held it, which process held the Studio MCP port, and the server's last lines
+  (`src/machines/linkSnapshot.js`). Of programs that are not Studio, Blender or the gateway it has only the total.
 - Start at login (`app.launchAtLogin`, on by default) keeps the machine reachable after a restart: the hub
   reaches a machine only while its app runs.
 

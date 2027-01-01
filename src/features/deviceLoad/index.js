@@ -8,7 +8,7 @@
 // A test copy goes to an overloaded one last of the machines playtests.order has in the same place (router.overloaded).
 // No playtest or job is held back for it.
 import { createLoadMeter } from '../../machines/load.js';
-import { HEALTH_LOAD_STALE_MS, HEALTH_STATUS_CHECK_EVERY_MS } from '../../constants/health.js';
+import { HEALTH_LOAD_STALE_MS, HEALTH_SNAPSHOT_LOADS, HEALTH_STATUS_CHECK_EVERY_MS } from '../../constants/health.js';
 
 /** The device-link method an app answers with its load (one from before this has none, so it shows no load). */
 export const LOAD_METHOD = 'load.read';
@@ -49,6 +49,8 @@ export function createFeature({ rules, router, now = Date.now, deps }) {
   const meter = deps.meter ?? createLoadMeter();
   /** @type {Map<string, Reading>} */
   const readings = new Map();
+  /** @type {Map<string, {at: string, cpuPercent: number|null, memoryPercent: number|null}[]>} each machine's last readings, oldest first */
+  const recent = new Map();
   /** @type {Set<string>} machines asked and not answered yet: an overloaded one is slow, and is not asked twice at once */
   const asking = new Set();
   /** @type {NodeJS.Timeout|null} */
@@ -65,6 +67,7 @@ export function createFeature({ rules, router, now = Date.now, deps }) {
     if (load.cpuPercent !== null) settle(r.cpu, load.cpuPercent >= Number(rules.get('health.overload.cpuPercent', { machine })), at, holdMs);
     if (load.memoryPercent !== null) settle(r.memory, load.memoryCritical || load.memoryPercent >= Number(rules.get('health.overload.memoryPercent', { machine })), at, holdMs);
     readings.set(machine, r);
+    recent.set(machine, [...(recent.get(machine) ?? []), { at: new Date(at).toISOString(), cpuPercent: load.cpuPercent, memoryPercent: load.memoryPercent }].slice(-HEALTH_SNAPSHOT_LOADS));
   }
 
   /** @param {{id: string, remote?: boolean}} b */
@@ -83,6 +86,8 @@ export function createFeature({ rules, router, now = Date.now, deps }) {
     name: 'deviceLoad',
     tools: [],
     readAll,
+    /** How busy a machine was lately, oldest first, for the Studio link log (machines/linkLog.js). @param {string} machine */
+    recentOf: (machine) => recent.get(machine) ?? [],
     /** A machine's load as last read, or null when it has said nothing lately. @param {string} machine @returns {Shown|null} */
     loadOf(machine) {
       const r = readings.get(machine);
