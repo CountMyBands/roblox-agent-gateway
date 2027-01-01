@@ -41,6 +41,7 @@ function fixture(o = {}) {
 
 test('the paths a call names: full ones only, however deep in its arguments', () => {
   assert.deepEqual(pathsIn({ intent: 'read C:/no', file: 'C:/a/b.png', items: [{ file: '/Users/x/y' }, { file: '~/z' }], n: 3, name: 'shop/sign', code: '/* a\nb */' }), ['C:/a/b.png', '/Users/x/y', '~/z']);
+  assert.deepEqual(pathsIn(['studio_mac:/art/x.png', 'den_pc:C:\\art', 'imac:~/z', 'win:alpha', 'note: a/b', 'c:relative']), ['/art/x.png', 'C:\\art', '~/z'], 'with the machine they are on before them');
 });
 
 test('reading: a file or folder a running call names, piece by piece, and nothing once the call is over', async () => {
