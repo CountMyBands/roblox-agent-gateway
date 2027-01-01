@@ -1346,15 +1346,56 @@ export const DEVICES_FILES_OWN_DATA_TEXT = "'{path}' is in the gateway app's own
  */
 export const DEVICES_FILES_NETWORK_TEXT = "'{path}' is on another computer. Copy it to a disk of this PC first.";
 
+// ------------------------------------------------- a run's code on a paired PC (devices/codeHost.js, scripted/codeThere.js)
+
+/**
+ * The hub's settings that count while a paired PC's app freezes a run's code; the hub sends their values with each request.
+ *
+ * Why: The code is frozen on that PC, and the settings are the hub's. Without them its app would go by their defaults.
+ * Applies to: code.start
+ */
+export const DEVICES_CODE_RULES = Object.freeze(['playtests.scripted.settleSeconds', 'playtests.scripted.exportsMaxMb', 'playtests.scripted.baseBranch', 'transfer.insert.allowedFolders']);
+
+/**
+ * Requests for a run's files on their way at once.
+ *
+ * Why: Each holds up to DEVICES_LINK_CHUNK_BYTES in memory on both PCs, and one at a time leaves a far link waiting between them.
+ * Applies to: code.read
+ */
+export const DEVICES_CODE_READS_AT_ONCE = 4;
+
+/** What a run says when the app on the PC its code is on is from before code.*. Applies to: run_playtest, open_test_copy, sync_test_copy */
+export const DEVICES_CODE_APP_TOO_OLD_TEXT = "nothing was tested: the code is on '{machine}', and the Roblox Agent Gateway app there is too old to hand it over. Update the app on that PC.";
+
+/**
+ * What a run says when its code leads to a folder that is neither the project's nor one of its linked repos.
+ *
+ * Why: The app on a paired PC hands over only the project a call names, and a branch may come from any PC. The hub's own projects
+ * are read as its live Rojo servers read them.
+ * Applies to: code.start
+ */
+export const DEVICES_CODE_OUTSIDE_TEXT = "'{path}' is outside the project's folder. An app hands over only that folder and the git checkouts it leads to on its own PC.";
+
+/** What a run says when a paired PC's code did not come. Applies to: run_playtest, open_test_copy, sync_test_copy */
+export const DEVICES_CODE_FAILED_TEXT = "nothing was tested: the code on '{machine}' could not be taken: {why}";
+
+/**
+ * What an agent is told when a folder and the project it is for are on two PCs the gateway cannot put together.
+ *
+ * Why: A project on a paired PC is read there by its own app, which opens nothing on another PC. Folders from PC to PC come with the last
+ * step of docs/EVERY-PC.md.
+ * Applies to: run_playtest (source_dir, staged_dir)
+ */
+export const DEVICES_CODE_TWO_PCS_TEXT = "{argument} '{path}' is on '{machine}', and {project} is a project on '{host}'. Name a project of '{machine}', or one of the hub's.";
+
 // ------------------------------------------------- whose disk a path is on (core/callerFiles.js)
 
 /**
- * The gateway tools' arguments that are paths, per tool: copied (read: an agent on a paired PC names its own file, and the
- * hub works on a copy of it) and projects (the hub's own folders only, until paired PCs have projects of their own).
- * 'list[]' is each entry that is text, 'list[].key' that key of each entry.
+ * The gateway tools' arguments that are paths to copy, per tool: an agent on a paired PC names its own file, and the hub works
+ * on a copy of it. 'list[]' is each entry that is text, 'list[].key' that key of each entry.
  *
  * Why: One list says what a path in a call means, so no tool can forget it. insert_instance, search_place_file and save_image
- * read and write on the caller's PC themselves and are not listed.
+ * read and write on the caller's PC themselves, and run_playtest and rojo_project use its folders where they are: they are not listed.
  * Applies to: every tool named
  */
 export const DEVICES_FILES_ARGUMENTS = Object.freeze({
@@ -1371,8 +1412,7 @@ export const DEVICES_FILES_ARGUMENTS = Object.freeze({
   run_blender: { copied: ['script_file', 'blend_file', 'files[]'] },
   open_blender: { copied: ['blend_file', 'files[]'] },
   use_blender: { copied: ['files[]'] },
-  run_playtest: { copied: ['place_file'], projects: ['source_dir', 'staged_dir'] },
-  rojo_project: { projects: ['project_path'] },
+  run_playtest: { copied: ['place_file'] },
 });
 
 /**
@@ -1414,14 +1454,6 @@ export const DEVICES_FILES_OTHER_PC_TEXT = "'{path}' is on '{machine}', and file
  * Applies to: every path an agent on a paired PC gives
  */
 export const DEVICES_FILES_APP_TOO_OLD_TEXT = "'{path}' is on '{machine}', the PC this agent runs on, and the Roblox Agent Gateway app there is too old to read it. Update the app on that PC.";
-
-/**
- * What an agent on a paired PC is told when it names a folder of a project.
- *
- * Why: Projects and checkouts on paired PCs come with the next step of docs/EVERY-PC.md. A pushed branch already works from every PC.
- * Applies to: run_playtest (source_dir, staged_dir), rojo_project (project_path)
- */
-export const DEVICES_FILES_PROJECTS_ON_HUB_TEXT = "{argument} takes a folder on the hub only, and '{path}' is on '{machine}', the PC this agent runs on. To test work from there, push it and give run_playtest its branch, commit or pull request as ref.";
 
 /**
  * What an agent on a paired PC is told about the hub's own data folder.

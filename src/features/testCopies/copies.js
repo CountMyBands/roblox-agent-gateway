@@ -28,7 +28,7 @@ import { isJsonObject, readStore, writeFileAtomic } from '../../core/files.js';
 import { fill, errorText } from '../../core/text.js';
 import { refusalFault } from '../../core/fault.js';
 import { baseName, isPlaceFile, isTestCopyFile, processesShown, sameFile, withLogPlaces } from '../../machines/placeHost.js';
-import { bannedPlace, hubFolder, isOwnPlaceFile, placeFileMismatch, placeFileName, projectPlaceId, servedPlaceIds } from './project.js';
+import { bannedPlace, codeOn, folderOfProject, hubFolder, isOwnPlaceFile, placeFileMismatch, placeFileName, projectPlaceId, servedPlaceIds } from './project.js';
 import { signedOutMessage } from '../signIn/scan.js';
 import { isInside } from '../transfer/insert.js';
 import {
@@ -86,6 +86,7 @@ import { BLENDER_NO_MACHINE_TEXT } from '../../constants/blender.js';
  * @property {() => DownloadCredentials|Promise<DownloadCredentials>} [credentials]  the active upload account's place key and cookie (accounts feature), and the Keys tab's hold and download-only keys
  * @property {typeof fetch} [fetch]                       Roblox downloads go through this (tests: a fake Roblox)
  * @property {(folder: string) => Promise<{commit: string, branch: string, uncommittedFiles: number}|null>} [gitState]
+ * @property {(project: Project) => Promise<{commit: string, branch: string|null, uncommittedFiles: number|null}|null>} [gitThere]  the same for a project on a paired PC, from its app (the scripted feature's)
  * @property {(machine: string) => number} [queueLength] agents waiting in the machine's playtest queues (playtests feature)
  * @property {() => import('../../core/testCopy.js').PlaySession[]} [playSessions]  the server and client windows of multi-client tests running now
  *   (the studios feature's list), whoever started them: openCount counts them between picks, which list the processes themselves
@@ -1217,7 +1218,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         args, purpose, hub, project, place, saved, machine: picked.machine, reach: picked.reach, slot, waited: picked.waited,
         // A ticketed open_test_copy (its caller answered already) waits the whole connect time.
         detached: Boolean(callCtx.agentRoom?.detached?.()),
-        onLaunched: room?.onLaunched, beforeLaunch: room?.beforeLaunch, wanted: room?.wanted, scripted, run: room?.run, codeFrom: callCtx.codeFrom,
+        onLaunched: room?.onLaunched, beforeLaunch: room?.beforeLaunch, wanted: room?.wanted, scripted, run: room?.run, codeFrom: callCtx.codeFrom, caller: callCtx.files?.device ?? null,
         ticket: callCtx.agentRoom?.detached?.() ? callCtx.agentRoom.ticket : undefined,
       });
       // Its server and players keep their room once the copy is open (reserve), with no moment between where a pick could take it.
@@ -1246,12 +1247,12 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   /**
    * Builds, delivers and (unless open: false) opens the copy on the chosen machine.
    * @param {{args: Record<string, *>, purpose: string|null, hub: string, project: Project, place: {placeId: number|null, placeFile: string|null, reference: string|null}, saved: HubSave|null,
-   *   machine: string, reach: Reach, slot: {machine: string, file: string|null}|null, waited: number, detached?: boolean, onLaunched?: () => void, beforeLaunch?: (machine?: string) => Promise<void>, wanted?: () => boolean, scripted?: boolean, run?: string, ticket?: string, codeFrom?: CodeFrom}} o
-   *   saved: the pre-copy save (saveFirst); waited: ms it waited for room; detached: its caller answered already (a ticket), so
+   *   machine: string, reach: Reach, slot: {machine: string, file: string|null}|null, waited: number, detached?: boolean, onLaunched?: () => void, beforeLaunch?: (machine?: string) => Promise<void>, wanted?: () => boolean, scripted?: boolean, run?: string, ticket?: string, codeFrom?: CodeFrom, caller?: string|null}} o
+   *   saved: the pre-copy save (saveFirst); waited: ms it waited for room; caller: the paired PC its agent runs on; detached: its caller answered already (a ticket), so
    *   the wait for room does not come off the connect wait; scripted: run_playtest's copy (it came with a room), which
    *   run_playtest counts in its own slots (openCount others)
    */
-  async function make({ args, purpose, hub, project, place, saved, machine, reach, slot, waited, detached = false, onLaunched, beforeLaunch, wanted, scripted = false, run, ticket, codeFrom }) {
+  async function make({ args, purpose, hub, project, place, saved, machine, reach, slot, waited, detached = false, onLaunched, beforeLaunch, wanted, scripted = false, run, ticket, codeFrom, caller = null }) {
     const { placeId, placeFile, reference, run: runPlace = null } = place;
     if (slot && placeId) Object.assign(slot, { placeId: String(placeId) });
     const started = now();
@@ -1273,9 +1274,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       const since = await sameSince(placeId, copy.source.file);
       if (since !== null) staleCode = `${staleCode} ${fill(TEST_COPIES_STALE_SOURCE_TEXT, { placeId, since: clockTime(since) })}`;
     }
-    // A project on another machine has its repo there: its commit is not known here. A reference copy holds no project's code.
+    // A project on another machine has its repo there: its app reads the commit. A reference copy holds no project's code.
     const folder = reference || codeFrom?.code ? null : hubFolder(project);
-    const git = folder ? await gitState(folder) : null;
+    const git = folder ? await gitState(folder) : reference || codeFrom?.code ? null : await deps.gitThere?.(project) ?? null;
 
     let file = copy.file;
     if (machine !== hub) {
@@ -1307,7 +1308,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       file,
       bytes,
       purpose,
-      ...(reference ? { kind: 'reference', reference } : { project: { id: project.id, name: project.name } }),
+      ...(reference ? { kind: 'reference', reference } : { project: { id: project.id, name: project.name }, ...codeOn(project.host, caller, hub, folderOfProject(project.projectPath)) }),
       snapshot: { ...(placeFile ? { file: runPlace?.from ?? placeFile } : { place_id: placeId, downloaded: true, ...(copy.source.via ? { via: copy.source.via } : {}) }), sha256: await hashOf(copy.file) },
       ...(git ? { repo: git } : {}),
       code: reference ? 'the place file as is' : 'the saved place as is: the code Rojo had synced into it when it was saved',
@@ -1530,6 +1531,12 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     };
   }
 
+  /** A call's project by its id, when several PCs have one of that name: the one on the caller's PC. @param {Record<string, *>} args @param {string|null} near */
+  function withProject(args, near) {
+    const found = args.project ? deps.projects.find(args.project, near) : null;
+    return found && 'project' in found ? { ...args, project: found.project.id } : args;
+  }
+
   /**
    * open_test_copy: opens a copy as open() does; while it still waits for room after TEST_COPIES_ROOM_WAIT_MS, answers a
    * ticket instead and goes on in the background (TEST_COPIES_TICKET_AFTER_ROOM_WAIT). With args.ticket: that ticket.
@@ -1641,9 +1648,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * window), of its own project and place; the Rojo feature checks the place against the project's servePlaceIds.
    * Answers the repo's commit and uncommitted-file count (read as the sync starts) and the seconds taken.
    * ref: the project's code at that commit instead, as open_test_copy's.
-   * @param {{target_studio_id?: string, ref?: string, linked_refs?: Record<string, string>}} args
+   * @param {{target_studio_id?: string, ref?: string, linked_refs?: Record<string, string>}} args @param {{files?: {device: string|null}}} [callCtx]
    */
-  async function syncCopy(args) {
+  async function syncCopy(args, callCtx = {}) {
     const started = now();
     const target = String(args?.target_studio_id ?? '');
     const copy = testCopyOf(target);
@@ -1670,13 +1677,13 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       of = { code: got.code.what, code_at: got.code };
     } else {
       const folder = hubFolder(project);
-      const [git, done] = await Promise.all([folder ? gitState(folder) : Promise.resolve(null), sync(project.id)]);
+      const [git, done] = await Promise.all([folder ? gitState(folder) : deps.gitThere?.(project) ?? null, sync(project.id)]);
       synced = done;
       of = { commit: git?.commit ?? null, uncommitted_files: git?.uncommittedFiles ?? null };
     }
     lastUsed.set(target, now());
     return {
-      ok: synced.ok, target_studio_id: target, project: project.name, ...of,
+      ok: synced.ok, target_studio_id: target, project: project.name, ...codeOn(project.host, callCtx.files?.device, router.hub(), folderOfProject(project.projectPath)), ...of,
       seconds: Math.round((now() - started) / SECOND * TENTHS) / TENTHS,
       ...(synced.ok ? { rojo_sync: syncedView(synced) } : { error: synced.error ?? 'unknown', ...(synced.skipped ? { skipped: true } : {}), ...(synced.refused ? { refused: true } : {}) }),
     };
@@ -2223,7 +2230,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   return {
     /** Whether a copy still to be made starts from a place file in this folder. @param {string} folder */
     readsFrom: (folder) => [...tickets.values()].some((t) => t.state !== 'done' && !t.launched && isInside(folder, path.resolve(String(t.args.place_file ?? '')))),
-    open, openForAgent, carryOnTickets, stopTickets, saveFirst, build, testCopyOf, syncCopy, closeCopy,
+    open, openForAgent, withProject, carryOnTickets, stopTickets, saveFirst, build, testCopyOf, syncCopy, closeCopy,
     /** How long a machine's last test copies took from being made to their window connecting, newest first; connected: false: it had not after that long. @param {string} machine */
     recentOpenings: (machine) => (openings.get(machine) ?? []).map((o) => ({ ...o })),
     whileReopening, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, comingCount, launchingFor, byTarget, openCount, downloadPlace: download,

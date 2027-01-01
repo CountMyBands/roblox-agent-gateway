@@ -4,7 +4,8 @@
 //
 //   before a call   paths of an agent on a paired PC (DEVICES_FILES_ARGUMENTS) are fetched from its app (files.*, over the
 //                   device link) into <data>/from-machines, and the tool works on that copy, as on any file of the hub
-//   during a call   insert_instance, search_place_file and save_image read and write on the caller's PC through callCtx.files
+//   during a call   insert_instance, search_place_file and save_image read and write on the caller's PC through callCtx.files;
+//                   run_playtest and rojo_project ask it whose folder one is (where), and use it there
 //   after a call    what the gateway saved for it (callAtWork.js made()) is sent to the results folder of the caller's app, and the
 //                   answer names it there; a copy goes once nothing needs it
 //
@@ -24,7 +25,7 @@ import { IMAGES_FOLDER, RECORDINGS_FOLDER } from '../constants/capture.js';
 import { BLENDER_FILES_MAX_COUNT, BLENDER_FILES_MAX_COUNT_TEXT, BLENDER_FILES_MAX_MB, BLENDER_FILES_MAX_MB_TEXT, BLENDER_RESULTS_FOLDER } from '../constants/blender.js';
 import {
   DEVICES_FILES_APP_TOO_OLD_TEXT, DEVICES_FILES_ARGUMENTS, DEVICES_FILES_COPIES_FOLDER, DEVICES_FILES_HUB_DATA_TEXT, DEVICES_FILES_LEFT_ON_HUB_TEXT,
-  DEVICES_FILES_NETWORK_TEXT, DEVICES_FILES_OTHER_PC_TEXT, DEVICES_FILES_PROJECTS_ON_HUB_TEXT, DEVICES_FILES_SWEEP_MS,
+  DEVICES_FILES_NETWORK_TEXT, DEVICES_FILES_OTHER_PC_TEXT, DEVICES_FILES_SWEEP_MS,
   DEVICES_FILES_WHOSE_TEXT, DEVICES_LINK_CHUNK_BYTES,
 } from '../constants/devices.js';
 import { PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR } from '../constants/playtests.js';
@@ -220,7 +221,7 @@ export function createCallerFiles({ rules, activity, router, devices, dataDir, i
     /** What one call may bring over, as the tool's own limits are. */
     function room() {
       const blender = tool.endsWith('_blender');
-      const maxFiles = blender ? BLENDER_FILES_MAX_COUNT : uploads.maxFiles;
+      const maxFiles = blender ? BLENDER_FILES_MAX_COUNT : uploads.extensionsOf(tool) ? uploads.maxFiles : Infinity;
       let files = 0;
       let bytes = 0;
       return (/** @type {number} */ size) => {
@@ -265,24 +266,19 @@ export function createCallerFiles({ rules, activity, router, devices, dataDir, i
       }
       return to;
     }
+    /** A copy on the hub of a folder on the caller's PC that a tool's own work asks for. @param {string} at @returns {Promise<string>} */
+    const copy = (at) => fetch(at, room());
 
     /**
      * A call's arguments as the tools on the hub take them (DEVICES_FILES_ARGUMENTS).
      * @param {Record<string, *>} given @returns {Promise<Record<string, *>>}
      */
     async function prepare(given) {
-      const spec = /** @type {Record<string, {copied?: string[], projects?: string[]}>} */ (DEVICES_FILES_ARGUMENTS)[tool];
+      const spec = /** @type {Record<string, {copied: string[]}>} */ (DEVICES_FILES_ARGUMENTS)[tool];
       if (!spec) return given;
       const args = structuredClone(given);
       const take = room();
-      for (const p of spec.projects ?? []) {
-        await eachPath(args, p, async (v) => {
-          const at = device && !MACHINE_BEFORE.test(v.trim()) ? { machine: device, path: v } : where(v);
-          if (at.machine) throw new FileProblem(fill(DEVICES_FILES_PROJECTS_ON_HUB_TEXT, { argument: p, path: at.path, machine: at.machine }));
-          return at.path;
-        });
-      }
-      for (const p of spec.copied ?? []) await eachPath(args, p, async (v) => { const at = where(v); return at.machine ? fetch(at.path, take) : at.path; });
+      for (const p of spec.copied) await eachPath(args, p, async (v) => { const at = where(v); return at.machine ? fetch(at.path, take) : at.path; });
       return args;
     }
 
@@ -395,7 +391,7 @@ export function createCallerFiles({ rules, activity, router, devices, dataDir, i
 
     return {
       /** The paired PC the agent runs on, or null on the hub. */
-      device, can, where, stat, ask, prepare, write, give, deliver,
+      device, can, where, stat, ask, copy, prepare, write, give, deliver,
       /** A whole file, for one the tool has a size limit for. @param {string} at @param {{size: number, modifiedAt: number}} s */
       async bytes(at, s) { const all = []; for await (const b of pieces(at, s)) all.push(b); return Buffer.concat(all); },
       /** Runs the call's work, so made() knows whom it is for. @template T @param {() => Promise<T>} work @returns {Promise<T>} */

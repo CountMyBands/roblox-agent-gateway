@@ -757,9 +757,19 @@ export function createFeature(ctx) {
     }
     return null;
   }
-  /** A model file as insert_instance reads it (its allowed folders, its size), a refusal as an error. @param {string} file */
-  const readModelFile = (file) => {
-    try { return readInsertFile(file, { rules, activity }); } catch (e) { if (e instanceof RuleRefusal) return { error: e.message }; throw e; }
+  /**
+   * A model file as insert_instance reads it (its allowed folders, its size), a refusal as an error.
+   * @param {string} file @param {boolean} [inside] for a copy of a file on a paired PC: whether it is in an allowed folder there
+   */
+  const readModelFile = (file, inside) => {
+    try {
+      if (inside === undefined) return readInsertFile(file, { rules, activity });
+      const ok = readInsertFile(file, { rules, activity, from: { path: file, kind: 'file', size: fs.statSync(file).size, modifiedAt: 0, inside } });
+      if ('error' in ok) return ok;
+      const bytes = fs.readFileSync(file);
+      checkModelBytes(bytes, file, (init) => { throw new RuleRefusal(activity.decide(init)); });
+      return { ...ok, bytes };
+    } catch (e) { if (e instanceof RuleRefusal) return { error: e.message }; throw e; }
   };
 
   /** @param {Record<string, *>} args @param {{files?: CallFiles}} [callCtx] @returns {Promise<ToolResult>} */

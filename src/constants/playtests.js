@@ -1882,14 +1882,14 @@ export const PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT = "idempotency_key '{key}'
 export const PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT = 'This run could not be saved on the hub ({why}). Its idempotency_key returns it only until the gateway restarts: after a restart, the same call starts another run.';
 
 /**
- * What run_playtest says of a project whose files are on another machine; {project} and {host}. On its own it is
- * refused with this; with project 'all' the answer lists it (hosted_elsewhere) and tests the rest.
+ * What run_playtest says of a project project 'all' left out as its files are on another machine (hosted_elsewhere); {project},
+ * {host} and {id}.
  *
- * Why: tests, overrides and git are read from the hub's disk, and a machine's app answers a project file, not the tests
- *   beside it. A folder of the same path on the hub is another checkout, or another game, and is never tested for it.
- * Applies to: run_playtest, open_test_copy's harness option
+ * Why: 'all' is every project on the PC the agent runs on. The same game on two PCs is two projects, and testing both in one call
+ *   would double every run nobody asked for.
+ * Applies to: run_playtest
  */
-export const PLAYTESTS_SCRIPTED_HOSTED_ELSEWHERE_TEXT = "{project} was not tested: its files are on '{host}', and run_playtest reads tests only from the hub's own disk. Run a project of that repo hosted on the hub (rojo_projects lists them), ask the user to add one, or report it as untested.";
+export const PLAYTESTS_SCRIPTED_HOSTED_ELSEWHERE_TEXT = "{project} was not tested: its files are on '{host}', and 'all' tests the projects of the PC you run on. To test it, name it: '{id}'.";
 
 /**
  * File in the data folder that keeps the recent runs (PLAYTESTS_SCRIPTED_RECENT_RUNS) and their answers.
@@ -2240,6 +2240,13 @@ export const PLAYTESTS_SCRIPTED_PLACE_FILE_KIND_TEXT = 'nothing was tested: {fil
 export const PLAYTESTS_SCRIPTED_PLACE_FILE_GONE_TEXT = 'nothing was tested: there is no place file at {file} on the hub';
 /** Applies to: run_playtest. A place file that is saved again and again while the run copies it. */
 export const PLAYTESTS_SCRIPTED_PLACE_FILE_UNSETTLED_TEXT = 'nothing was tested: {file} kept changing for {seconds} s while it was copied. Run again once it is saved';
+/**
+ * Why a run of a project on another PC has no place file, though the project names one. {project}; {host}: its PC.
+ *
+ * Why: the app there hands over the project's folder and its linked repos only, and the published place would be another one.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_PLACE_FILE_THERE_TEXT = "nothing was tested: {project} on '{host}' names a place file of its own, which only place_file brings over. An agent on '{host}' can give it as place_file";
 /** The folder in a run's frozen code that holds its place file. Applies to: run_playtest */
 export const PLAYTESTS_SCRIPTED_PLACE_FILE_SUBDIR = 'place';
 

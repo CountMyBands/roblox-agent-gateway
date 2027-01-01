@@ -85,6 +85,7 @@ test("an agent on another PC: the run takes its file, is judged by the name it g
   assert.equal(again.value.run ?? again.shown.run, value.run ?? shown.run);
   assert.equal(opened.length, 1);
 
+  fs.writeFileSync(g.repo.projectPath, JSON.stringify({ servePlaceIds: [42] }));
   const wrong = await s.run({ project: 'Game', place_file: brought('/Users/kim/places/placeId 123.rbxl').file, place_as: '/Users/kim/core.rbxl' });
   assert.equal(wrong.shown.verdict, 'refused');
   assert.match(wrong.shown.error, /placeId 123\.rbxl looks like place 123/);
@@ -97,7 +98,7 @@ test('a place file brought from another PC stays until its run has frozen it, al
   // The folder has a link to nothing: the run answers, and waits for a quiet moment.
   const gone = path.join(g.top, 'elsewhere');
   fs.mkdirSync(gone);
-  fs.symlinkSync(gone, path.join(g.root, 'src', 'Linked'), process.platform === 'win32' ? 'junction' : 'dir');
+  fs.symlinkSync(gone, path.join(g.repo.server, 'Suites', 'Extra'), process.platform === 'win32' ? 'junction' : 'dir');
   fs.rmdirSync(gone);
   const until = async (cond) => { const by = Date.now() + 60_000; while (!cond()) { if (Date.now() > by) throw new Error(`still waiting: ${cond}`); await new Promise((r) => setTimeout(r, 5)); } };
   const full = { machines: () => ['agent'], others: () => 99 };
