@@ -181,16 +181,17 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
 
     const dest = typeof args.destination === 'string' ? args.destination.trim() : '';
     if (!dest || !path.isAbsolute(dest)) return json({ ok: false, fault: 'yours', error: 'destination must be an absolute path on the hub PC, ending in .png or .jpg.' }, true);
-    const destination = path.resolve(dest);
+    let destination = path.resolve(dest);
     const ext = path.extname(destination).toLowerCase();
     const wanted = IMAGES_SAVE_IMAGE_EXTENSIONS.includes(ext) ? /** @type {Record<string, string>} */ (FORMAT_OF_EXT)[ext] : undefined;
     if (!wanted) {
       refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_EXTENSIONS', action: 'refuse', summary: `Refused save_image: ${destination} is not an image file name`, agentText: `destination must end in ${IMAGES_SAVE_IMAGE_EXTENSIONS.join(', ')}.`, detail: { destination } });
     }
     const format = formatOf(source);
-    if (format && format !== wanted) {
-      refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_EXTENSIONS', action: 'refuse', summary: `Refused save_image: ${destination} does not match the image's format`, agentText: `the image is a ${format === 'png' ? 'PNG' : 'JPEG'}; name the destination ${format === 'png' ? '.png' : '.jpg'}.`, detail: { destination, format } });
-    }
+    // The name's ending follows the picture: a JPEG asked for as .png is written as .jpg, and the answer says so.
+    const renamed = Boolean(format && format !== wanted);
+    if (renamed) destination = `${destination.slice(0, -ext.length)}${format === 'png' ? '.png' : '.jpg'}`;
+    const note = renamed ? { note: `The image is a ${format === 'png' ? 'PNG' : 'JPEG'}, so the file ends in ${path.extname(destination)}.` } : {};
     // With folders listed (capture.saveImage.allowedFolders): only inside one of them or the image folder, on the real path.
     const allowed = folders();
     const real = realTarget(destination);
@@ -202,7 +203,7 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
     if (!inside && allowed) {
       refuse({ rule: 'capture.saveImage.allowedFolders', action: 'refuse', summary: `Refused save_image: ${destination} is outside the folders it may write into`, detail: { path: destination, folders: allowed.join(', ') } });
     }
-    if (destination === source) return json({ ok: true, path: destination, source, bytes: stat.size });
+    if (destination === source) return json({ ok: true, path: destination, source, bytes: stat.size, ...note });
     if (IMAGES_SAVE_IMAGE_OVERWRITE_NEEDS_FLAG && fs.existsSync(destination) && args.overwrite !== true) {
       refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_OVERWRITE_NEEDS_FLAG', action: 'refuse', summary: `Refused save_image: ${destination} already exists`, detail: { destination } });
     }
@@ -214,7 +215,7 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
     } catch (e) {
       return json({ ok: false, error: `could not write ${destination}: ${errorText(e)}` }, true);
     }
-    return json({ ok: true, path: destination, source, bytes: stat.size });
+    return json({ ok: true, path: destination, source, bytes: stat.size, ...note });
   }
 
   return { dir, save, saveImage, prune, folders, recent: () => [...recent] };

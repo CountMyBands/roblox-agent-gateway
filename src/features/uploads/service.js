@@ -2408,7 +2408,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       type: 'object',
       properties: {
         request_id: { type: 'integer', description: "From the upload tool's result." },
-        reason: { type: 'string', description: "Why you are withdrawing it, shown to the user in History, e.g. 'User rejected this artwork; a new version follows'." },
+        reason: { type: 'string', description: "Why you are withdrawing it, shown to the user in Activity, e.g. 'User rejected this artwork; a new version follows'." },
         model: { type: 'string', description: "Your official model name, e.g. 'Claude Opus 5'; recorded as who cancelled it." },
       },
       required: ['request_id', 'reason'],

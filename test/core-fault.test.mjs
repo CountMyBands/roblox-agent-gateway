@@ -39,7 +39,7 @@ test('a refusal is the named reason, else the user for a setting, a wrong machin
 });
 
 test("a refusal's reason says who can act: a wrong file name the caller, a signed-out Studio the user, a full machine the gateway", () => {
-  assert.equal(refusalFault({ constant: 'capture.IMAGES_SAVE_IMAGE_EXTENSIONS' }, 'the image is a JPEG; name the destination .jpg.'), 'yours');
+  assert.equal(refusalFault({ constant: 'capture.IMAGES_SAVE_IMAGE_EXTENSIONS' }, 'destination must end in .png, .jpg, .jpeg.'), 'yours');
   assert.equal(refusalFault({ constant: 'signIn.SIGN_IN_REFUSE_LAUNCHES' }, 'Studio on agent is signed out.'), 'user');
   assert.equal(refusalFault({ rule: 'testCopies.maxPerMachine' }, ''), 'gateway');
   assert.equal(refusalFault({ rule: 'machines.mode' }, ''), 'user', 'the mode itself is the user\'s');

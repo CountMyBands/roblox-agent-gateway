@@ -28,7 +28,7 @@ import { faultFromText, faultOf, markFault, refusalFault } from './fault.js';
 import { DATA_HISTORY_ERROR_CHARS } from '../constants/data.js';
 import {
   GATEWAY_MODE, GATEWAY_READ_ONLY_TOOLS, TOOLS_HIDE_ONLY_WHEN_OFF_EVERYWHERE, TOOLS_INTENT_REQUIRED_TEXT, TOOLS_SHADOWED, TOOLS_INTENT_OPTIONAL_FOR, TOOLS_LEGACY_HIDDEN, TOOLS_LIST_OFFLINE_MACHINES,
-  TOOLS_LIST_STUDIOS_REPLACE_SCHEMA, TOOLS_LIST_STUDIOS_REPLACE_SCHEMA_TEXT, TOOLS_MACHINE_ARGUMENT, TOOLS_REQUIRE_TARGET_STUDIO_ID, TOOLS_REQUIRE_TARGET_STUDIO_ID_TEXT,
+  TOOLS_ANY_STUDIO, TOOLS_LIST_STUDIOS_REPLACE_SCHEMA, TOOLS_LIST_STUDIOS_REPLACE_SCHEMA_TEXT, TOOLS_MACHINE_ARGUMENT, TOOLS_REQUIRE_TARGET_STUDIO_ID, TOOLS_REQUIRE_TARGET_STUDIO_ID_TEXT,
   TOOLS_SCHEMA_SOURCE, TOOLS_SKILLS_GET_DESCRIPTION, TOOLS_SKILLS_LIST_DESCRIPTION, TOOLS_SKILLS_LOAD_ON_DEMAND, TOOLS_SCREEN_CAPTURE_DESCRIPTION_SUFFIX, TOOLS_VIDEO_CAPTURE_DESCRIPTION_SUFFIX,
 } from '../constants/tools.js';
 import {
@@ -43,10 +43,12 @@ import {
   APP_UPDATE_DRAIN_WAIT_MAX_MS, APP_UPDATE_HELD_CALL_SEEN_MS, APP_UPDATE_HELD_CALL_STATE_TEXT, APP_UPDATE_LISTS_HELD_CALLS, APP_UPDATE_WAIT_MAX_MS,
 } from '../constants/app.js';
 
+/** What Studio's MCP server answers for a window it no longer has. */
+const STUDIO_SAYS_GONE = /No Roblox Studio instances are connected|requested `studio_id` is not connected/;
 /** HH:MMZ of a time (ISO string or ms), as the update refusal names it. @param {string|number} t */
 const clock = (t) => `${new Date(t).toISOString().slice(11, 16)}Z`; // not-a-rule: the time part of an ISO string
 import {
-  AGENT_TEXT_INSTRUCTIONS_NO_MACHINES, AGENT_TEXT_MACHINE_RENAMED, AGENT_TEXT_REFUSALS_CALL_FAILED, AGENT_TEXT_REFUSALS_CALL_TIMED_OUT, AGENT_TEXT_REFUSALS_INVALID_TARGET, AGENT_TEXT_REFUSALS_LINK_BROKE,
+  AGENT_TEXT_INSTRUCTIONS_NO_MACHINES, AGENT_TEXT_MACHINE_RENAMED, AGENT_TEXT_REFUSALS_CALL_FAILED, AGENT_TEXT_REFUSALS_CALL_TIMED_OUT, AGENT_TEXT_REFUSALS_INVALID_TARGET, AGENT_TEXT_REFUSALS_LINK_BROKE, AGENT_TEXT_REFUSALS_NO_SUCH_TOOL,
   AGENT_TEXT_REFUSALS_TOOL_DISABLED, AGENT_TEXT_REFUSALS_TOOL_DISABLED_ON_MACHINE, AGENT_TEXT_REFUSALS_TOOL_NOT_ON_MACHINE,
   AGENT_TEXT_REFUSALS_TRANSITION_TIMED_OUT,
 } from '../constants/agentText.js';
@@ -439,6 +441,10 @@ export class Router {
     const fullId = String(raw ?? '').trim();
     const colon = fullId.indexOf(':');
     if (colon <= 0 || !fullId.slice(colon + 1)) {
+      const offering = this.enabled().filter((b) => b.tools.length);
+      if (offering.length && !offering.some((b) => b.tools.some((x) => x.name === tool))) {
+        this.#refuse({ constant: 'agentText.AGENT_TEXT_REFUSALS_NO_SUCH_TOOL', summary: `Refused '${tool}': there is no such tool`, agentText: AGENT_TEXT_REFUSALS_NO_SUCH_TOOL, detail: { tool } });
+      }
       this.#refuse({
         constant: 'tools.TOOLS_REQUIRE_TARGET_STUDIO_ID', summary: `Refused '${tool}': no usable target_studio_id`,
         agentText: AGENT_TEXT_REFUSALS_INVALID_TARGET,
@@ -589,7 +595,8 @@ export class Router {
           if (Array.isArray(schema.required)) schema.required = schema.required.filter((/** @type {string} */ x) => x !== 'studio_id');
         }
         schema.properties.target_studio_id = { type: 'string', description };
-        schema.required = [...new Set([...(Array.isArray(schema.required) ? schema.required : []), 'target_studio_id'])];
+        const required = Array.isArray(schema.required) ? schema.required.filter((/** @type {string} */ x) => x !== 'target_studio_id') : [];
+        schema.required = TOOLS_ANY_STUDIO.includes(name) ? required : [...required, 'target_studio_id'];
         tool.inputSchema = schema;
       }
     }
@@ -762,12 +769,25 @@ export class Router {
       return feature.handler(args, { ...callCtx, forward: (n, a, o) => this.forward(n, a, o) });
     }
     if (name === LIST_TOOL) return this.listStudiosTool(args);
+    if (TOOLS_ANY_STUDIO.includes(name) && !machine) args = { ...args, target_studio_id: await this.#anyStudio(name, args.target_studio_id) };
     const send = () => this.#forward(name, args, { capture: true });
     // PLAYTESTS_AGENT_TESTS_TAKE_TURN: the gateway's own Luau goes through forward() and never waits here.
     if (name === LUAU_TOOL && machine && studio && this.hooks.agentLuau) {
       return this.hooks.agentLuau({ fullId: studio.trim(), machine, code: args.code, ...(callCtx.signal ? { signal: callCtx.signal } : {}) }, send);
     }
     return send();
+  }
+
+  /**
+   * An open Studio for a tool that any of them answers alike (TOOLS_ANY_STUDIO): on the machine named, if one was, else the
+   * hub's last. What was given when there is none. @param {string} tool @param {*} given @returns {Promise<*>}
+   */
+  async #anyStudio(tool, given) {
+    const order = (/** @type {string} */ m) => (m === String(given ?? '').trim() ? 0 : m === this.hub() ? 2 : 1); // not-a-rule: an order
+    const { studios } = await this.listStudios();
+    const able = studios.map((s) => ({ id: s.target_studio_id, machine: this.#machineOf(s.target_studio_id) ?? '' }))
+      .filter((s) => this.backends.get(s.machine)?.tools.some((x) => x.name === tool) && !this.#offOn(s.machine).has(tool));
+    return able.sort((a, b) => order(a.machine) - order(b.machine))[0]?.id ?? given;
   }
 
   /**
@@ -860,7 +880,8 @@ export class Router {
         this.#noteFailed(machine, fullId, name, textOf(result));
         // HEALTH_LIST_FROM_MAP: a call to a window no longer open says which one replaced it, or what is open there now.
         const gone = await this.#targetGone(fullId);
-        if (gone) result.content = [...(result.content ?? []), { type: 'text', text: gone.text }];
+        // Studio's own words for it ("No Roblox Studio instances are connected. Ask the user to confirm…") are wrong here, so they go.
+        if (gone) result.content = [...(result.content ?? []).filter((c) => !STUDIO_SAYS_GONE.test(c.text ?? '')), { type: 'text', text: gone.text }];
         // TOOLS_FAULT_PATTERNS: Studio's own error answer is the caller's (its code, its arguments) unless it says Studio's.
         const said = faultFromText(textOf(result));
         markFault(result, gone ? 'yours' : said === 'roblox' || said === 'user' ? said : 'yours');

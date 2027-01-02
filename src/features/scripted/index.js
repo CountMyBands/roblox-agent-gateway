@@ -91,7 +91,7 @@ import { causeOf } from '../launch/copyStreaks.js';
 import { createNetwork, parseNetwork } from './network.js';
 import { pickedText, playtestOrder } from '../../core/playtestPick.js';
 import { agentPlay } from '../playtests/agentPlay.js';
-import { inUseText, purposeFrom } from '../../core/testCopy.js';
+import { inBrackets, inUseText, purposeFrom } from '../../core/testCopy.js';
 import playtestRules from '../../rules/catalog/playtests.js';
 import { parseStopResult } from '../images/recordings.js';
 import { sleep as realSleep } from '../../core/sleep.js';
@@ -175,6 +175,7 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {RunGame[]} games
  * @property {{markdown: string, json: string}|null} report
  * @property {{key: string, old?: *, new: *}[]} [overrides]  run_playtest overrides, set in its copies only (old once a copy applied them)
+ * @property {string} [overridesModule]  the settings module those overrides change, for a next run that names none
  * @property {{incomingReplicationLag: number}} [network]  run_playtest network: the delay its copies played under
  *
  * @typedef {object} Group  one copy's share of a running run, as result_of shows it
@@ -837,7 +838,7 @@ export function createFeature(ctx) {
   const slotsText = () => machinesNow().map((m) => {
     const of = m.cap ?? m.slots;
     const used = busyOn(m.id) + (m.others ?? 0);
-    return `${m.id ? `${m.id} ` : ''}${used} of ${of} in use${used ? ` (${inUseText({ ...heldOn(m.id, (m.others ?? 0) - (m.blender ?? 0)), blender: m.blender })})` : ''}`;
+    return `${m.id ? `${m.id} ` : ''}${used} of ${of} in use${used ? inBrackets(inUseText({ ...heldOn(m.id, (m.others ?? 0) - (m.blender ?? 0)), blender: m.blender })) : ''}`;
   }).join(', ');
   /**
    * What holds a machine's slots: open copies (run_playtest's and others'), copies still starting,
@@ -1906,15 +1907,16 @@ export function createFeature(ctx) {
   /**
    * Stops the clip a Studio is recording in its Play client and reads where it went. Through the router, so the
    * recordings hook copies the clip to <data>/recordings/<id>/ on the hub as it does for video_capture.
-   * @param {string} studio @returns {Promise<{clip: string, clipWarning?: string}>}
+   * @param {string} studio @returns {Promise<{clip?: string, clipWarning?: string, clipError?: string}>}
    */
   async function stopClip(studio) {
     const stopped = await call('video_capture', { target_studio_id: studio, is_start: false, datamodel_type: 'Client' });
     const parsed = stopped.isError ? null : parseStopResult(stopped.result);
     const video = typeof parsed?.artifacts?.video === 'string' ? parsed.artifacts.video : null;
-    const clip = video || stopped.text.slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS);
-    if (video && !parsed?.machine_artifacts) return { clip, clipWarning: `the clip was not copied to the hub; it is on '${machineOf(studio)}' at ${video}, and Studio clears that folder later` };
-    if (video && parsed?.machine_artifacts?.video === video) return { clip, clipWarning: `the clip stayed on '${machineOf(studio)}': ${(parsed.gateway_warnings ?? []).join(' ').slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}` };
+    if (!video) return { clipError: `Studio gave no clip: ${stopped.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}` };
+    const clip = video;
+    if (!parsed?.machine_artifacts) return { clip, clipWarning: `the clip was not copied to the hub; it is on '${machineOf(studio)}' at ${video}, and Studio clears that folder later` };
+    if (parsed.machine_artifacts.video === video) return { clip, clipWarning: `the clip stayed on '${machineOf(studio)}': ${(parsed.gateway_warnings ?? []).join(' ').slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}` };
     return { clip };
   }
 
@@ -2006,7 +2008,7 @@ export function createFeature(ctx) {
     let neverJoined = null;
     /** @type {string|null} whose fault it is that the copy's last answer was no report (callFault) */
     let unread = null;
-    /** @type {{studio: string|null, error?: string, clip?: string, clipWarning?: string}|null} the clip of the test's first player */
+    /** @type {{studio: string|null, error?: string, clip?: string, clipWarning?: string, clipError?: string}|null} the clip of the test's first player */
     let filming = null;
     /** Whether its machine got the test's server and every player up (playtests.takeOutFailingMachines). @param {boolean} ok @param {string} [why] */
     const broughtUp = (ok, why = '') => {
@@ -2100,7 +2102,7 @@ export function createFeature(ctx) {
     }
     const metered = metering ? await metering : null;
     /** What the clip of the test's first player gave (a clip asked for that never started says why). */
-    const film = !clip ? {} : filming?.clip ? { clip: filming.clip, ...(filming.clipWarning ? { clipWarning: filming.clipWarning } : {}) } : { clipError: filming?.error ?? 'the test ended before its first player could be recorded' };
+    const film = !clip ? {} : filming?.clip ? { clip: filming.clip, ...(filming.clipWarning ? { clipWarning: filming.clipWarning } : {}) } : { clipError: filming?.error ?? filming?.clipError ?? 'the test ended before its first player could be recorded' };
     const wireLines = metered ? [...metered.lines, ...(metered.note ? [`${session.join(', ')}: ${metered.note}`] : [])] : [];
     if (neverJoined) return { report: { Ok: false, Cases: [notRunCase('(harness)', '(join)', neverJoined, 'roblox', { Side: 'Server', Clients: clients })] }, errors: [], wire: wireLines, notes: [], ...film };
     /** @type {Record<string, *>|null} */
@@ -2754,6 +2756,7 @@ export function createFeature(ctx) {
       return {
         ...r,
         ...(c.r.unitReport ? { unitReport: c.r.unitReport } : {}),
+        ...(c.r.clip && !r.clip ? { clip: c.r.clip } : {}),
         ...(c.partial || r.suiteReport ? { suiteReport: mergeReports([c.partial, r.suiteReport].filter(Boolean)) } : {}),
         ...(errors.length ? { errors: errors.slice(-PLAYTESTS_SCRIPTED_MAX_ERRORS) } : {}),
         notes: [...(c.r.notes ?? []), ...(r.notes ?? []), ...(again ? [fill(c.text, { suites: what, to: r.target_studio_id ? machineOf(r.target_studio_id) : '?', from: c.from, why: c.why })] : [])],
@@ -2790,7 +2793,7 @@ export function createFeature(ctx) {
      */
     const carry = (broken, partial, r, text) => {
       carried = { from: broken.machine, why: broken.why, suites: broken.suites, units: broken.units, partial: carried ? mergeReports([carried.partial, partial].filter(Boolean)) : partial, r: carried ? merged(r, false) : r, text };
-      share = { ...share, unit: broken.units, suites: broken.suites, sessions: share.sessions.map((/** @type {string[]} */ x) => x.filter((name) => broken.suites.includes(name))).filter((/** @type {string[]} */ x) => x.length), clip: false };
+      share = { ...share, unit: broken.units, suites: broken.suites, sessions: share.sessions.map((/** @type {string[]} */ x) => x.filter((name) => broken.suites.includes(name))).filter((/** @type {string[]} */ x) => x.length), clip: share.clip && !r.clip };
     };
     for (let tries = 0; ; ) {
       const { machineFault, playCrash, copyLost, delivery, partial, notUp, notUpOn, notUpAt, landed, wrapped, held, copyTaken, ...r } = await runInCopy(project, tests, label, callCtx, { ...share, again: back || tries + crashes + losses + deliveries > 0, avoid });
@@ -2831,9 +2834,7 @@ export function createFeature(ctx) {
         });
         // What the copy answered while it held the run's code stands.
         if (partial || r.unitReport) {
-          const { clip } = share;
           carry(delivery, partial, r, PLAYTESTS_SCRIPTED_DELIVERY_TEXT);
-          share = { ...share, clip: clip && !r.clip };
         }
         continue;
       }
@@ -3225,7 +3226,7 @@ export function createFeature(ctx) {
       ...(runs.some((r) => r.account_warning) ? { account_warning: runs.filter((r) => r.account_warning).map((r) => r.account_warning).join('; ') } : {}),
       // TEST_COPIES_STALE_SOURCE_TEXT: a copy built while the project's sync was down: its results may test old code.
       ...(runs.some((r) => r.stale_source) ? { stale_source: true } : {}),
-      ...(runs.some((r) => r.overrides) ? { overrides: /** @type {*} */ (runs.find((r) => r.overrides)).overrides } : {}),
+      ...(runs.some((r) => r.overrides) ? { overrides: /** @type {*} */ (runs.find((r) => r.overrides)).overrides, ...(args.overridePlan ? { overrides_module: args.overridePlan.module } : {}) } : {}),
       // run_playtest network: the delay, and per copy where it played and what its machine's Studio settings held after.
       ...(args.networkLag ? { network: { incomingReplicationLag: args.networkLag } } : {}),
       ...(runs.some((r) => r.audio_warning) ? { audio_warning: /** @type {*} */ (runs.find((r) => r.audio_warning)).audio_warning } : {}),
@@ -3343,6 +3344,13 @@ export function createFeature(ctx) {
   let saveAgain = false;
   /** Why the runs' last write did not reach the disk; null: it did. @type {string|null} */
   let unsavedWhy = null;
+  /** Each kept answer as JSON, made once: an ended run's answer stays as it is. @type {WeakMap<object, string>} */
+  const answersAsJson = new WeakMap();
+  const answerJson = (/** @type {*} */ value) => {
+    const json = answersAsJson.get(value) ?? JSON.stringify(value);
+    answersAsJson.set(value, json);
+    return json;
+  };
   const saveRuns = () => {
     if (!runsFile || runsLoadError) return Promise.resolve();
     if (saving) { saveAgain = true; return saving; }
@@ -3350,12 +3358,12 @@ export function createFeature(ctx) {
       do {
         saveAgain = false;
         try {
-          const kept = Object.fromEntries(recent.filter((r) => answers.has(r.id)).map((r) => [r.id, answers.get(r.id)]));
+          const kept = recent.filter((r) => answers.has(r.id)).map((r) => `${JSON.stringify(r.id)}:${answerJson(answers.get(r.id))}`).join(',');
           const waiting = Object.fromEntries(recent.filter((r) => r.state === 'running' && !r.copies.length && asked.has(r.id)).map((r) => {
             const entry = live.get(r.id);
             return [r.id, { ...asked.get(r.id), ...(entry ? { heldSince: entry.heldSince, heldMs: entry.heldMs } : {}) }];
           }));
-          const text = `${JSON.stringify({ runs: recent, answers: kept, waiting })}\n`;
+          const text = `{"runs":${JSON.stringify(recent)},"answers":{${kept}},"waiting":${JSON.stringify(waiting)}}\n`;
           await fs.promises.mkdir(path.dirname(runsFile), { recursive: true });
           await fs.promises.writeFile(`${runsFile}.tmp`, text, 'utf8');
           await fs.promises.rename(`${runsFile}.tmp`, runsFile);
@@ -3838,7 +3846,11 @@ export function createFeature(ctx) {
       if (its && !game && playsAs.place != null) return refusedAnswer(fill(PLAYTESTS_SCRIPTED_PLACE_NEEDS_FILE_TEXT, { file: PLAYTESTS_SCRIPTED_GAME_FILE }));
     }
     // overrides (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY): checked and found now, so a bad one answers before any copy opens.
-    if (game && args.overrides != null && args.overrides_module == null) args = { ...args, overrides_module: game.settings };
+    // No module named: the game file's settings, else the one this project's newest tested run with overrides named.
+    if (args.overrides != null && args.overrides_module == null && projects.length === 1) {
+      const module = game?.settings ?? runsOf(projects[0].id).filter((r) => r.overridesModule && (r.state === 'passed' || r.state === 'failed')).sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0]?.overridesModule;
+      if (module) args = { ...args, overrides_module: module };
+    }
     const asked = parseOverrides(args.overrides, args.overrides_module);
     if (asked && 'error' in asked) return refusedAnswer(asked.error);
     if (asked) {
@@ -3919,7 +3931,7 @@ export function createFeature(ctx) {
       id: `run_${randomId()}`, label: projects.length === 1 ? fill(PLAYTESTS_SCRIPTED_RUN_LABEL, { project: projects[0].name }) : fill(PLAYTESTS_SCRIPTED_RUN_LABEL, { project: 'all' }),
       project: projects.length === 1 ? projects[0].name : 'all', ...(projects.length === 1 ? { projectId: projects[0].id } : {}), state: 'running', startedAt: new Date(startedAt).toISOString(), finishedAt: null, seconds: null,
       intent: callCtx.intent ?? null, copies: [], games: [], report: null,
-      ...(args.overridePlan ? { overrides: args.overridePlan.overrides.map((/** @type {*} */ o) => ({ key: o.key, new: o.value })) } : {}),
+      ...(args.overridePlan ? { overrides: args.overridePlan.overrides.map((/** @type {*} */ o) => ({ key: o.key, new: o.value })), overridesModule: args.overridePlan.module } : {}),
       ...(args.networkLag ? { network: { incomingReplicationLag: args.networkLag } } : {}),
       ...(idem ? { idempotencyKey: idem.key, argsDigest: idem.digest } : {}),
     };
@@ -4082,7 +4094,7 @@ export function createFeature(ctx) {
         async: { type: 'boolean', description: 'Default true. false: wait for the whole run in this call.' },
         overrides: { type: 'object', description: 'This run only: settings to change in its own copies before Units and Play, as dotted keys into the table overrides_module returns, e.g. {"Body.Machine": true}. Values: JSON, no null. A key that does not resolve fails the run before Play. Nothing on disk or in other runs changes.', additionalProperties: true },
         place: { description: `This run only: the place whose settings row every suite asked plays with, as a place id, or '${PLAYTESTS_SCRIPTED_PLACE_UNSET}' to leave the place unset. Needs the game's ${PLAYTESTS_SCRIPTED_GAME_FILE}. Default: the project's own place, and a suite's own '-- place = N' line before that (a named suite whose place another project of the repo serves is refused: run_in says where to run it); place_row in the answer names the row played.`, anyOf: [{ type: 'integer', minimum: 1 }, { type: 'string' }] },
-        overrides_module: { type: 'string', description: 'Not needed when the game has a playtest file and the keys are its settings. The settings ModuleScript overrides change, or a Folder of them (each key starting with its child module): a repo path (src/Common/Shared/Settings) or a DataModel path (ReplicatedStorage.Common.Shared.Settings).' },
+        overrides_module: { type: 'string', description: "Not needed when the game has a playtest file and the keys are its settings, or when the project's last tested run with overrides used the same one (the answer says which). " + 'The settings ModuleScript overrides change, or a Folder of them (each key starting with its child module): a repo path (src/Common/Shared/Settings) or a DataModel path (ReplicatedStorage.Common.Shared.Settings).' },
         network: {
           type: 'object',
           description: `This run only: play its suites under network delay. incomingReplicationLag: seconds (0-${PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS}) Studio adds to everything each Studio of the test receives: the server and every player alike (Studio has no per-player, packet loss, jitter or bandwidth setting). Default 0: none. Set in the run's own copies only; the machine's Studio settings keep their value.`,

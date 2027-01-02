@@ -27,7 +27,7 @@ import { cleanPlaceName, describeUnknownStudio, resolveStudios, stripPlaceIdSuff
 import { launchedProcess } from '../launch/processMatch.js';
 import { agentPlay, agentPlayNote } from '../playtests/agentPlay.js';
 import {
-  HEALTH_CLOSED_WINDOW_HIDE_MS, HEALTH_FORGET_UNLISTED, HEALTH_LIST_FROM_MAP, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_MAP_WINDOWS_NEED_LINK, HEALTH_NO_PLACE_PROBLEM_FOR_COPIES, HEALTH_LIST_TIMEOUT_MS, HEALTH_MAP_LIST_REFRESH_MS, HEALTH_MAP_PLAY_MODE_EVERY_MS, HEALTH_MARKED_QUARANTINED_TEXT,
+  HEALTH_CLOSED_WINDOW_HIDE_MS, HEALTH_FORGET_UNLISTED, HEALTH_LIST_FROM_MAP, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_QUARANTINE_AFTER, HEALTH_MAP_WINDOWS_NEED_LINK, HEALTH_NO_PLACE_PROBLEM_FOR_COPIES, HEALTH_LIST_TIMEOUT_MS, HEALTH_MAP_LIST_REFRESH_MS, HEALTH_MAP_PLAY_MODE_EVERY_MS, HEALTH_MARKED_QUARANTINED_TEXT,
   HEALTH_MARKED_UNRESPONSIVE_TEXT, HEALTH_PLACES_FIRST_LIST_WAIT_MS, HEALTH_PLACES_REFRESH_MS,
   HEALTH_PLACES_SKIP_BUSY_STUDIOS, HEALTH_PROCESS_LIST_CACHE_MS, HEALTH_PROCESS_LIST_RETRY_MS, HEALTH_QUARANTINE_UNTIL_TEXT, HEALTH_UNRESPONSIVE_LISTED_TEXT,
   HEALTH_UNRESPONSIVE_NOT_LISTED_TEXT, HEALTH_UNRESPONSIVE_RECHECKING_TEXT, HEALTH_UNRESPONSIVE_UNTIL_TEXT,
@@ -124,6 +124,8 @@ export function createFeature(ctx) {
   const inFlight = new Map();
   /** @type {Map<string, number>} when the last call to each Studio started */
   const lastCall = new Map();
+  /** Timeouts in a row while other calls ran, with no answer to any. @type {Map<string, number>} */
+  const silent = new Map();
   /** @type {Map<string, {list: StudioProcess[]|null, at: number, loading: Promise<StudioProcess[]|null>|null, error: string|null}>} */
   const processCache = new Map();
   /** @type {Set<string>} machines whose MCP server is being pinged */
@@ -380,7 +382,7 @@ export function createFeature(ctx) {
    * Every Studio-bound call goes through here: a quarantined Studio is not
    * called at all; a call that times out counts as a strike (two for a full
    * call timeout), unless it is a Play transition or another call to the same
-   * Studio is still running (HEALTH_IGNORE_TIMEOUT_WHILE_BUSY). Any answer
+   * Studio is still running and may yet answer (HEALTH_IGNORE_TIMEOUT_WHILE_BUSY). Any answer
    * lifts the Studio's strikes. Errors are rethrown as they came. own: a
    * background read of the gateway's, which alone never quarantines.
    * @template T
@@ -398,7 +400,10 @@ export function createFeature(ctx) {
       result = await send();
     } catch (e) {
       markBusy(fullId, -1);
-      if (isTimeout(e) && !(e instanceof NotConnected) && !PLAYTESTS_TRANSITION_TOOLS.includes(tool) && !(HEALTH_IGNORE_TIMEOUT_WHILE_BUSY && busy(fullId))) {
+      if (isTimeout(e) && !(e instanceof NotConnected) && !PLAYTESTS_TRANSITION_TOOLS.includes(tool)) {
+        const inRow = (silent.get(fullId) ?? 0) + (own ? 0 : 1);
+        silent.set(fullId, inRow);
+        if (HEALTH_IGNORE_TIMEOUT_WHILE_BUSY && busy(fullId) && (own || inRow < HEALTH_QUARANTINE_AFTER)) throw e;
         const machine = target.machine ?? machineOf(fullId) ?? undefined;
         const callTimeout = /** @type {number} */ (rules.get('health.callTimeoutMs', { machine }));
         health.timedOut(fullId, { error: errorText(e), tool, severe: timeoutMs >= callTimeout, own });
@@ -406,6 +411,7 @@ export function createFeature(ctx) {
       throw e;
     }
     markBusy(fullId, -1);
+    silent.delete(fullId);
     health.succeeded(fullId);
     return result;
   }
@@ -467,6 +473,7 @@ export function createFeature(ctx) {
   /** A Studio left its machine's list: its place, health and listeners go with it. @param {string} fullId */
   function forget(fullId) {
     places.forget(fullId);
+    silent.delete(fullId);
     health.forget(fullId);
     const machine = machineOf(fullId);
     if (machine) listed.get(machine)?.delete(fullId);

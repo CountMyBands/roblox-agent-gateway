@@ -23,7 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileOffThread } from '../../core/offThreadExec.js';
 import { pickedText } from '../../core/playtestPick.js';
-import { inUseText, purposeFrom, testExtraSlots } from '../../core/testCopy.js';
+import { inBrackets, inUseText, purposeFrom, testExtraSlots } from '../../core/testCopy.js';
 import { isJsonObject, readStore, writeFileAtomic } from '../../core/files.js';
 import { fill, errorText } from '../../core/text.js';
 import { refusalFault } from '../../core/fault.js';
@@ -672,7 +672,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * A full machine in words for agents: "'<machine>': N of M in use (N open, N starting, N for a multiplayer
    * test's server and players)", so a "full" answer agrees with the Devices card's "N of M" and its rows. @param {Full} f
    */
-  const fullTextOf = (f) => `'${f.machine}': ${f.open} of ${f.limit} in use${f.held && f.open ? ` (${inUseText(f.held)})` : ''}${f.ahead ? ', and someone ahead in line waits for the rest' : ''}`;
+  const fullTextOf = (f) => `'${f.machine}': ${f.open} of ${f.limit} in use${f.held && f.open ? inBrackets(inUseText(f.held)) : ''}${f.ahead ? ', and someone ahead in line waits for the rest' : ''}`;
   /** @type {Set<() => void>} waiters for room, woken when a slot frees */
   const wakers = new Set();
   const wake = () => { for (const w of [...wakers]) w(); };
