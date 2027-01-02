@@ -10,15 +10,19 @@
 // either: anywhere on the hub while the capture.saveImage.allowedFolders rule
 // lists none, else only inside the gateway's own image folder or a listed
 // folder, checked on the real path (links, '..' and letter case resolved).
+// For an agent on a paired PC both are on that PC (core/callerFiles.js, docs/EVERY-PC.md): the image in its app's results
+// folder, and the file it names, with the folder setting counting there.
 // v2: lib/saved-images.js.
 import fs from 'node:fs';
 import path from 'node:path';
 import { RuleRefusal } from '../../rules/decision.js';
 import { errorText } from '../../machines/backend.js';
+import { callerDevice, made } from '../../core/callAtWork.js';
 import { fill } from '../../core/text.js';
 import { expandHome, isInside } from '../transfer/insert.js';
 import { AGENT_TEXT_NOTES_IMAGE_SAVED } from '../../constants/agentText.js';
 import { DATA_IMAGES_PRUNE_EVERY_MS } from '../../constants/data.js';
+import { DEVICES_FILES_RESULTS_FOLDER } from '../../constants/devices.js';
 import {
   IMAGES_FOLDER, IMAGES_RECENT_LIMIT, IMAGES_SAVE_IMAGE_EXTENSIONS, IMAGES_SAVE_IMAGE_OVERWRITE_NEEDS_FLAG, IMAGES_SAVE_IMAGE_SOURCE_MUST_BE_SAVED,
   IMAGES_SIGNATURES, IMAGES_SIGNATURE_BYTES,
@@ -28,7 +32,7 @@ import {
  * @typedef {import('../../rules/registry.js').Registry} Registry
  * @typedef {import('../../core/activity.js').Activity} Activity
  * @typedef {import('../../core/text.js').ToolResult} ToolResult
- * @typedef {{tool: string, targetStudioId: string|null, file: string}} Remembered
+ * @typedef {{tool: string, targetStudioId: string|null, file: string, device: string|null}} Remembered  device: the paired PC of the agent it was taken for
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -90,7 +94,7 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
 
   /** @param {string} tool @param {Record<string, *>} args @param {string} file */
   function remember(tool, args, file) {
-    recent.push({ tool: String(tool), targetStudioId: args?.target_studio_id ? String(args.target_studio_id) : null, file });
+    recent.push({ tool: String(tool), targetStudioId: args?.target_studio_id ? String(args.target_studio_id) : null, file, device: callerDevice() });
     if (recent.length > IMAGES_RECENT_LIMIT) recent.splice(0, recent.length - IMAGES_RECENT_LIMIT);
   }
 
@@ -126,21 +130,25 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
     } catch {
       return result;
     }
-    for (const file of paths) remember(tool, args, file);
+    for (const file of paths) remember(tool, args, made(file));
     prune();
     const savedAt = paths.length === 1 ? `Image saved at ${paths[0]}.` : `Images saved at ${paths.join(', ')}.`;
     return { ...result, content: [...content, { type: 'text', text: fill(AGENT_TEXT_NOTES_IMAGE_SAVED, { savedAt }) }] };
   }
 
-  /** The format a file's first bytes say it is ('png', 'jpeg'), or null. @param {string} file */
+  /** The format an image's first bytes say it is ('png', 'jpeg'), or null. @param {Buffer} head */
+  function formatIn(head) {
+    for (const [format, sig] of Object.entries(IMAGES_SIGNATURES)) if (sig.every((byte, i) => head[i] === byte)) return format;
+    return null;
+  }
+  /** @param {string} file */
   function formatOf(file) {
     try {
       const fd = fs.openSync(file, 'r');
       const head = Buffer.alloc(IMAGES_SIGNATURE_BYTES);
       try { fs.readSync(fd, head, 0, IMAGES_SIGNATURE_BYTES, 0); } finally { fs.closeSync(fd); }
-      for (const [format, sig] of Object.entries(IMAGES_SIGNATURES)) if (sig.every((byte, i) => head[i] === byte)) return format;
-    } catch { /* unreadable */ }
-    return null;
+      return formatIn(head);
+    } catch { return null; /* unreadable */ }
   }
 
   /** @param {import('../../rules/decision.js').DecisionInit} init @returns {never} */
@@ -156,41 +164,24 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
     return listed.length ? [dir, ...listed.map((f) => expandHome(f))] : null;
   };
 
-  /** save_image. @param {Record<string, *>} args @returns {ToolResult} */
-  function saveImage(args = {}) {
-    const hasSource = typeof args.source === 'string' && Boolean(args.source.trim());
-    const hasTool = typeof args.from_tool === 'string' && Boolean(args.from_tool.trim());
-    if (hasSource === hasTool) return json({ ok: false, fault: 'yours', error: 'save_image needs exactly one of source (a path an image result gave) or from_tool (the tool whose newest image to copy).' }, true);
-
-    let source;
-    if (hasSource) {
-      source = path.resolve(args.source.trim());
-      if (IMAGES_SAVE_IMAGE_SOURCE_MUST_BE_SAVED && !isInside(dir, source)) {
-        refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_SOURCE_MUST_BE_SAVED', action: 'refuse', summary: `Refused save_image: ${source} is not a saved image`, detail: { dir, source } });
-      }
-    } else {
-      const tool = args.from_tool.trim();
-      const studio = args.target_studio_id ? String(args.target_studio_id) : null;
-      const match = [...recent].reverse().find((entry) => entry.tool === tool && (!studio || entry.targetStudioId === studio) && fs.existsSync(entry.file));
-      if (!match) return json({ ok: false, fault: 'yours', error: `no saved image from ${tool}${studio ? ` on ${studio}` : ''} since the gateway started. Run the tool again, or pass source with the path its result gave.` }, true);
-      source = match.file;
-    }
-    let stat;
-    try { stat = fs.statSync(source); } catch { return json({ ok: false, fault: 'yours', error: `no saved image at ${source}; images older than ${keepDays()} days are removed.` }, true); }
-    if (!stat.isFile()) return json({ ok: false, fault: 'yours', error: `${source} is not a file.` }, true);
-
-    const dest = typeof args.destination === 'string' ? args.destination.trim() : '';
-    if (!dest || !path.isAbsolute(dest)) return json({ ok: false, fault: 'yours', error: 'destination must be an absolute path on the hub PC, ending in .png or .jpg.' }, true);
-    const destination = path.resolve(dest);
+  const ONE_OF = 'save_image needs exactly one of source (a path an image result gave) or from_tool (the tool whose newest image to copy).';
+  /** Refuses a destination whose ending is no image's, or another format's than the image. @param {string} destination @param {() => string|null} format */
+  function checkEnding(destination, format) {
     const ext = path.extname(destination).toLowerCase();
     const wanted = IMAGES_SAVE_IMAGE_EXTENSIONS.includes(ext) ? /** @type {Record<string, string>} */ (FORMAT_OF_EXT)[ext] : undefined;
     if (!wanted) {
       refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_EXTENSIONS', action: 'refuse', summary: `Refused save_image: ${destination} is not an image file name`, agentText: `destination must end in ${IMAGES_SAVE_IMAGE_EXTENSIONS.join(', ')}.`, detail: { destination } });
     }
-    const format = formatOf(source);
-    if (format && format !== wanted) {
-      refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_EXTENSIONS', action: 'refuse', summary: `Refused save_image: ${destination} does not match the image's format`, agentText: `the image is a ${format === 'png' ? 'PNG' : 'JPEG'}; name the destination ${format === 'png' ? '.png' : '.jpg'}.`, detail: { destination, format } });
+    const is = format();
+    if (is && is !== wanted) {
+      refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_EXTENSIONS', action: 'refuse', summary: `Refused save_image: ${destination} does not match the image's format`, agentText: `the image is a ${is === 'png' ? 'PNG' : 'JPEG'}; name the destination ${is === 'png' ? '.png' : '.jpg'}.`, detail: { destination, format: is } });
     }
+  }
+  /**
+   * Refuses a file on the hub that save_image may not write; answers where writing to it really lands, so a link can't send it elsewhere.
+   * @param {string} destination @param {boolean} overwrite
+   */
+  function checkPlace(destination, overwrite) {
     // With folders listed (capture.saveImage.allowedFolders): only inside one of them or the image folder, on the real path.
     const allowed = folders();
     const real = realTarget(destination);
@@ -202,13 +193,90 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
     if (!inside && allowed) {
       refuse({ rule: 'capture.saveImage.allowedFolders', action: 'refuse', summary: `Refused save_image: ${destination} is outside the folders it may write into`, detail: { path: destination, folders: allowed.join(', ') } });
     }
-    if (destination === source) return json({ ok: true, path: destination, source, bytes: stat.size });
-    if (IMAGES_SAVE_IMAGE_OVERWRITE_NEEDS_FLAG && fs.existsSync(destination) && args.overwrite !== true) {
+    if (IMAGES_SAVE_IMAGE_OVERWRITE_NEEDS_FLAG && fs.existsSync(destination) && !overwrite) {
       refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_OVERWRITE_NEEDS_FLAG', action: 'refuse', summary: `Refused save_image: ${destination} already exists`, detail: { destination } });
     }
+    return { destination, target: real ?? destination };
+  }
+  const noneFrom = (/** @type {string} */ tool, /** @type {string|null} */ studio) => json({ ok: false, fault: 'yours', error: `no saved image from ${tool}${studio ? ` on ${studio}` : ''} since the gateway started. Run the tool again, or pass source with the path its result gave.` }, true);
+
+  /**
+   * save_image for an agent on a paired PC: from its app's results folder (or the newest image taken for that PC) to a file
+   * there, or with the switch for it to one on the hub.
+   * @param {Record<string, *>} args @param {import('../../core/callerFiles.js').CallFiles} files @returns {Promise<ToolResult>}
+   */
+  async function saveImageFor(args, files) {
+    const given = String(args.source ?? '').trim();
+    const tool = String(args.from_tool ?? '').trim();
+    if (Boolean(given) === Boolean(tool)) return json({ ok: false, fault: 'yours', error: ONE_OF }, true);
+    /** @type {Buffer} */
+    let bytes;
+    let source = given;
+    if (tool) {
+      const studio = args.target_studio_id ? String(args.target_studio_id) : null;
+      const match = [...recent].reverse().find((e) => e.device === files.device && e.tool === tool && (!studio || e.targetStudioId === studio) && fs.existsSync(e.file));
+      if (!match) return noneFrom(tool, studio);
+      source = made(match.file);
+      bytes = fs.readFileSync(match.file);
+    } else {
+      const from = files.where(given);
+      if (from.machine === null) {
+        source = path.resolve(from.path);
+        if (!isInside(dir, source)) refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_SOURCE_MUST_BE_SAVED', action: 'refuse', summary: `Refused save_image: ${source} is not a saved image`, detail: { dir, source } });
+        try { bytes = fs.readFileSync(source); } catch { return json({ ok: false, fault: 'yours', error: `no saved image at ${given}; images older than ${keepDays()} days are removed.` }, true); }
+      } else {
+        const s = await files.stat(from.path);
+        if (!path.posix.dirname(s.path.replaceAll('\\', '/')).endsWith(`/${DEVICES_FILES_RESULTS_FOLDER}/${IMAGES_FOLDER}`)) refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_SOURCE_MUST_BE_SAVED', action: 'refuse', summary: `Refused save_image: ${from.path} on '${files.device}' is not a saved image`, detail: { dir: `the results folder of the app on '${files.device}'`, source: from.path } });
+        bytes = await files.bytes(s.path, s);
+      }
+    }
+    const to = files.where(args.destination, { write: true });
+    const overwrite = args.overwrite === true;
+    checkEnding(to.path, () => formatIn(bytes));
+    if (to.machine === null) {
+      if (!path.isAbsolute(to.path)) return json({ ok: false, fault: 'yours', error: 'destination must be a full path, ending in .png or .jpg.' }, true);
+      const { destination, target } = checkPlace(path.resolve(to.path), overwrite);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, bytes);
+      return json({ ok: true, path: destination, source, bytes: bytes.length });
+    }
+    const listed = /** @type {string[]} */ (rules.get('capture.saveImage.allowedFolders'));
+    const s = await files.stat(to.path, { missing: true, ...(listed.length ? { within: listed } : {}) });
+    if (s.inside === false) refuse({ rule: 'capture.saveImage.allowedFolders', action: 'refuse', summary: `Refused save_image: ${to.path} on '${files.device}' is outside the folders it may write into`, detail: { path: to.path, folders: `${listed.join(', ')} (on '${files.device}')` } });
+    if (s.kind !== 'none' && IMAGES_SAVE_IMAGE_OVERWRITE_NEEDS_FLAG && !overwrite) refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_OVERWRITE_NEEDS_FLAG', action: 'refuse', summary: `Refused save_image: ${to.path} already exists on '${files.device}'`, detail: { destination: to.path } });
+    return json({ ok: true, path: await files.write(bytes, { path: to.path, overwrite, folders: true }), source, bytes: bytes.length });
+  }
+
+  /** save_image. @param {Record<string, *>} args @returns {ToolResult} */
+  function saveImage(args = {}) {
+    const hasSource = typeof args.source === 'string' && Boolean(args.source.trim());
+    const hasTool = typeof args.from_tool === 'string' && Boolean(args.from_tool.trim());
+    if (hasSource === hasTool) return json({ ok: false, fault: 'yours', error: ONE_OF }, true);
+
+    let source;
+    if (hasSource) {
+      source = path.resolve(args.source.trim());
+      if (IMAGES_SAVE_IMAGE_SOURCE_MUST_BE_SAVED && !isInside(dir, source)) {
+        refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_SOURCE_MUST_BE_SAVED', action: 'refuse', summary: `Refused save_image: ${source} is not a saved image`, detail: { dir, source } });
+      }
+    } else {
+      const tool = args.from_tool.trim();
+      const studio = args.target_studio_id ? String(args.target_studio_id) : null;
+      const match = [...recent].reverse().find((entry) => entry.tool === tool && (!studio || entry.targetStudioId === studio) && fs.existsSync(entry.file));
+      if (!match) return noneFrom(tool, studio);
+      source = match.file;
+    }
+    let stat;
+    try { stat = fs.statSync(source); } catch { return json({ ok: false, fault: 'yours', error: `no saved image at ${source}; images older than ${keepDays()} days are removed.` }, true); }
+    if (!stat.isFile()) return json({ ok: false, fault: 'yours', error: `${source} is not a file.` }, true);
+
+    const dest = typeof args.destination === 'string' ? args.destination.trim() : '';
+    if (!dest || !path.isAbsolute(dest)) return json({ ok: false, fault: 'yours', error: 'destination must be an absolute path on the hub PC, ending in .png or .jpg.' }, true);
+    const destination = path.resolve(dest);
+    checkEnding(destination, () => formatOf(source));
+    if (destination === source) { checkPlace(destination, true); return json({ ok: true, path: destination, source, bytes: stat.size }); }
+    const { target } = checkPlace(destination, args.overwrite === true);
     try {
-      // Written to the real path checked above, so a link can't send it elsewhere.
-      const target = real ?? destination;
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.copyFileSync(source, target);
     } catch (e) {
@@ -217,5 +285,5 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
     return json({ ok: true, path: destination, source, bytes: stat.size });
   }
 
-  return { dir, save, saveImage, prune, folders, recent: () => [...recent] };
+  return { dir, save, saveImage, saveImageFor, prune, folders, recent: () => [...recent] };
 }

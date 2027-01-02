@@ -260,14 +260,59 @@ export const ROJO_PLUGIN_API_STUDIO_ONLY_TEXT = "Refused: the Rojo plugin port a
 export const ROJO_CONNECT_START_WAIT_SECONDS = 20;
 
 /**
- * Connect time limit (s).
+ * How long a window gets to answer a disconnect or a status question (s). A connect has ROJO_FIRST_SYNC_SECONDS.
  *
- * Why: A large first sync takes a while, but a stuck one must end.
+ * Why: neither moves any of the project, but the window may be busy; one that is stuck must not hold whoever asked.
  * v2: lib/rojo-tools.js:87,146,152
  * Applies to: rojo_connect
  * Was the fixed rule rojo.connect.timeoutSeconds.
  */
 export const ROJO_CONNECT_TIMEOUT_SECONDS = 45;
+
+/**
+ * The last resort for a first sync, a live window's connect or a test copy's one-time sync (s): only a Studio that no longer
+ * answers gets this far. While the sync moves it goes on; a transfer that stands still ends on its own, over another
+ * machine's link after ROJO_RELAY_STALL_MS, and any at the 120 s Studio gives one request.
+ *
+ * Why: the whole sync had 45 s (a window) or 60 s (a copy), moving or not. At the end of it the tunnel was closed, which cut
+ *   the transfer, and the next try began at the first byte again. On 2027-01-01 a 147 MB project could not get into a copy
+ *   on a machine whose line carries 9 MB/s while others used it too. Two requests can be large (the tree, then the models that
+ *   are replaced whole), each at most 120 s; the rest is Studio applying it, 6 s for that project. Studio's own tool ends a
+ *   script after 300 s, and this has to answer before that.
+ * Applies to: rojo_connect, sync_test_copy, open_test_copy, run_playtest, Projects
+ */
+export const ROJO_FIRST_SYNC_SECONDS = 280;
+
+/**
+ * A relayed transfer of which nothing moved for this long is ended (ms).
+ *
+ * Why: a link that hangs must not hold a sync. Rojo needs under 1 s to begin its answer for a big project, several on a full
+ *   processor, and the hub itself can stand still for 30 s when it is short of memory (PLAYTESTS_SCRIPTED_GIT_TIMEOUT_MS).
+ * Applies to: rojo_connect, sync_test_copy, open_test_copy, run_playtest
+ */
+export const ROJO_RELAY_STALL_MS = 60_000;
+
+/**
+ * Rojo's answers from this size on leave the relay compressed, when the client takes that (bytes). Studio takes zstd and gzip.
+ *
+ * Why: the line to another machine is what a first sync waits for. A project's 147 MB cross as 40 MB, for 0.6 s of processor
+ *   time; into a copy on another network the whole sync took 13 s, where the plain transfer alone took 18 s. Below this size
+ *   there is nothing to win.
+ * Applies to: rojo_connect, sync_test_copy, open_test_copy, run_playtest
+ */
+export const ROJO_RELAY_COMPRESS_MIN_BYTES = 64 * 1024;
+
+/**
+ * How much of an answer is compressed at a time (bytes).
+ *
+ * Why: each piece is one turn on a thread beside the gateway's own, and on a full processor every turn waits. In the 64 KB
+ *   pieces the answer comes in, 147 MB took 11 s there; this is also all of it the hub holds at once.
+ * Applies to: rojo_connect, sync_test_copy, open_test_copy, run_playtest
+ */
+export const ROJO_RELAY_COMPRESS_PIECE_BYTES = 1024 * 1024;
+
+/** How hard it is compressed (zstd's and gzip's level): the fastest. The next ones cost twice the processor time for 15% less. */
+export const ROJO_RELAY_COMPRESS_LEVEL = 1;
 
 /**
  * One project per Studio.
@@ -917,11 +962,11 @@ export const ROJO_CONNECT_TIMEOUT_MIN_SECONDS = 5;
 /**
  * Longest connect time limit (s).
  *
- * Why: A stuck first sync must end; the Studio call itself is also bounded by health.callTimeoutMs.
+ * Why: as long as a first sync may take at most.
  * v2: lib/rojo-tools.js:87,146
  * Applies to: rojo_connect
  */
-export const ROJO_CONNECT_TIMEOUT_MAX_SECONDS = 90;
+export const ROJO_CONNECT_TIMEOUT_MAX_SECONDS = ROJO_FIRST_SYNC_SECONDS;
 
 /**
  * What agents are told when the plugin is missing in a Studio.
@@ -1148,11 +1193,13 @@ export const ROJO_GATEWAY_PLUGIN_AUTO_ACCEPT_PLACE_PROJECT = true;
 /**
  * How long a granted lease waits for its window to report the sync (s).
  *
- * Why: Between the lease and the plugin's first "connected" report Rojo is still connecting; a "not connected" report in that time must not free the lease. The longest connect plus its call margin.
+ * Why: Between the lease and the plugin's first "connected" report Rojo is still connecting; a "not connected" report in that time must not free the lease. Once the plugin reports the connect, the lease follows its reports.
+ *   A connect the gateway runs itself keeps its lease until it answers, however long its first sync takes (ROJO_FIRST_SYNC_SECONDS):
+ *   the plugin says "not connected" while its Settings page is open, and a freed lease closes the tunnel under the transfer.
  * v2: none
  * Applies to: rojo_connect, Map
  */
-export const ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS = ROJO_CONNECT_TIMEOUT_MAX_SECONDS + ROJO_CONNECT_CALL_MARGIN_SECONDS;
+export const ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS = 110;
 
 /**
  * Only a window the gateway can name may sync through its plugin.

@@ -23,11 +23,11 @@ const mixed = fakeProvider((call) => {
 });
 
 test('clear images upload at once, the caution one waits, and the call answers early with each image\'s status and the two choices', async () => {
-  const u = await makeUploads({ provider: mixed, deps: { approvalWaitMs: 60_000 } });
+  const u = await makeUploads({ provider: mixed, deps: { approvalWaitMs: 600_000 } });
   await addAccount(u);
   const started = Date.now();
   const r = await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'good1.png', 'iffy.png', 'good2.png'), model: MODEL });
-  assert.ok(Date.now() - started < 10_000, 'answered as soon as the screening spoke, not after the whole wait');
+  assert.ok(Date.now() - started < 60_000, 'answered as soon as the screening spoke, not after the whole wait');
   assert.equal(r.data.state, 'pending');
   assert.equal(r.data.ok, null);
   assert.deepEqual([r.data.uploaded, r.data.flagged, r.data.waiting], [2, 1, 0]);

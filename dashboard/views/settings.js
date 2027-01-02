@@ -143,7 +143,7 @@ export function approvalLists(R) {
  * A machine's page. '@reach' is the read-only "how it is reached" row, '@blender' the Blender it has with its Install button. Routes: how its app reaches the hub, in the
  * order it tries them (devices.routes, routeRows), only on a machine paired by code.
  */
-const PERMISSION_ROWS = ['devices.canApprove', 'devices.canReviewDeclined', 'devices.canControlStudios', 'devices.canRunBlender', 'devices.canPublish', 'devices.canManageRojo', 'devices.canManageKeys', 'devices.canChangeOtherModes', 'devices.canChangeSettings', 'devices.canManageMachines']; // DEVICES_PERMISSIONS: only the hub flips them
+const PERMISSION_ROWS = ['devices.canApprove', 'devices.canReviewDeclined', 'devices.canControlStudios', 'devices.canRunBlender', 'devices.canReadOtherFiles', 'devices.canWriteOtherFiles', 'devices.canPublish', 'devices.canManageRojo', 'devices.canManageKeys', 'devices.canChangeOtherModes', 'devices.canChangeSettings', 'devices.canManageMachines']; // DEVICES_PERMISSIONS: only the hub flips them
 export const MACHINE_SECTIONS = [
   { title: 'Connection', rows: ['machines.label', 'machines.id', 'machines.formFactor', '@reach', 'machines.enabled', 'app.launchAtLogin'] },
   { title: 'Routes', note: 'Tried in this order', rows: ['devices.routes'] },
@@ -184,6 +184,8 @@ const LINE = {
   'devices.canReviewDeclined': 'Reopen what the screening declined.',
   'devices.canControlStudios': 'Save, restart and close them on every machine. Its own always.',
   'devices.canRunBlender': 'Its agents’ jobs. Off: only on itself.',
+  'devices.canReadOtherFiles': 'Its agents. Files on itself need no switch.',
+  'devices.canWriteOtherFiles': 'Its agents. Files on itself need no switch.',
   'devices.canPublish': 'Updates the live game with the hub’s key.',
   'devices.canManageRojo': 'Add, start, stop, sync and remove them.',
   'devices.canManageKeys': 'Add, replace and remove. Values are never shown.',

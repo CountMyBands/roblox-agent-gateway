@@ -7,9 +7,9 @@ import path from 'node:path';
 import { PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS } from '../src/constants/playtests.js';
 import { oneProject, setup, textOf, tmp } from './scripted-fakes.mjs';
 
-/** Waits for fn, at most 10 s: a run that never starts fails its test instead of hanging the file. */
+/** Waits for fn, at most a minute (a busy PC): a run that never starts fails its test instead of hanging the file. */
 const until = async (fn) => {
-  for (const end = Date.now() + 10_000; !fn();) {
+  for (const end = Date.now() + 60_000; !fn();) {
     assert.ok(Date.now() < end, `never came: ${fn}`);
     await new Promise((r) => setTimeout(r, 5));
   }

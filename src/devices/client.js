@@ -65,6 +65,8 @@
 //   files.stat / files.list / files.read / files.begin / files.put / files.finish / files.drop / files.tidy /
 //   files.search / files.take / files.piece
 //                               a file here that a running call of this machine's own agents names (filesHost.js)
+//   code.start, .state, .read, .drop, .game, .git
+//                               the code of a project or checkout here, for a test run (codeHost.js)
 // The one thing it starts on the link: its agents' MCP calls
 // (DEVICES_AGENT_MCP_VIA_LINK). agent() passes one HTTP request from the
 // app's own agent endpoint (agentMcp.js) to the hub as {type:'agent'} and
@@ -178,7 +180,7 @@ export { hubBase };
  *   mac?: MacAccess|null,
  *   pluginsDir?: string|null,
  *   rojoHost?: import('./rojoHost.js').RojoHost|null,
- *   filesHost?: import('./filesHost.js').FilesHost|null,
+ *   filesHost?: import('./filesHost.js').FilesHost|null, codeHost?: import('./codeHost.js').CodeHost|null,
  *   releaseHost?: import('./releaseHost.js').ReleaseHost|null, blenderHost?: import('./blenderHost.js').BlenderHost|null, repairHost?: import('../machines/repairHost.js').RepairHost|null,
  *   loadMeter?: import('../machines/load.js').LoadMeter,
  *   endLeftovers?: import('../machines/leftoverStudioMcp.js').EndLeftovers|null,
@@ -207,6 +209,7 @@ export { hubBase };
  *   releaseHost: release builds here for the hub's npm run release (releaseHost.js createReleaseHost); null: not offered
  *   blenderHost: Blender jobs here for the hub's agents (blenderHost.js createBlenderHost); null: not offered
  *   filesHost: files here that this machine's agents name in a call (filesHost.js createFilesHost); null: not offered
+ *   codeHost: the code of projects here for test runs (codeHost.js createCodeHost); null: not offered
  *   repairHost: looking into and fixing this machine (machines/repairHost.js createRepairHost); null: not offered
  *   endLeftovers: ends the Studio MCP servers left over here before this app starts its own (index.js passes the real one)
  *   linkSnapshot: what this machine looks like for the hub's Studio link log (index.js passes the real one)
@@ -219,7 +222,7 @@ export { hubBase };
  *   formFactor: this machine's laptop-or-desktop probe (machines/formFactor.js localFormFactor; tests: a fake)
  */
 export function createDeviceClient({
-  secrets, studioMcp, placeHost = null, mac = null, pluginsDir = null, rojoHost = null, releaseHost = null, blenderHost = null, filesHost = null, repairHost = null, endLeftovers = null, linkSnapshot = null, loadMeter = createLoadMeter(), version = '', hostname = os.hostname(), platform = process.platform,
+  secrets, studioMcp, placeHost = null, mac = null, pluginsDir = null, rojoHost = null, releaseHost = null, blenderHost = null, filesHost = null, codeHost = null, repairHost = null, endLeftovers = null, linkSnapshot = null, loadMeter = createLoadMeter(), version = '', hostname = os.hostname(), platform = process.platform,
   timing = {}, log = () => {}, onState = () => {}, onAgentPort = () => {}, fetch: doFetch = fetch, connect = (url, options) => new WebSocket(url, options), now = Date.now, rojoForward = {}, tlsConnect = undefined,
   formFactor = localFormFactor, tunnels: tunnelOptions = {},
 }) {
@@ -599,8 +602,10 @@ export function createDeviceClient({
     'host.writePlaceChunk': (p) => takePiece(p, 'place'),
     'host.writePlace': async (p) => {
       const bytes = takeUpload(p, 'place');
-      return host().writePlace(String(p.name ?? ''), bytes);
+      return host().writePlace(String(p.name ?? ''), bytes, { keepAs: p.keepAs ? String(p.keepAs) : null });
     },
+    // A place file this machine kept (TEST_COPIES_KEPT_PLACES_SUBDIR), found by its content; null: the hub sends it.
+    'host.reusePlace': (p) => need(host().reusePlace, 'keep place files')(String(p.name ?? ''), String(p.sha256 ?? '')),
     'plugin.installChunk': (p) => takePiece(p, 'plugin'),
     // Encrypted LAN sync: the hub's whole list of ports to carry to its relay (rojoForward.js).
     'rojo.forwards': (p) => forwards.set(p.forwards),
@@ -614,6 +619,8 @@ export function createDeviceClient({
     ...(blenderHost ? blenderHost.methods : {}),
     // Files here that a running call of this machine's own agents names (filesHost.js).
     ...(filesHost ? filesHost.methods : {}),
+    // The code of projects and checkouts here, for a test run (codeHost.js).
+    ...(codeHost ? codeHost.methods : {}),
     // Looking into this machine and fixing it, for an agent the user gave that power (machines/repairHost.js).
     ...(repairHost ? repairHost.methods : {}),
     // The gateway's Studio plugin, written here; only the gateway's own plugin file names (checkPluginName).

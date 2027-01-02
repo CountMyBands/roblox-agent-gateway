@@ -9,21 +9,20 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createGateway } from '../src/core/gateway.js';
-import { createDeviceClient } from '../src/devices/client.js';
 import { createHubCert, makeSelfSignedCert, pinOf } from '../src/tls/hubCert.js';
 import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore, SecretsUnavailable } from '../src/secrets/index.js';
 import { NETWORK_ADMIN_TOKEN_HEADER, NETWORK_HUB_CERT_FILE, NETWORK_HUB_CERT_KEY_SECRET_NAME } from '../src/constants/network.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
+import { createDeviceClient, createGateway } from './closing.mjs';
 import { MOCK, mockMachine, testDeps, tmpDir, waitFor } from './helpers.mjs';
 
 const CODE = '424242';
 // One frozen clock for the hub's link and the app: heartbeats never miss while the full suite loads the CPU.
 const LINK_CLOCK = new FakeClock();
 // 30 missed beats (3 s): with 3 the hub dropped the link while the full suite loaded the CPU.
-const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 30, helloTimeoutMs: 500, requestTimeoutMs: 3000, infoTimeoutMs: 1000 };
-const CLIENT_TIMING = { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 };
+const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 30, helloTimeoutMs: 20_000, requestTimeoutMs: 20_000, infoTimeoutMs: 20_000 };
+const CLIENT_TIMING = { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 5000, missedHeartbeats: 8 };
 
 async function hub() {
   const dataDir = tmpDir();

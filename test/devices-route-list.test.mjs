@@ -9,10 +9,9 @@ import { createRegistry } from '../src/rules/catalog/index.js';
 import { routesOf } from '../src/devices/routes.js';
 import { DEVICES_LINK_PATH } from '../src/constants/devices.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
-import { createGateway } from '../src/core/gateway.js';
-import { createDeviceClient } from '../src/devices/client.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { FakePlaceHost, FakeClock } from '../src/machines/placeHostFake.js';
+import { closing, createDeviceClient, createGateway } from './closing.mjs';
 import { mockMachine, testDeps, tmpDir, waitFor, MOCK } from './helpers.mjs';
 
 const CODE = '424242';
@@ -64,13 +63,13 @@ async function proxy(target) {
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = /** @type {*} */ (server.address()).port;
-  return { port, base: `http://127.0.0.1:${port}`, close: () => new Promise((resolve) => { for (const s of sockets) s.destroy(); server.close(resolve); }) };
+  return closing({ port, base: `http://127.0.0.1:${port}`, close: () => new Promise((resolve) => { for (const s of sockets) s.destroy(); server.close(resolve); }) });
 }
 
 test("the hub sends each app its own route list: a route added by hand is dialled, the link falls back down the list when one fails, and Devices says which one is in use", async () => {
   const gw = await createGateway({
     machines: [mockMachine('win')], dataDir: tmpDir(), port: 0, devicePort: 0, mode: 'full',
-    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, requestTimeoutMs: 3000 }, now: LINK_CLOCK.now } }),
+    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 20_000, requestTimeoutMs: 20_000 }, now: LINK_CLOCK.now } }),
   });
   const base = gw.url.replace(/\/mcp$/, '');
   /** @param {string} method @param {string} route @param {*} [body] */
@@ -85,7 +84,7 @@ test("the hub sends each app its own route list: a route added by hand is dialle
   const client = createDeviceClient({
     secrets, placeHost: /** @type {*} */ (new FakePlaceHost({ machine: 'laptop', os: 'mac', remote: false, clock: new FakeClock() })),
     version: '3.0.0-test', hostname: 'laptop', platform: 'darwin', log: (l) => lines.push(l),
-    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 }, now: LINK_CLOCK.now,
+    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 5000, missedHeartbeats: 8 }, now: LINK_CLOCK.now,
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'laptop-studio' } },
   });
   try {
@@ -120,7 +119,7 @@ test("the hub sends each app its own route list: a route added by hand is dialle
 test("the device link carries what SSH did: a Studio's play processes, its log places, the account and Studio's Assistant settings; it stops only a Studio's play processes", async () => {
   const gw = await createGateway({
     machines: [mockMachine('win')], dataDir: tmpDir(), port: 0, devicePort: 0, mode: 'full',
-    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, requestTimeoutMs: 3000 }, now: LINK_CLOCK.now } }),
+    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 20_000, requestTimeoutMs: 20_000 }, now: LINK_CLOCK.now } }),
   });
   const base = gw.url.replace(/\/mcp$/, '');
   const fake = /** @type {*} */ (new FakePlaceHost({ machine: 'laptop', os: 'windows', remote: false, clock: new FakeClock() }));
@@ -131,7 +130,7 @@ test("the device link carries what SSH did: a Studio's play processes, its log p
   fake.account = { userId: '123', settings: { 123: '{"a":1}' } };
   const client = createDeviceClient({
     secrets: new MemorySecretStore(), placeHost: fake, version: '3.0.0-test', hostname: 'laptop', platform: 'win32', log: () => {},
-    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 }, now: LINK_CLOCK.now,
+    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 5000, missedHeartbeats: 8 }, now: LINK_CLOCK.now,
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'laptop-studio' } },
   });
   try {

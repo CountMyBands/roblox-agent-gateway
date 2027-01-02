@@ -4,6 +4,7 @@
 // them"). The settings a person can change are in src/rules/catalog/testCopies.js.
 // Each constant says what it is, why it has this value and where it lived in
 // v2. Conventions: README.md.
+import { ROJO_FIRST_SYNC_SECONDS } from './rojo.js';
 
 // ---------------------------------------------------------------- making the copy
 
@@ -127,7 +128,7 @@ export const TEST_COPIES_PLACE_ID_FROM_PROJECT = true;
  * What agents are told when TEST_COPIES_PLACE_ID_FROM_PROJECT acts; {placeholders} are filled in at runtime.
  * Was the agentText of the fixed rule testCopies.placeIdFromProject.
  */
-export const TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT = 'Which place? {project} has no single servePlaceIds entry to take it from; pass place_id (the published place) or place_file (a .rbxl on the hub PC).';
+export const TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT = 'Which place? {project} has no single servePlaceIds entry to take it from; pass place_id (the published place) or place_file (a .rbxl on the PC you run on).';
 
 /**
  * A test copy is built only from one of its project's own places (servePlaceIds), never another game's.
@@ -292,6 +293,17 @@ export const TEST_COPIES_MACHINE_FOLDER_MAC = '~/.rag/places';
  * Was the fixed rule testCopies.machineFolder.purgeDays.
  */
 export const TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS = 3;
+
+/**
+ * The folder in a machine's copy folder that keeps the place files run_playtest sent there from disk (place_file), each
+ * named by its content's sha256.
+ *
+ * Why: the next copy of an unchanged file is made on the machine itself, so the file is not sent again. What is handed out
+ * is hashed first. A kept file no copy was made from for TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS is deleted at the next
+ * delivery, like the folder's other files. Published places are not kept: every save of one is another file.
+ * Applies to: run_playtest
+ */
+export const TEST_COPIES_KEPT_PLACES_SUBDIR = 'kept';
 
 /**
  * Raise "test copies aren't connecting" after this many copies in a row on a machine failed to connect.
@@ -687,13 +699,12 @@ export const TEST_COPIES_ROJO_SYNC = true;
 export const TEST_COPIES_ROJO_SYNC_EVERY_COPY = true;
 
 /**
- * How long (s) a copy's one-time sync may take: the plugin's wait for Rojo to say it synced (TEST_COPIES_ROJO_SYNC).
+ * How long (s) a copy's one-time sync may take at most: the plugin's wait for Rojo to say it synced (TEST_COPIES_ROJO_SYNC).
  *
- * Why: a big project's first sync into a fresh window takes some seconds over a tunnel; a minute covers it while
- *   a run waiting on the copy is not held long.
+ * Why: the same as any first sync's (ROJO_FIRST_SYNC_SECONDS). It was a minute for all of it, moving or not.
  * Applies to: TEST_COPIES_ROJO_SYNC
  */
-export const TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS = 60;
+export const TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS = ROJO_FIRST_SYNC_SECONDS;
 
 /**
  * The links a copy's one-time sync may use (TEST_COPIES_ROJO_SYNC): the copy on the project's host, or a tunnel through

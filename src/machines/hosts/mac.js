@@ -33,8 +33,8 @@ import {
 import { SIGN_IN_ASSISTANT_SETTINGS_FOLDERS, SIGN_IN_LOG_FOLDERS, SIGN_IN_LOGS_TO_SCAN } from '../../constants/signIn.js';
 import { TEST_COPIES_MACHINE_FOLDER_MAC } from '../../constants/testCopies.js';
 import {
-  MARK, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, commands, parseElapsed, placeFromCommandLine,
-  protocolLaunch, readLocalAccount, readLocalTokenRenewal, saidTrue, shQuote, swapLocalReplicationLag, writeLocalSettings,
+  MARK, below, captureSegments, checkLaunchFile, checkPid, commands, parseElapsed, placeFromCommandLine,
+  protocolLaunch, readLocalAccount, readLocalTokenRenewal, saidTrue, shQuote, reusePlaceFile, swapLocalReplicationLag, writeLocalSettings, writePlaceFile,
 } from './common.js';
 import { SIGN_IN_EVENTS } from './windows.js';
 import { isTestCopyFile } from '../placeHost.js';
@@ -280,16 +280,9 @@ export function createMacHost({ machine, run, home = os.homedir(), files = fs.pr
       if (!saidTrue(out)) throw new Error(notEnded(`processes ${pids.join(', ')}`, out));
     },
 
-    async writePlace(name, place) {
-      checkPlaceName(name);
-      const dir = local(PLACES_BELOW);
-      await files.mkdir(dir, { recursive: true });
-      const file = path.join(dir, name);
-      if (Buffer.isBuffer(place)) await files.writeFile(`${file}.part`, place);
-      else await files.copyFile(place.file, `${file}.part`);
-      await files.rename(`${file}.part`, file);
-      return { path: file };
-    },
+    async writePlace(name, place, { keepAs = null } = {}) { return writePlaceFile({ files, dir: local(PLACES_BELOW), name, place, keepAs }); },
+
+    async reusePlace(name, sha256) { return reusePlaceFile({ files, dir: local(PLACES_BELOW), name, sha256 }); },
 
     async scanSignIn() { return sh(macSignInScan()); },
 

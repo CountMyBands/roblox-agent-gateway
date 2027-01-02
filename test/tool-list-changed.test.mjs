@@ -4,11 +4,10 @@
 // change the list) and on the answer stream of its next tool call (a held call, a paired device's agent).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import { createToolListWatch, signatureOf } from '../src/core/toolListChanged.js';
-import { startGateway, mockMachine, tmpDir, waitFor } from './helpers.mjs';
+import { mcpClient, startGateway, mockMachine, tmpDir, waitFor } from './helpers.mjs';
 
 const tool = (/** @type {string} */ name, /** @type {*} */ props = {}) => ({ name, description: `${name} now`, inputSchema: { type: 'object', properties: props } });
 
@@ -39,12 +38,13 @@ test('the watch: told once per new list, only a session that listed, and it surv
 
 /** An MCP client that counts list_changed notifications. @param {string} url */
 async function agent(url) {
-  const client = new Client({ name: 'old-session', version: '1.0.0' });
+  const client = mcpClient({ name: 'old-session', version: '1.0.0' });
   let heard = 0;
   client.setNotificationHandler(ToolListChangedNotificationSchema, () => { heard += 1; });
-  const transport = new StreamableHTTPClientTransport(new URL(url));
+  let listening = false;
+  const transport = new StreamableHTTPClientTransport(new URL(url), { fetch: async (to, init) => { const res = await fetch(to, init); if (init?.method === 'GET' && res.ok) listening = true; return res; } });
   await client.connect(transport);
-  return { client, transport, heard: () => heard };
+  return { client, transport, heard: () => heard, listening: () => listening };
 }
 
 test('a settings change that hides a tool reaches an open session on its GET stream, and its relist has the change', async () => {
@@ -54,7 +54,7 @@ test('a settings change that hides a tool reaches an open session on its GET str
     assert.deepEqual(a.client.getServerCapabilities()?.tools, { listChanged: true });
     const before = (await a.client.listTools()).tools.map((t) => t.name);
     assert.ok(before.includes('gateway_status'));
-    await new Promise((r) => setTimeout(r, 500)); // the client opens its GET stream once initialized
+    await waitFor(() => a.listening(), 60_000, 'the GET stream, which the client opens once initialized');
     g.gw.store.set({ by: 'test', rule: 'tools.disabled', value: ['gateway_status'] });
     await waitFor(() => a.heard() === 1, 5000, 'notifications/tools/list_changed');
     const after = (await a.client.listTools()).tools.map((t) => t.name);

@@ -43,6 +43,7 @@ import { apiRouter } from './api.js';
 import { signInShown } from './tray.js';
 import { createAuth, loadAdminToken } from './auth.js';
 import { createAgentAccess } from './agentAccess.js';
+import { createCallerFiles } from './callerFiles.js';
 import { createMachineRegistry, deviceTransport, migrateToAppLink, toAppLink } from '../machines/registry.js';
 import { formerIdsOf } from '../machines/machineId.js';
 import { createPairing } from '../machines/pairing.js';
@@ -84,6 +85,7 @@ import { createProcessListCache, osOf, realPlaceHosts, studioLogPlaceReader, stu
 import { MACHINES_NAME_PATTERN } from '../constants/machines.js';
 import { DEVICES_TAILNET_HOST_FILE } from '../constants/devices.js';
 import { SECRETS_STORE } from '../constants/accounts.js';
+import { UPLOADS_BATCH_MAX_ITEMS } from '../constants/uploads.js';
 import { APP_UPDATE_NAMES_SYNCS_IN_PLAY, APP_UPDATE_SYNCS_IN_PLAY_EVERY_MS } from '../constants/app.js';
 
 /**
@@ -324,7 +326,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const playtests = createPlaytests({ ...ctx, deps: { studios: S, forward: (n, a) => router.forward(n, a), ...fd.playtests } });
 
   // 4. Sign-in watch, then 5. open_place / close_studio.
-  const signIn = createSignIn({ ...ctx, deps: { placeHost, ...(deps.fetch ? { fetch: deps.fetch } : {}), ...fd.signIn } });
+  const signIn = createSignIn({ ...ctx, deps: { placeHost, studios: S, ...(deps.fetch ? { fetch: deps.fetch } : {}), ...fd.signIn } });
   launch = createLaunch({
     ...ctx,
     deps: {
@@ -365,6 +367,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
         return accounts.keyFor(account, 'publish');
       },
       playtestHolder: (fullId) => playtests.playtests.holderOf(fullId),
+      // The user's own window buttons work during a playtest: what each needs ended first (launch/userActions.js).
+      fromRun: (fullId, work) => scripted.takeCopy(fullId, work),
+      stopPlay: (fullId) => playtests.playtests.stopPlay(fullId),
       // The Restart button carries a window's Rojo syncs to the reopened window (ROJO_CONNECT_CARRY_ON_RESTART); the Rojo feature starts below.
       rojoSyncsOf: (fullId) => rojo.syncsHeld(fullId),
       carrySyncs: (fromId, toId, held) => rojo.carrySyncs(fromId, toId, held),
@@ -377,7 +382,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
         scripted.machineHealth.launchSettled(record);
         if (record.testCopy && (record.outcome === 'failed' || record.outcome === 'open_without_mcp') && !record.signedOut) void signIn.studioMcp.check(record.machine, { maxAgeMs: 0 });
       },
-      mcpProblem: (machine) => signIn.studioMcp.problem(machine),
+      mcpCause: (machine) => signIn.studioMcp.causeOf(machine),
       // STUDIO_LAUNCH_RECORD_LIMIT: the launch of a window still open is never dropped.
       stillOpen: (fullId) => S.stillOpen(fullId),
       ...fd.launch,
@@ -473,7 +478,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       injectHarness: (/** @type {string} */ projectId, /** @type {string} */ target, /** @type {string|null} */ from = null) => scripted.injectHarness(projectId, target, from),
       // open_test_copy and sync_test_copy ref: the project's code at a commit, frozen and served as a run's is.
       codeAt: (/** @type {string} */ projectId, /** @type {{ref: string, linkedRefs: Record<string, string>}} */ at) => scripted.codeAt(projectId, at),
-      unresponsive: () => S.healthSummary().filter((h) => h.quarantined).map((h) => ({ targetStudioId: h.targetStudioId, since: h.since, quarantined: true })),
+      unresponsive: () => S.stuckStudios(),
       ...fd.testCopies,
     },
   });
@@ -553,6 +558,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       quietWindow: (m, task, label, o) => L.launcher.quietWindow(m, task, label, o),
       // Named in a run's asset warning: "Assets aren't loading on <machine> (Studio signed in as <account>)".
       studioAccount: (m) => signIn.studioMcp.summaryOf(m)?.account ?? null,
+      mcpCause: (m) => signIn.studioMcp.causeOf(m),
       // A run's frozen code, served to its copies by its own Rojo server.
       exports: rojo.exports,
       // staged_dir's models: read as insert_instance reads a file, and brought into a run's copies as it does.
@@ -718,10 +724,17 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   /** The machines registry, built below (machine_rename reads it once it exists). @type {*} */
   let machineRegistryRef = null;
   const settingsTools = createSettingsTools({ settings: () => settings, machines: () => [...router.backends.keys()], exampleMachine: () => String(router.hubName?.() ?? router.hub?.() ?? 'machine'), renamer: () => /** @type {*} */ (machineRegistryRef) });
-  const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, deviceTools, scripted, blender, deviceLoad, status, deviceHealth, settingsTools, agentTools];
+  // Whose disk a path in an agent's call is on, and the files of agents on paired PCs (docs/EVERY-PC.md).
+  const callerFiles = createCallerFiles({
+    rules, activity, router, devices, dataDir, uploads: { extensionsOf: U.service.extensionsOf, maxFiles: UPLOADS_BATCH_MAX_ITEMS },
+    inUse: (folder) => testCopies.copies.readsFrom(folder) || blender.readsFrom(folder) || scripted.readsFrom(folder),
+  });
+  // callerFiles after the features: its first look for copies nothing needs comes once they know what they still do.
+  const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, deviceTools, scripted, blender, deviceLoad, status, deviceHealth, settingsTools, agentTools, callerFiles];
   router.use({
-    tools: features.flatMap((f) => /** @type {*} */ (f.tools)),
+    tools: features.flatMap((f) => /** @type {*} */ (f).tools ?? []),
     hooks: {
+      files: callerFiles.forCall,
       guardCall: S.guardCall, timeoutAnswer: S.timeoutAnswer, markedText: S.markedText, targetGone: S.targetGone, transitionBarrier: S.transitionBarrier,
       // STUDIO_USER_RESTART_CLEARS_ON_LIST: a user restart is done once the list shows its window again.
       noteListed: (machine, list) => { S.noteListed(machine, list); L.userActions.listed(machine, list); },
@@ -838,7 +851,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     rules, store, activity, router, server, secrets, leases, auth, adding,
     /** The device link (machines/deviceLink.js): machines paired by code, through their app. */
     devices,
-    features: { studios, playtests, signIn, launch: L, rojo, testCopies, uploads: U, transfer, images, devices: deviceTools, scripted, status, keys, deviceHealth, deviceLoad, blender, staleLinks, problems },
+    features: { studios, playtests, signIn, launch: L, rojo, testCopies, uploads: U, transfer, images, files: callerFiles, devices: deviceTools, scripted, status, keys, deviceHealth, deviceLoad, blender, staleLinks, problems },
     /** The per-install admin token, for the app shell and its dashboard window only. */
     adminToken: () => adminToken,
     /** @type {Map<string, Backend>} */

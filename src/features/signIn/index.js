@@ -20,6 +20,8 @@ import { placeHostResolver } from '../../machines/placeHost.js';
  * @property {(machine: string, backend: *) => import('../../machines/placeHost.js').PlaceHost|null} [placeHost]
  * @property {(change: import('./watch.js').Change) => void} [onSignInChange]
  * @property {{machine: string, state: string, since?: *, at?: *}[]} [signInSeed]  the v2 import's sign-in records
+ * @property {Pick<import('../studios/index.js').Studios, 'connectedListed'|'connectedNow'>} [studios]  which Studios are connected to each machine's
+ *   Studio MCP (studioMcp.js); without it nobody can tell, so no switch is turned on
  * @property {typeof fetch|null} [fetch]  the account-name lookup (studioMcp.js); null names accounts by id
  */
 
@@ -36,11 +38,9 @@ export function createFeature(ctx) {
     hostFor, machines: watchedMachines(router), activity, file: path.join(dataDir, 'studio-mcp.json'), now: ctx.now,
     playtestMachine: (machine) => (router.playtestMachines?.() ?? []).includes(machine),
     fetch: deps.fetch !== undefined ? deps.fetch : fetch,
-    // Studio MCP lists its tools only while a Studio is connected to it: a live list with tools means the switch is on.
-    mcpWorks: (machine) => {
-      const b = router.backends.get(machine);
-      return Boolean(b && b.state === 'connected' && b.toolsFrom === 'live' && b.tools.length > 0);
-    },
+    // A Studio on Studio MCP's own list is connected to it, so its switch is on. Its tools don't say so: it lists them with no Studio connected.
+    studioListed: (machine) => deps.studios?.connectedListed(machine) === true,
+    studioConnected: async (machine) => deps.studios?.connectedNow(machine) ?? { connected: null, why: 'its Studios are not watched' },
   });
   // One timer and one read of each machine per round, for both watches.
   const reader = new StudioLogReader({ hostFor, watches: [watch, studioMcp] });

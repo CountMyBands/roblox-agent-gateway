@@ -8,6 +8,7 @@ import { defineRule, t } from '../define.js';
 const group = 'devices';
 const views = ['Devices', 'list_devices'];
 const DELEGATE = { date: '2026-12-26', ref: 'the user: "make a change so the hub can delegate all permissions to different devices, stop hiding permissions in code to hub only"' };
+const OWN_FILES = { date: '2027-01-01', ref: 'the user: every PC is a full gateway for its own agents, and only the hub controls what each PC may do (docs/EVERY-PC.md)' };
 
 export default [
   // Was the constant DEVICES_PORT until the user made the hub's ports settings (the user, 2026-12-08). Read by
@@ -101,6 +102,23 @@ export default [
     learnedFrom: DELEGATE, applies: 'immediately',
     agentText: "'{device}' may not manage keys: turn on \"Can manage keys\" for it on the hub.",
     appliesTo: [...views, 'Keys'], v2: 'lib/request-guard.js:27-42 (HUB_ONLY: no device could)',
+  }),
+  // Read by src/core/callerFiles.js for an agent whose calls come through that machine's app.
+  defineRule({
+    id: 'devices.canReadOtherFiles', title: 'Can read files on other machines', group,
+    type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
+    why: "On: agents on this machine can use files on the hub's disk, by putting the hub's name before the path. Each use is in the Activity. Off: they use files on their own machine only, which needs no switch. Only the hub can change this.",
+    learnedFrom: OWN_FILES, applies: 'immediately',
+    agentText: "'{device}' may not read files on '{machine}' ({path}): the user turns on \"Can read files on other machines\" for it on the hub. Files on '{device}' need no switch: give their path as it is there.",
+    appliesTo: [...views, 'insert_instance', 'search_place_file', 'upload_images', 'open_test_copy', 'run_blender'], v2: 'none: new in v3',
+  }),
+  defineRule({
+    id: 'devices.canWriteOtherFiles', title: 'Can write files on other machines', group,
+    type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
+    why: "On: agents on this machine can save pictures on the hub's disk, by putting the hub's name before the path. Each one is in the Activity. Off: they save on their own machine only, which needs no switch. Only the hub can change this.",
+    learnedFrom: OWN_FILES, applies: 'immediately',
+    agentText: "'{device}' may not write files on '{machine}' ({path}): the user turns on \"Can write files on other machines\" for it on the hub. Files on '{device}' need no switch: give their path as it is there.",
+    appliesTo: [...views, 'save_image'], v2: 'none: new in v3',
   }),
   // Read by src/features/blender for an agent whose calls come through that machine's app.
   defineRule({

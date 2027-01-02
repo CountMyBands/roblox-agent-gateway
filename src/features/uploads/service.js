@@ -30,6 +30,7 @@ import { createStudioAccess, parseTarget } from './studio.js';
 import { createSecretStore } from '../../secrets/index.js';
 import { RuleRefusal } from '../../rules/decision.js';
 import { uploadTypeOf } from '../../rules/catalog/uploads.js';
+import { givenPath } from '../../core/callAtWork.js';
 import { fill, errorText } from '../../core/text.js';
 import {
   UPLOADS_APPROVAL_ANSWER_INLINE, UPLOADS_APPROVAL_SWEEP_MS, UPLOADS_APPROVAL_WAIT_MS, UPLOADS_APPROVE_NEEDS_CALLER, UPLOADS_APPROVE_NEEDS_CALLER_TEXT,
@@ -772,7 +773,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       seen.add(dedupe);
       const name = String(item.name || (UPLOADS_NAMING_FROM_FILE ? nameFromFile(file) : '')).trim();
       if (!name) throw new ToolError(`'${spec.itemsKey}[${index}]' needs a name.`);
-      items.push({ file, asset: file, name, description: item.description });
+      items.push({ file, asset: givenPath(file), name, description: item.description });
     }
 
     const stage = imageStage();
@@ -2440,6 +2441,8 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     /** Binds the Keys tab: which key signs each use, its checks, Studio's sign-in where chosen (KeysHook). @param {KeysHook} hook */
     useKeys(hook) { keysHook = hook; },
     handleTool,
+    /** The endings a media tool takes from a folder; null for other tools. @param {string} tool @returns {string[]|null} */
+    extensionsOf: (tool) => (MEDIA_TOOLS[tool] ? extensionsFor(MEDIA_TOOLS[tool]) : null),
     describeOutcome,
     applyScreeningPolicy,
     queue,

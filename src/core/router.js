@@ -23,6 +23,7 @@ import { fill, textOf, textResult } from './text.js';
 import { pickPlaytestMachines } from './playtestPick.js';
 import { openPlaceHere, playtestsHere } from './machineMode.js';
 import { formerId } from '../machines/machineId.js';
+import { FileProblem } from './callerFiles.js';
 import { Clients } from './clients.js';
 import { faultFromText, faultOf, markFault, refusalFault } from './fault.js';
 import { DATA_HISTORY_ERROR_CHARS } from '../constants/data.js';
@@ -82,6 +83,7 @@ import {
  * @property {(text: string) => void} [progress] says what a long call is doing; sent on its stream (keepAlive.js)
  * @property {(text: string) => void} [push]     the same, sent on its stream at once
  * @property {AbortSignal} [signal]              aborted when the client cancels the call (notifications/cancelled)
+ * @property {import('./callerFiles.js').CallFiles} [files]  whose disk a path of this call is on, and the files of an agent on a paired PC
  * @property {(name: string, args: Record<string, *>, o?: ForwardOptions) => Promise<ToolResult>} forward  sends a Studio call as the router forwards Studio tools
  *
  * @typedef {object} ForwardOptions  how a gateway tool sends one Studio call (Router.forward)
@@ -111,6 +113,7 @@ import {
  * @property {(machine: string) => {why: string, when: string, checking?: boolean}|null} [outOfPool]  it failed too often in a row and takes no playtests until a trial passes there (playtests.takeOutFailingMachines)
  * @property {(targetStudioId: string, tool?: string, args?: Record<string, *>) => void} [touch]  test copies' idle clock; after the call, the tool and its arguments (TEST_COPIES_FLAG_UNPLAYED)
  * @property {(tool: string, result: ToolResult, args: Record<string, *>) => ToolResult} [saveImages]  saves every returned image on the hub
+ * @property {(call: {tool: string, session?: string, progress?: (text: string) => void, signal?: AbortSignal}) => import('./callerFiles.js').CallFiles} [files]  the files of one call (callerFiles.js)
  * @property {{started: (t: StudioRef) => void, collect: (t: StudioRef, r: ToolResult) => Promise<ToolResult>, takeStoppedByPlay: (fullId: string) => ToolResult|null, beforeStart?: (t: StudioRef) => Promise<void>, startFailed?: (t: StudioRef) => void}} [recordings]
  * @property {() => string[]} [playtestsRunning]  the playtests going now, for a pending update (updateHold)
  * @property {() => string[]} [updateNotes]  what a restart now would cut, never waited for (APP_UPDATE_NAMES_SYNCS_IN_PLAY)
@@ -153,6 +156,9 @@ export const machineBasics = (b) => ({ id: b.id, label: b.label, enabled: b.enab
  * @param {Pick<Backend, 'id'|'label'|'enabled'|'state'>} b
  */
 export const machineNamed = (b) => ({ name: b.id, label: b.label, enabled: b.enabled, state: b.state });
+
+/** A path that can't be used, as gateway tools answer a mistake. @param {FileProblem} e @returns {ToolResult} */
+const fileProblem = (e) => { const value = { ok: false, error: e.message, fault: e.fault }; return { ...textResult(JSON.stringify(value), true), structuredContent: value }; };
 
 export class Router {
   /**
@@ -649,9 +655,12 @@ export class Router {
     const args = given;
     const target = typeof args.target_studio_id === 'string' && args.target_studio_id.includes(':') ? args.target_studio_id : null;
     const handle = this.clients.begin(session, name, { ...(typeof intent === 'string' && intent ? { intent } : {}), ...(target ? { target } : {}), ...(this.#collects(name, args) ? { collect: true } : {}) });
+    const files = this.hooks.files?.({ tool: name, ...(session ? { session } : {}), ...(progress ? { progress } : {}), ...(signal ? { signal } : {}) });
+    const work = () => this.#run(name, rawArgs ?? {}, args, intent, target, session, { agent, progress, push, signal, files });
     try {
-      return await this.#run(name, rawArgs ?? {}, args, intent, target, session, { agent, progress, push, signal });
+      return await (files ? files.run(work) : work());
     } finally {
+      files?.end();
       this.clients.end(handle);
     }
   }
@@ -665,21 +674,22 @@ export class Router {
    * One call's work for call(): hooks, the call, saved images, the Activity entry.
    * @param {string} name @param {Record<string, *>} raw @param {Record<string, *>} args @param {*} intent
    * @param {string|null} target @param {string|undefined} session
-   * @param {{agent?: CallCtx['agent'], progress?: (text: string) => void, push?: (text: string) => void, signal?: AbortSignal}} live whom its key names, the call's stream (keepAlive.js) and cancel signal
+   * @param {{agent?: CallCtx['agent'], progress?: (text: string) => void, push?: (text: string) => void, signal?: AbortSignal, files?: CallCtx['files']}} live whom its key names, the call's stream (keepAlive.js) and cancel signal
    * @returns {Promise<ToolResult>}
    */
-  async #run(name, raw, args, intent, target, session, { agent, progress, push, signal }) {
+  async #run(name, raw, args, intent, target, session, { agent, progress, push, signal, files }) {
     const startedAt = Date.now();
     // Every call naming a test copy resets its idle clock, before and after (TEST_COPIES_TOUCH_ON_EVERY_CALL).
     if (target) this.#hook(() => this.hooks.touch?.(target));
     /** @type {ToolResult} */
     let result;
     try {
-      result = await this.#call(name, args, { ...(typeof intent === 'string' ? { intent } : {}), rawArgs: raw, ...(session ? { session } : {}), ...(agent ? { agent } : {}), ...(progress ? { progress } : {}), ...(push ? { push } : {}), ...(signal ? { signal } : {}) });
+      result = await this.#call(name, args, { ...(typeof intent === 'string' ? { intent } : {}), rawArgs: raw, ...(session ? { session } : {}), ...(agent ? { agent } : {}), ...(progress ? { progress } : {}), ...(push ? { push } : {}), ...(signal ? { signal } : {}), ...(files ? { files } : {}) });
     } catch (e) {
       result = e instanceof RuleRefusal
         ? markFault(textResult(e.message, true), refusalFault(e.decision, e.message))
-        : markFault(textResult(`Gateway could not run '${name}': ${errorText(e)}`, true), 'gateway');
+        : e instanceof FileProblem ? markFault(fileProblem(e), e.fault)
+          : markFault(textResult(`Gateway could not run '${name}': ${errorText(e)}`, true), 'gateway');
     }
     // TOOLS_FAULTS: whose fault a failure was, read before saveImages may hand back a new result object.
     const fault = faultOf(result);
@@ -689,6 +699,8 @@ export class Router {
       const plain = result;
       result = this.#hook(() => this.hooks.saveImages?.(name, plain, args)) ?? plain;
     }
+    // An agent on a paired PC gets the files on its own disk (docs/EVERY-PC.md).
+    if (files?.device) result = await files.deliver(result);
     const machine = this.#machineOf(target);
     // An agent with a key goes by its own name, whatever program it runs in.
     const client = agent && !('unknown' in agent) ? agent.name : this.clients.nameOf(session);
@@ -759,7 +771,8 @@ export class Router {
         const label = this.backends.get(machine)?.label ?? machine;
         this.#refuse({ rule: 'tools.disabled', machine, studio, summary: `Refused '${name}': turned off on '${machine}'`, agentText: AGENT_TEXT_REFUSALS_TOOL_DISABLED_ON_MACHINE, detail: { tool, machine, label } });
       }
-      return feature.handler(args, { ...callCtx, forward: (n, a, o) => this.forward(n, a, o) });
+      const own = callCtx.files ? await callCtx.files.prepare(args) : args;
+      return feature.handler(own, { ...callCtx, forward: (n, a, o) => this.forward(n, a, o) });
     }
     if (name === LIST_TOOL) return this.listStudiosTool(args);
     const send = () => this.#forward(name, args, { capture: true });

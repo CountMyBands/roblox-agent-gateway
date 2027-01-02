@@ -620,7 +620,12 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       fileExists: async (file) => Boolean(await ask('fileExists', { file })),
       launch: async (spec, { background }) => ({ pid: (await ask('launch', { spec, background }))?.pid ?? null }),
       stopStudio: async (pid, o = {}) => { await ask('stopStudio', { pid, file: o.file ?? null }); },
-      writePlace: async (name, place) => {
+      writePlace: async (name, place, { keepAs = null } = {}) => {
+        // A machine that kept this very file makes the copy itself. Whatever goes wrong with that, the file is sent.
+        if (keepAs && offers(machine, 'host.reusePlace').ok) {
+          const own = /** @type {*} */ (await ask('reusePlace', { name, sha256: keepAs }).catch(() => null));
+          if (own?.path) return { path: String(own.path), reused: true };
+        }
         const upload = crypto.randomBytes(ID_BYTES).toString('hex');
         // A file is read one piece at a time: a big place sent to several machines at once filled the hub's memory.
         const from = Buffer.isBuffer(place) ? null : await fs.promises.open(place.file, 'r');
@@ -633,7 +638,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
             const data = from && piece ? await readPiece(from, piece.subarray(0, Math.min(piece.length, size - at)), at) : /** @type {Buffer} */ (place).subarray(at, at + DEVICES_LINK_CHUNK_BYTES);
             await ask('writePlaceChunk', { upload, index: i, data: data.toString('base64') });
           }
-          const out = await ask('writePlace', { upload, name, size, pieces });
+          const out = await ask('writePlace', { upload, name, size, pieces, ...(keepAs ? { keepAs } : {}) });
           return { path: String(out?.path ?? '') };
         } finally { await from?.close(); }
       },

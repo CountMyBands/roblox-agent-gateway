@@ -9,13 +9,13 @@ import WebSocket, { WebSocketServer } from 'ws';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
 import { closeCause, createDeviceLink } from '../src/machines/deviceLink.js';
-import { createDeviceClient } from '../src/devices/client.js';
 import { mergeRoutes } from '../src/devices/routes.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_LINK_PATH, DEVICES_PROTOCOL_VERSION } from '../src/constants/devices.js';
+import { closing, createDeviceClient } from './closing.mjs';
 import { MOCK, waitFor } from './helpers.mjs';
 
-const CLIENT_TIMING = { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400 };
+const CLIENT_TIMING = { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 5000 };
 const STUDIO_MCP = { kind: 'local', command: process.execPath, args: [MOCK], env: {} };
 const LAN = 'ws://192.168.1.71:4760/devices';
 const TAIL = 'ws://hub.tail1234.ts.net:4760/devices';

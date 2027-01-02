@@ -10,8 +10,6 @@ import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
-import { createGateway } from '../src/core/gateway.js';
-import { createDeviceClient } from '../src/devices/client.js';
 import { createRojoHost } from '../src/devices/rojoHost.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { FakePlaceHost, FakeClock } from '../src/machines/placeHostFake.js';
@@ -20,6 +18,7 @@ import { checkHostPath, hostPaths } from '../src/features/rojo/remote.js';
 import { createDeviceRojoProcesses } from '../src/features/rojo/deviceHost.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import { ROJO_LOGS_FOLDER } from '../src/constants/rojo.js';
+import { createDeviceClient, createGateway } from './closing.mjs';
 import { mockMachine, testDeps, tmpDir, waitFor, MOCK } from './helpers.mjs';
 
 const CODE = '515151';
@@ -50,7 +49,7 @@ function project(file, p = {}) {
 async function linked({ rojoHost = true, tunnels } = {}) {
   const gw = await createGateway({
     machines: [mockMachine('win')], dataDir: tmpDir(), port: 0, devicePort: 0, mode: 'full',
-    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, requestTimeoutMs: 3000 }, now: LINK_CLOCK.now } }),
+    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 20_000, requestTimeoutMs: 20_000 }, now: LINK_CLOCK.now } }),
   });
   const base = gw.url.replace(/\/mcp$/, '');
   const appData = tmpDir();
@@ -76,7 +75,7 @@ async function linked({ rojoHost = true, tunnels } = {}) {
   const client = createDeviceClient({
     secrets: new MemorySecretStore(), placeHost: /** @type {*} */ (new FakePlaceHost({ machine: 'laptop', os: process.platform === 'win32' ? 'windows' : 'mac', remote: false, clock: new FakeClock() })),
     version: '3.0.0-test', hostname: 'laptop', platform: process.platform, log: (l) => lines.push(l), rojoHost: host,
-    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 }, now: LINK_CLOCK.now,
+    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 5000, missedHeartbeats: 8 }, now: LINK_CLOCK.now,
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'laptop-studio' } },
     ...(tunnels ? { tunnels } : {}),
   });

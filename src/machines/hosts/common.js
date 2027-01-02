@@ -5,6 +5,7 @@
 // (ids are integers, file paths travel as base64 for PowerShell and as
 // single-quoted literals for sh).
 // v2: lib/place-hosts.js:61-122, 181-269, 286-315.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fill } from '../../core/text.js';
@@ -17,6 +18,7 @@ import {
   STUDIO_HOST_PLACE_FILE_NAME, STUDIO_HOST_REPLICATION_LAG_SETTING, STUDIO_HOST_RESULT_MARK, STUDIO_HOST_STDERR_NOISE_PATTERN, STUDIO_LAUNCH_PROTOCOL_TEMPLATE,
 } from '../../constants/launches.js';
 import { RECORDINGS_SEGMENT_PATTERN } from '../../constants/capture.js';
+import { TEST_COPIES_KEPT_PLACES_SUBDIR, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS } from '../../constants/testCopies.js';
 
 /**
  * @typedef {object} RunOptions
@@ -161,6 +163,97 @@ const PLACE_NAME = new RegExp(STUDIO_HOST_PLACE_FILE_NAME);
 export function checkPlaceName(name) {
   if (!PLACE_NAME.test(String(name))) throw new Error(`not a place file name: ${name}`);
   return String(name);
+}
+
+// ------------------------------------------------------------ place files in the copy folder
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** A file's sha256, read in pieces. @param {string} file @returns {Promise<string>} */
+export function hashFile(file) {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256');
+    fs.createReadStream(file).on('error', reject).on('data', (chunk) => hash.update(chunk)).on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
+/** Where a place file is kept (TEST_COPIES_KEPT_PLACES_SUBDIR). @param {string} dir the copy folder @param {*} sha256 */
+function keptPlace(dir, sha256) {
+  if (!/^[0-9a-f]{64}$/.test(String(sha256))) throw new Error(`not a sha256: ${sha256}`); // not-a-rule: a sha256 in hex
+  return path.join(dir, TEST_COPIES_KEPT_PLACES_SUBDIR, String(sha256));
+}
+
+/** Deletes the kept files no copy was made from for TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS. @param {typeof fs.promises} files @param {string} dir */
+async function clearKept(files, dir) {
+  const folder = path.join(dir, TEST_COPIES_KEPT_PLACES_SUBDIR);
+  const oldest = Date.now() - TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS * DAY_MS;
+  for (const name of await files.readdir(folder).catch(() => /** @type {string[]} */ ([]))) {
+    const at = path.join(folder, name);
+    const stat = await files.stat(at).catch(() => null);
+    if (stat && stat.mtimeMs < oldest) await files.rm(at, { force: true }).catch(() => {});
+  }
+}
+
+/** Copies a file under a name of its own, then renames it: nobody finds half of it. @param {typeof fs.promises} files @param {string} from @param {string} to @param {string} part @param {string} [sha256] what it must hold */
+async function copyWhole(files, from, to, part, sha256) {
+  try {
+    await files.copyFile(from, part, fs.constants.COPYFILE_FICLONE);
+    if (sha256 && await hashFile(part) !== sha256) throw new Error('the kept place file is not what was kept');
+    // Its time is when it was last used, not its source's (clearKept).
+    const used = new Date();
+    await files.utimes(part, used, used);
+    await files.rename(part, to);
+  } catch (e) {
+    await files.rm(part, { force: true }).catch(() => {});
+    throw e;
+  }
+}
+
+/**
+ * Writes a place file into the copy folder. keepAs: its sha256, checked once it is written; it is then kept for the next
+ * copy too (reusePlaceFile). Not being able to keep it fails nothing.
+ * @param {{files: typeof fs.promises, dir: string, name: string, place: Buffer|{file: string}, keepAs?: string|null}} o
+ * @returns {Promise<{path: string}>}
+ */
+export async function writePlaceFile({ files, dir, name, place, keepAs = null }) {
+  checkPlaceName(name);
+  const kept = keepAs ? keptPlace(dir, keepAs) : null;
+  await files.mkdir(dir, { recursive: true });
+  await clearKept(files, dir);
+  const file = path.join(dir, name);
+  if (Buffer.isBuffer(place)) await files.writeFile(`${file}.part`, place);
+  else await files.copyFile(place.file, `${file}.part`);
+  if (kept && await hashFile(`${file}.part`) !== keepAs) {
+    await files.rm(`${file}.part`, { force: true }).catch(() => {});
+    throw new Error('the place file did not arrive as it was sent');
+  }
+  await files.rename(`${file}.part`, file);
+  if (kept) {
+    try {
+      await files.mkdir(path.dirname(kept), { recursive: true });
+      await copyWhole(files, file, kept, `${kept}.${name}.part`);
+    } catch { /* the next copy is sent again */ }
+  }
+  return { path: file };
+}
+
+/**
+ * A new copy of a place file this machine kept, or null when it has none with this content: it is then sent again.
+ * @param {{files: typeof fs.promises, dir: string, name: string, sha256: string}} o @returns {Promise<{path: string}|null>}
+ */
+export async function reusePlaceFile({ files, dir, name, sha256 }) {
+  checkPlaceName(name);
+  const kept = keptPlace(dir, sha256);
+  await clearKept(files, dir);
+  if (!await files.stat(kept).catch(() => null)) return null;
+  const file = path.join(dir, name);
+  try { await copyWhole(files, kept, file, `${file}.part`, sha256); } catch {
+    await files.rm(kept, { force: true }).catch(() => {});
+    return null;
+  }
+  const used = new Date();
+  await files.utimes(kept, used, used).catch(() => {});
+  return { path: file };
 }
 
 const SEGMENT = new RegExp(RECORDINGS_SEGMENT_PATTERN);

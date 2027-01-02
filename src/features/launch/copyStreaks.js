@@ -25,16 +25,16 @@ export function causeOf(record) {
 }
 
 /**
- * @param {{activity: Activity, now?: () => number, label?: (machine: string) => string, mcpProblem?: (machine: string) => string|null, onRaised?: (machine: string) => void}} o
+ * @param {{activity: Activity, now?: () => number, label?: (machine: string) => string, mcpCause?: (machine: string) => string|null, onRaised?: (machine: string) => void}} o
  *   onRaised: told once as the alert goes up (the Studio link log takes a snapshot of that machine)
- *   mcpProblem: the MCP-setting watch's sentence while Studio's MCP server is off there (the likelier cause)
+ *   mcpCause: Studio's MCP switch as the cause, when it is off there or can't be read (the likelier cause)
  */
-export function createCopyStreaks({ activity, now = Date.now, label = (m) => m, mcpProblem = () => null, onRaised = () => {} }) {
+export function createCopyStreaks({ activity, now = Date.now, label = (m) => m, mcpCause = () => null, onRaised = () => {} }) {
   /** @type {Map<string, Streak>} */
   const streaks = new Map();
 
   /** @param {string} machine @param {Streak} s */
-  const causeNow = (machine, s) => (mcpProblem(machine) ? "Studio's MCP server is off for the signed-in account" : s.cause);
+  const causeNow = (machine, s) => mcpCause(machine) ?? s.cause;
 
   /** A launch settled: a test copy's outcome moves its machine's streak. @param {LaunchRecord} record */
   function settled(record) {

@@ -51,7 +51,7 @@ test("one failed background read keeps the last known counts; they move again on
     await b.waitFor(`${UPLOADS} === '2' && ${BADGE} === '3' && ${PILL} === '4 need you'`, 15000, 'the counts');
     for (const p of ['/tray', '/keys', '/devices-map']) failing.add(p);
     const from = trays;
-    for (const until = Date.now() + 20000; trays < from + 2 && Date.now() < until;) await new Promise((r) => setTimeout(r, 100));
+    for (const until = Date.now() + 60_000; trays < from + 2 && Date.now() < until;) await new Promise((r) => setTimeout(r, 100));
     await new Promise((r) => setTimeout(r, 300)); // not-a-rule: the page draws the failed read
     assert.deepEqual(await b.eval(`[${UPLOADS}, ${BADGE}, ${PILL}]`), ['2', '3', '4 need you'], 'nothing looks solved because a read failed');
     failing.clear(); waiting = 0;

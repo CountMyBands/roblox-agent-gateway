@@ -129,6 +129,8 @@ each is off until it does. A refusal is 403 with the switch as its `reason`, and
 | **Can approve uploads** (`devices.canApprove`) | approve, decline and screen again every upload, not only those of its own agents |
 | **Can review declined uploads** (`devices.canReviewDeclined`) | reopen an upload the screening declined; approving it also takes Can approve uploads |
 | **Can control Studio windows** (`devices.canControlStudios`) | save, restart and close Studio windows on every machine. On its own machine it always can |
+| **Can read files on other machines** (`devices.canReadOtherFiles`) | its agents may use files on the hub's disk, by its name before the path. Files on its own need no switch |
+| **Can write files on other machines** (`devices.canWriteOtherFiles`) | its agents may save pictures on the hub's disk the same way |
 | **Can publish games** (`devices.canPublish`) | publish an open window to its live game, with the hub's key |
 | **Can run Blender on other machines** (`devices.canRunBlender`) | its agents' Blender jobs may run on any machine that can open Blender. Off: only on itself |
 | **Can manage Rojo projects** (`devices.canManageRojo`) | add, start, stop, open, sync and remove projects, and install the plugin; its Studio plugin's panel can too |
@@ -319,8 +321,27 @@ with the parked copies (`TRANSFER_RELAY_TTL_HOURS`). No path on the hub is taken
 
 ### Files
 
-A paired machine's app opens files there for the calls of its own agents (`src/devices/filesHost.js`): the first part of making a
-path in a tool mean the PC of the agent that wrote it ([EVERY-PC.md](EVERY-PC.md)). No tool uses it yet.
+A path in a tool call is on the PC of the agent that wrote it ([EVERY-PC.md](EVERY-PC.md)). `src/core/callerFiles.js` on the hub
+decides whose disk a path is on, for every gateway tool, from the MCP session, never from an argument. A paired machine's app
+opens the files there (`src/devices/filesHost.js`).
+
+| An agent on a paired PC writes | It means |
+|---|---|
+| `/art/sign.png`, `C:\art\sign.png`, `studio_mac:/art/sign.png` (its own machine) | the file on its own PC. Needs no switch |
+| `studio_pc:C:\art\sign.png` (the hub) | the hub's file: reading needs **Can read files on other machines**, writing (`save_image`) **Can write files on other machines**. Each use is in the Activity. The hub's own data folder stays closed, except its results |
+| `den_pc:/art/sign.png` (a third machine) | refused for now |
+| a folder for `source_dir`, `staged_dir` or `project_path` | refused: projects are on the hub. `ref` tests a pushed branch from any PC |
+
+For an agent on the hub nothing changes. An app from before this can't open files: a path is then refused with "update the app
+on that PC", never looked up on the hub, and results stay on the hub and say so.
+
+- **Files in** (`DEVICES_FILES_ARGUMENTS`): the tool works on a copy in the hub's `<data>/from-machines/<machine>`. It goes when the call
+  ends, or once the Blender job or waiting test copy it was for has read it (looked at every `DEVICES_FILES_SWEEP_MS`).
+  `insert_instance` and `search_place_file` make no copy: only the model, the piece or the answer crosses.
+- **Results out.** Pictures, clips, Blender's files, a run's whole answer and `save_instances`' files are sent to `<data>/results` of the
+  caller's app, and the answer names them there, with `files_on`. Only what the gateway itself saved for that call is sent: a path that a
+  script printed is text. The hub keeps its copy too, and both go at the same age (`data.images.keepDays`, `data.recordings.keepDays`,
+  `data.blender.keepDays`; `save_instances`' files after `TRANSFER_RELAY_TTL_HOURS` on the hub and a day there).
 
 - **What it opens.** A path that a running call of an agent on that machine names, or that lies in a folder the call names.
   The app passes the call on, so it knows its arguments itself. When the call ends, the path is closed again and an
@@ -340,10 +361,42 @@ path in a tool mean the PC of the agent that wrote it ([EVERY-PC.md](EVERY-PC.md
   other call go on.
 - **In memory** a file is never whole: it crosses in pieces of `DEVICES_LINK_CHUNK_BYTES`. One that changes meanwhile is an error.
 
+### Code
+
+The app can freeze the code of a project or checkout on its machine for a test run (`src/devices/codeHost.js`), with the hub's own
+code (`features/scripted/sources.js`), git's part of it included, at one moment. The hub (`features/scripted/codeThere.js`) reads
+that copy into the run's own folder. No tool asks for it yet: that comes with the next update, once every app knows these requests.
+
+```
+hub -> app  code.start {"format","code","project"|"inRepo":{"file","origin"},"name","change"?,"sourceDir"?,"stagedDir"?,"ref"?,"linkedRefs"?,"place"?,"rules"}   {"format"}
+hub -> app  code.state {"code","version","turn"}     {"version","doing","began","late"?,"done"?:{"size"},"error"?,"fault"?}
+hub -> app  code.read {"code","parts":[{"file","offset","length"}]}   {"data"}: gzip, base64; file 0 says what the copy is
+hub -> app  code.drop {"code"}                       the copy there goes
+hub -> app  code.game {"project"}                    {"text"|null,"place":{"file"}|{"error"}|null}: the game's own file for run_playtest beside the project file, and the place file it names
+hub -> app  code.git {"project"}                     {"commit","uncommitted"} | null
+```
+
+- **What the app opens** (`features/scripted/reach.js`): of what the project file maps, only what is really in the project folder's
+  own git checkout, in the `source_dir` or `staged_dir` the call names, or in another git checkout that the project on that machine
+  leads to already (a linked repo). A branch that maps or links to more of that disk is refused (`DEVICES_CODE_OUTSIDE_TEXT`), and so
+  is a folder in no checkout. Never its own data folder. The hub reads its own projects as its live Rojo servers do.
+- **What the hub checks** before it writes anything: every name stays inside the run's folder, no two differ only by case, and the
+  bytes of each file have the hash the app gave. Files the hub already has from another run are not sent again.
+- **Settings** are the hub's (`DEVICES_CODE_RULES`): the app gets them with `code.start`.
+- **Left behind.** The copy on the app's machine goes when the hub has it, when the run ends, when the hub has not asked for
+  `DEVICES_LINK_PIECES_ABANDONED_MS`, and at the app's next start.
+- **The place file** a project names beside its project file (`scripted/placeFile.js`) is read on the project's machine, frozen with
+  the code and sent with it. The note says where it is, so it may be anywhere on that machine's own disks, but it and what it links to
+  have to be a `.rbxl` or `.rbxlx`, and not in the app's data folder. **Places agents can't playtest** goes by its name there.
+- **Two versions.** An older app gets "update the app on that PC" (`DEVICES_CODE_APP_TOO_OLD_TEXT`), a newer one "update the hub"
+  (`DEVICES_CODE_HUB_TOO_OLD_TEXT`), and nothing is tested. They compare `DEVICES_CODE_FORMAT`, and each end refuses a name it does
+  not know in what the other sends, so nothing is left out without a word.
+
 ### Blender jobs
 
 An agent runs Blender with `run_blender`: a Python script, a `.blend` to open and any files it needs go in, and what the
-script writes into the folder `out` comes back to the hub (`<data>/blender/<job>/`, kept `data.blender.keepDays` days).
+script writes into the folder `out` comes back to the hub (`<data>/blender/<job>/`, kept `data.blender.keepDays` days), and from
+there to the PC of the agent (Files, above).
 `blender_result` waits for a longer job, reads it again or ends it.
 
 - **Which machines**: those with **Can open Blender** on (`blender.allowed`, off everywhere until the user or the person

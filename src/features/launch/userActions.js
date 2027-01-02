@@ -22,8 +22,11 @@
 //            then publish.js downloads that saved version and posts it to
 //            Open Cloud as the live version. The dashboard confirms first
 //            ("This updates the live game"); check() gives the button's reason.
-// Never during a playtest: close_studio and restart.js refuse that already;
-// publish checks it here.
+// A playtest never blocks the user. Close and Restart end it with the window: a
+// run_playtest run lets go of its copy first (fromRun), so that share stops there
+// and never opens another copy. Save and Publish need Edit mode, so in Play they
+// answer needsConfirm until the click comes with stopPlaytest, which stops Play.
+// Agents' close_studio still refuses (STUDIO_CLOSE_NOT_DURING_PLAYTEST).
 import { fill, errorText } from '../../core/text.js';
 import { baseName } from '../../machines/placeHost.js';
 import { STUDIO_USER_ACTION_TEXTS, STUDIO_USER_RESTART_ANSWER_MS, STUDIO_USER_RESTART_CLEARS_ON_LIST, STUDIO_USER_RESTART_SHOW_FAILED_MS, STUDIO_USER_RESTART_START_PAGE, STUDIO_LAUNCH_CONNECT_TIMEOUT_MS } from '../../constants/launches.js';
@@ -33,7 +36,7 @@ import { placeIdInName } from './studios.js';
 const bareName = (name) => String(name ?? '').replace(/\s*\(placeId:\s*\d+\)\s*$/i, '').trim().toLowerCase();
 
 /**
- * @typedef {{ok: boolean, message?: string, error?: string, target_studio_id?: string|null, unsaved_work?: string, version?: number|null, technical?: string, busy?: boolean}} ActionResult
+ * @typedef {{ok: boolean, message?: string, error?: string, target_studio_id?: string|null, unsaved_work?: string, version?: number|null, technical?: string, busy?: boolean, needsConfirm?: boolean, reason?: string}} ActionResult
  * @typedef {'save'|'publish'|'stop'|'restart'} Action
  */
 
@@ -52,7 +55,9 @@ export const USER_ACTIONS = /** @type {const} */ (['save', 'publish', 'stop', 'r
  * @param {(fullId: string) => {placeId?: number|null, universeId?: number|null}|null} [o.placeInfo] the studios feature's place for a window
  * @param {(placeId: number) => Promise<number|null>} [o.findUniverse]
  * @param {import('./publish.js').Publisher|null} [o.publisher]
- * @param {(fullId: string) => *} [o.playtestHolder]
+ * @param {<T>(fullId: string, work: () => Promise<T>) => Promise<T>} [o.fromRun] does work on a copy once the run_playtest run using it
+ *   has let go of it (any other window: at once)
+ * @param {(fullId: string) => Promise<{ok: boolean, error?: string}>} [o.stopPlay] stops Play in a window and waits for Edit mode
  * @param {(fullId: string) => {project: string, by: string}[]} [o.syncsOf] the Rojo syncs a window holds (ROJO_CONNECT_CARRY_ON_RESTART)
  * @param {(o: {fromId: string, machine: string, place: {place_id: number}|{file: string}, held: {project: string, by: string}[], targetStudioId: string|null}) => void} [o.carryOnReopen]
  *   a restart reopened the window's place: its syncs go to the new window once it connects
@@ -61,7 +66,7 @@ export const USER_ACTIONS = /** @type {const} */ (['save', 'publish', 'stop', 'r
  * @param {() => number} [o.now]
  * @param {(ms: number) => Promise<void>} [o.sleep]
  */
-export function createUserActions({ activity, studios, launcher, closer, restarter, testCopies, windowName = () => null, placeInfo = () => null, findUniverse = async () => null, publisher = null, playtestHolder = () => null, processPlaceOf = async () => null, syncsOf = () => [], carryOnReopen = () => {}, now = Date.now, sleep = (ms) => new Promise((r) => { const t = setTimeout(r, ms); t.unref?.(); }) }) {
+export function createUserActions({ activity, studios, launcher, closer, restarter, testCopies, windowName = () => null, placeInfo = () => null, findUniverse = async () => null, publisher = null, fromRun = (_id, work) => work(), stopPlay = async () => ({ ok: false, error: 'Play cannot be stopped from here' }), processPlaceOf = async () => null, syncsOf = () => [], carryOnReopen = () => {}, now = Date.now, sleep = (ms) => new Promise((r) => { const t = setTimeout(r, ms); t.unref?.(); }) }) {
   /** The window as the user knows it: a copy's purpose or file, else its place's name or file. @param {string} id */
   const nameOf = (id) => {
     const copy = testCopies()?.testCopyOf(id);
@@ -133,8 +138,33 @@ export function createUserActions({ activity, studios, launcher, closer, restart
     return null;
   }
 
-  /** @param {string} id @returns {Promise<ActionResult>} */
-  async function save(id) {
+  /**
+   * Edit mode for Save and Publish: null once the window is in it (or its mode can't be read: the save says why).
+   * In Play, asks first (needsConfirm); with stopPlaytest it stops Play, taking a run's copy from the run.
+   * @param {string} id @param {boolean} stopPlaytest @returns {Promise<ActionResult|null>}
+   */
+  async function editMode(id, stopPlaytest) {
+    const state = await studios.mode(id).catch(() => null);
+    if (!state || state.mode === 'Edit') return null;
+    if (!stopPlaytest) return { ok: false, needsConfirm: true, reason: 'playtest_running', error: say(STUDIO_USER_ACTION_TEXTS.playing, id) };
+    const stopped = await fromRun(id, () => stopPlay(id)).catch((e) => ({ ok: false, error: errorText(e) }));
+    if (stopped.ok) return null;
+    const message = say(STUDIO_USER_ACTION_TEXTS.stopPlayFailed, id, { error: stopped.error || 'Studio did not go back to Edit mode' });
+    record(id, message, false);
+    return { ok: false, error: message };
+  }
+
+  /**
+   * Close's work, the user's confirmed click: their own windows too, edits and any playtest thrown away. The run using a
+   * copy lets go of it first.
+   * @param {string} id
+   */
+  const closeAsUser = (id) => fromRun(id, () => closer.close({ target_studio_id: id, user_studio: true, discard_unsaved: true }, { byUser: true }));
+
+  /** @param {string} id @param {boolean} [stopPlaytest] @returns {Promise<ActionResult>} */
+  async function save(id, stopPlaytest = false) {
+    const held = await editMode(id, stopPlaytest);
+    if (held) return held;
     const r = await studios.save(id);
     const ok = r.status === 'Saved' || r.status === 'NotNeeded';
     const message = ok ? say(STUDIO_USER_ACTION_TEXTS.saved, id)
@@ -160,18 +190,19 @@ export function createUserActions({ activity, studios, launcher, closer, restart
     return { placeId, universeId: Number(info?.universeId || opened?.place?.universe_id || 0) || null };
   }
 
-  /** @param {string} id @returns {Promise<ActionResult>} */
-  async function publish(id) {
+  /** @param {string} id @param {boolean} [stopPlaytest] @returns {Promise<ActionResult>} */
+  async function publish(id, stopPlaytest = false) {
     const fail = (/** @type {string} */ message) => { record(id, message, false); return { ok: false, error: message }; };
     const target = publishable(id);
     if ('why' in target) return fail(say(STUDIO_USER_ACTION_TEXTS.publishFailed, id, { error: target.why }));
     if (!publisher) return fail(say(STUDIO_USER_ACTION_TEXTS.publishFailed, id, { error: STUDIO_USER_ACTION_TEXTS.publishNotSetUp }));
-    if (playtestHolder(id)) return fail(say(STUDIO_USER_ACTION_TEXTS.publishPlaying, id));
     let universeId = target.universeId;
     if (!universeId) { try { universeId = await findUniverse(target.placeId); } catch { universeId = null; } }
     if (!universeId) return fail(say(STUDIO_USER_ACTION_TEXTS.publishFailed, id, { error: `the universe of place ${target.placeId} could not be looked up` }));
     const why = await publisher.whyNot(universeId);
     if (why) return fail(say(STUDIO_USER_ACTION_TEXTS.publishFailed, id, { error: why }));
+    const held = await editMode(id, stopPlaytest);
+    if (held) return held;
     // Saved first, so Roblox's latest saved version is what the window shows.
     const saved = await studios.save(id);
     if (saved.status !== 'Saved' && saved.status !== 'NotNeeded') {
@@ -194,7 +225,7 @@ export function createUserActions({ activity, studios, launcher, closer, restart
 
   /** @param {string} id @returns {Promise<ActionResult>} */
   async function stop(id) {
-    const r = await closer.close({ target_studio_id: id, user_studio: true, discard_unsaved: true });
+    const r = await closeAsUser(id);
     const message = r.ok ? say(STUDIO_USER_ACTION_TEXTS.stopped, id) : say(STUDIO_USER_ACTION_TEXTS.stopFailed, id, { error: r.userError || r.error || r.message || 'it could not be closed' });
     record(id, message, Boolean(r.ok), r.technical);
     return r.ok ? { ok: true, message, ...(r.unsaved_work ? { unsaved_work: r.unsaved_work } : {}) } : { ok: false, error: message, ...(r.technical ? { technical: r.technical } : {}) };
@@ -204,10 +235,9 @@ export function createUserActions({ activity, studios, launcher, closer, restart
   async function restart(id) {
     if (testCopies()?.testCopyOf(id)) {
       // restart.js keeps the copy's file, so it reopens with its purpose and name; the user's click throws its edits away.
-      const r = await restarter.restart(id, { why: 'from the dashboard', discardUnsaved: true, userClick: true });
-      const reason = r.reason === 'playtest' || r.reason === 'playing' ? STUDIO_USER_ACTION_TEXTS.restartPlaying : null;
+      const r = await fromRun(id, () => restarter.restart(id, { why: 'from the dashboard', discardUnsaved: true, userClick: true }));
       const message = r.ok ? say(STUDIO_USER_ACTION_TEXTS.restarted, id)
-        : say(reason ?? STUDIO_USER_ACTION_TEXTS.restartFailed, id, { error: r.reason === 'no_process' ? STUDIO_USER_ACTION_TEXTS.noProcess : r.error || r.reason || 'it could not be restarted' });
+        : say(STUDIO_USER_ACTION_TEXTS.restartFailed, id, { error: r.reason === 'no_process' ? STUDIO_USER_ACTION_TEXTS.noProcess : r.error || r.reason || 'it could not be restarted' });
       const technical = !r.ok && r.reason === 'no_process' ? r.error ?? null : null;
       record(id, message, r.ok, technical);
       return r.ok ? { ok: true, message, target_studio_id: r.target_studio_id ?? null } : { ok: false, error: message, ...(technical ? { technical } : {}) };
@@ -224,7 +254,7 @@ export function createUserActions({ activity, studios, launcher, closer, restart
     const held = syncsOf(id);
     // The reopened window keeps its owner: the user's own (a second user's, the user's) stays theirs, never "opened by an agent"; one an agent opened stays the agent's.
     const agentsWindow = launcher.openedAs(id)?.launched === true;
-    const closed = await closer.close({ target_studio_id: id, user_studio: true, discard_unsaved: true });
+    const closed = await closeAsUser(id);
     if (!closed.ok) {
       const message = say(STUDIO_USER_ACTION_TEXTS.restartFailed, id, { error: closed.userError || closed.error || closed.message || 'it could not be closed' });
       record(id, message, false, closed.technical);
@@ -257,7 +287,7 @@ export function createUserActions({ activity, studios, launcher, closer, restart
    */
   async function restartToStartPage(id, machine) {
     const agentsWindow = launcher.openedAs(id)?.launched === true;
-    const closed = await closer.close({ target_studio_id: id, user_studio: true, discard_unsaved: true });
+    const closed = await closeAsUser(id);
     if (!closed.ok) {
       const message = say(STUDIO_USER_ACTION_TEXTS.restartFailed, id, { error: closed.userError || closed.error || closed.message || 'it could not be closed' });
       record(id, message, false, closed.technical);
@@ -357,18 +387,29 @@ export function createUserActions({ activity, studios, launcher, closer, restart
     },
 
     /**
+     * Devices' Close (POST /api/studios/close), answered as close_studio answers. A test copy closes at once; any other
+     * window only with confirm (the dashboard's dialog), before which close_studio's own refusal says what it would end.
+     * @param {string} id @param {{confirm?: boolean}} [o] @returns {Promise<Record<string, *>>}
+     */
+    async close(id, { confirm = false } = {}) {
+      const target = String(id ?? '').trim();
+      return confirm || testCopies()?.testCopyOf(target) ? closeAsUser(target) : closer.close({ target_studio_id: target });
+    },
+
+    /**
      * Runs one of the user's buttons on a window.
      * @param {string} id the window's target_studio_id @param {string} action
+     * @param {{stopPlaytest?: boolean}} [o] stopPlaytest: the user said yes to stopping the playtest there (Save, Publish)
      * @returns {Promise<ActionResult>}
      */
-    async run(id, action) {
+    async run(id, action, { stopPlaytest = false } = {}) {
       const target = String(id ?? '').trim();
       if (!target.includes(':')) return { ok: false, error: `Not a Studio window: '${target}'.` };
       if (!USER_ACTIONS.includes(/** @type {*} */ (action))) return { ok: false, error: `Unknown action '${action}': ${USER_ACTIONS.join(', ')}.` };
       if (await closedAlready(target)) return { ok: false, error: STUDIO_USER_ACTION_TEXTS.windowClosed };
       named.set(target, nameOf(target));
-      if (action === 'save') return save(target);
-      if (action === 'publish') return publish(target);
+      if (action === 'save') return save(target, stopPlaytest);
+      if (action === 'publish') return publish(target, stopPlaytest);
       if (action === 'stop') return stop(target);
       if (action === 'restart') return restart(target);
       return { ok: false, error: `Unknown action '${action}': ${USER_ACTIONS.join(', ')}.` };

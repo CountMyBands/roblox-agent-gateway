@@ -9,7 +9,8 @@
 //   1. who opened it: only windows the gateway launched, unless
 //      user_studio: true (STUDIO_CLOSE_GATEWAY_OPENED_ONLY);
 //   2. a playtest: a window in Play, or one an agent holds a playtest turn
-//      on, is never closed (STUDIO_CLOSE_NOT_DURING_PLAYTEST);
+//      on, is never closed for an agent (STUDIO_CLOSE_NOT_DURING_PLAYTEST);
+//      the user's own Close or Restart (byUser) ends the playtest with it;
 //   3. unsaved work, compared with the window's undo baseline (unsaved.js):
 //      edits outside Team Create, or a window it can't judge, need
 //      discard_unsaved: true (STUDIO_CLOSE_UNSAVED_CHECK).
@@ -116,8 +117,12 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     return { problem: `${matches.length} Studio processes on that machine show this window's place (pids ${matches.map((p) => p.pid).join(', ')}), so the gateway cannot tell which one is this window` };
   }
 
-  /** @param {Record<string, *>} args */
-  async function close(args = {}) {
+  /**
+   * @param {Record<string, *>} args close_studio's arguments
+   * @param {{byUser?: boolean}} [o] byUser: the user's own confirmed click on the dashboard, so a playtest there ends with the window.
+   *   Never one of the tool's arguments: an agent can't pass it.
+   */
+  async function close(args = {}, { byUser = false } = {}) {
     const id = String(args.target_studio_id ?? '').trim();
     const colon = id.indexOf(':');
     if (colon <= 0 || !id.slice(colon + 1)) {
@@ -138,14 +143,15 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     }
 
     // 2. A playtest.
-    if (STUDIO_CLOSE_NOT_DURING_PLAYTEST) {
+    const playtestHolds = STUDIO_CLOSE_NOT_DURING_PLAYTEST && !byUser;
+    if (playtestHolds) {
       const holder = playtestHolder(id);
       if (holder && (holder.state === 'playing' || holder.state === 'granted')) {
         return refuse(id, 'playtest_running', { constant: 'launches.STUDIO_CLOSE_NOT_DURING_PLAYTEST', summary: `Refused to close ${id}: an agent holds a playtest turn there`, agentText: `An agent${holder.label ? ` (${holder.label})` : ''} holds a playtest turn on '${id}' (${holder.state}). Do not close it under them: if that is you, stop play (start_stop_play is_start: false) and release your ticket first.` });
       }
     }
     const state = await studios.mode(id).catch(() => null);
-    if (STUDIO_CLOSE_NOT_DURING_PLAYTEST && state && state.mode !== 'Edit') {
+    if (playtestHolds && state && state.mode !== 'Edit') {
       return refuse(id, 'playtest_running', { constant: 'launches.STUDIO_CLOSE_NOT_DURING_PLAYTEST', summary: `Refused to close ${id}: it is in ${state.mode} mode`, agentText: `'${id}' is in ${state.mode} mode: a playtest is running. Stop it first (start_stop_play is_start: false) if you started it; if the user is playtesting, leave the window open.` });
     }
 
