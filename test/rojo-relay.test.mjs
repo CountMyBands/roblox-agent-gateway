@@ -17,6 +17,7 @@ import net from 'node:net';
 import tls from 'node:tls';
 import fs from 'node:fs';
 import path from 'node:path';
+import { zstdDecompressSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';
 import { createRelay } from '../src/features/rojo/relay.js';
@@ -170,6 +171,51 @@ test('LAN: Studio\'s plain HTTP on its own machine reaches Rojo through the forw
   const refused = w.decisions().filter((d) => d.constant === 'rojo.ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY');
   assert.deepEqual(refused.map((d) => d.detail.status).sort(), [401, 403], 'one Decision per kind of refusal, not per request');
   assert.ok(refused.every((d) => d.action === 'refuse' && d.detail.link === 'lan'));
+});
+
+test('what Rojo answers is compressed on its way for a client that unpacks it, and only then; one that breaks off never looks whole', async (t) => {
+  const whole = Buffer.from('local x = 1 -- a line of code\n'.repeat(20_000));
+  /** @type {string[]} */
+  const asked = [];
+  const rojo = http.createServer((req, res) => {
+    asked.push(String(req.url));
+    res.writeHead(200, { 'content-type': 'application/msgpack', 'content-length': whole.length });
+    if (req.url !== '/api/read/broken') return res.end(whole);
+    res.write(whole.subarray(0, whole.length / 2));
+    setTimeout(() => res.destroy(), 20);
+  });
+  await new Promise((r) => rojo.listen(0, '127.0.0.1', r));
+  const relay = createRelay({ address: '127.0.0.1', port: 0, targetPort: rojo.address().port, check: async (secret) => (secret === 'right' ? { ok: true } : { ok: false, status: 401, why: 'no' }) });
+  await relay.start();
+  t.after(() => Promise.all([relay.close(), new Promise((r) => { rojo.closeAllConnections(); rojo.close(r); })]));
+  /** @param {string} url @param {Record<string, string>} headers @returns {Promise<{headers: http.IncomingHttpHeaders, status: number|undefined, body: Buffer}>} */
+  const ask = (url, headers, secret = 'right') => new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port: relay.address()?.port, path: url, agent: false, headers: { ...headers, [ROJO_PLUGIN_SECRET_HEADER]: secret } }, (res) => {
+      const all = [];
+      res.on('data', (d) => all.push(d));
+      res.on('error', reject);
+      res.on('end', () => resolve({ headers: res.headers, status: res.statusCode, body: Buffer.concat(all) }));
+    }).on('error', reject);
+  });
+  const STUDIO = { 'accept-encoding': 'deflate, gzip, zstd' };
+
+  const packed = await ask('/api/read/1', STUDIO);
+  assert.equal(packed.headers['content-encoding'], 'zstd');
+  assert.equal(packed.headers['content-type'], 'application/msgpack');
+  assert.equal(packed.headers['content-length'], undefined, 'not the length it had before');
+  assert.ok(packed.body.length < whole.length / 10, `${packed.body.length} bytes`);
+  assert.deepEqual(zstdDecompressSync(packed.body), whole);
+
+  const plain = await ask('/api/read/1', { 'accept-encoding': 'gzip' });
+  assert.equal(plain.headers['content-encoding'], undefined);
+  assert.deepEqual(plain.body, whole);
+
+  await assert.rejects(ask('/api/read/broken', STUDIO), /aborted|socket hang up|ECONNRESET/);
+
+  const refused = await ask('/api/read/1', STUDIO, 'wrong');
+  assert.equal(refused.status, 401);
+  assert.equal(refused.headers['content-encoding'], undefined);
+  assert.equal(asked.length, 3, 'Rojo never saw the refused one');
 });
 
 test('LAN: the WebSocket goes through the forwarder and the TLS relay byte for byte, only for the lease holder', async (t) => {

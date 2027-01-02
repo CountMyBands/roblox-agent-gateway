@@ -440,6 +440,15 @@ export const ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY = true;
 export const ROJO_TUNNEL_SECRET_CHECK = true;
 
 /**
+ * What Rojo answers is compressed on its way to another machine, when the Studio there says it unpacks it.
+ *
+ * Why: a sync starts with the whole project in one answer: 109 MB for a big game, sent uncompressed to every test copy. Over a home connection that was most of a copy's sync (2027-01-01: half of them took over 30 s and 45 s on two PCs reached over the internet, 7 s and 8 s on two nearby). Compressed it is 32 MB, for 0.8 s of one processor core on the hub.
+ * v2: none (v2 synced only on the hub)
+ * Applies to: a sync over a tunnel, Tailscale or the LAN (features/rojo/relay.js)
+ */
+export const ROJO_LINKS_COMPRESSED = true;
+
+/**
  * LAN sync is encrypted: TLS between the gateway's own apps, pinned to the hub's certificate.
  *
  * Why: the user (Q17): Rojo sync over the LAN must be encrypted, by default. Studio's Rojo client can't pin a certificate and refuses a self-signed one, so the encrypted hop is between the gateway's processes: the hub's LAN relay serves only TLS with the hub's certificate (src/tls/hubCert.js; no plain-HTTP listener on the LAN address), and on a machine paired by code the gateway app listens on that machine's loopback at the project's port and carries each connection to the relay over TLS pinned to the certificate's SHA-256 fingerprint (src/devices/rojoForward.js), so Studio is pointed at localhost there. The pin travels with pairing only (machines/pairing.js): a pairing made before pins is never given one later (it pairs again: the user, 2026-12-08), and a different one is never taken. The plugin secret is checked by the relay as before, inside TLS. A machine with no gateway app is refused a LAN sync, naming this, rather than sent in the clear. Tailscale stays as it was: WireGuard already encrypts it, and Studio connects to the tailnet relay directly.

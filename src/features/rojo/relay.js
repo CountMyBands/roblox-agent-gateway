@@ -22,15 +22,20 @@
 // no plain-HTTP listener on the LAN address. On the tailnet it stays plain
 // HTTP: Tailscale already encrypts, and Studio's own client connects to it
 // directly there.
+//
+// What Rojo answers is compressed on its way (ROJO_LINKS_COMPRESSED) for a client that says it unpacks zstd, as Studio does.
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
-import { ROJO_PLUGIN_SECRET_HEADER, ROJO_SERVE_ADDRESS } from '../../constants/rojo.js';
+import { pipeline } from 'node:stream';
+import zlib from 'node:zlib';
+import { ROJO_LINKS_COMPRESSED, ROJO_PLUGIN_SECRET_HEADER, ROJO_SERVE_ADDRESS } from '../../constants/rojo.js';
 import { serverOptions } from '../../tls/hubCert.js';
 
 const UNAUTHORIZED = 401; // not-a-rule: HTTP status
 const FORBIDDEN = 403; // not-a-rule: HTTP status
 const BAD_GATEWAY = 502; // not-a-rule: HTTP status
+const OK = 200; // not-a-rule: HTTP status
 const STATUS_TEXT = { [UNAUTHORIZED]: 'Unauthorized', [FORBIDDEN]: 'Forbidden' };
 
 /**
@@ -76,6 +81,12 @@ function forwarded(headers, host) {
   return out;
 }
 
+/** zstd's fastest level: a slower one costs the hub more than the few bytes it saves are worth. */
+const PACKING = { params: { [zlib.constants.ZSTD_c_compressionLevel]: 1 } }; // not-a-rule: a zstd level
+
+/** Whether an answer goes out compressed: one with something in it, not packed already, to a client that unpacks it. @param {http.IncomingMessage} req @param {http.IncomingMessage} answer */
+const packs = (req, answer) => ROJO_LINKS_COMPRESSED && req.method === 'GET' && answer.statusCode === OK && !answer.headers['content-encoding'] && /\bzstd\b/i.test(String(req.headers['accept-encoding'] ?? ''));
+
 /** @param {RelayOptions} o @returns {Relay} */
 export function createRelay({ address, port, targetPort, targetHost = ROJO_SERVE_ADDRESS, check, tls = null, onRefuse = () => {}, log = () => {} }) {
   /** @type {'starting'|'listening'|'failed'|'closed'} */
@@ -104,8 +115,15 @@ export function createRelay({ address, port, targetPort, targetHost = ROJO_SERVE
         return;
       }
       const upstream = http.request({ host: targetHost, port: targetPort, method: req.method, path, headers: forwarded(req.headers, rojoHost) }, (answer) => {
-        res.writeHead(answer.statusCode ?? BAD_GATEWAY, answer.headers);
-        answer.pipe(res);
+        if (!packs(req, answer)) {
+          res.writeHead(answer.statusCode ?? BAD_GATEWAY, answer.headers);
+          answer.pipe(res);
+          return;
+        }
+        const { 'content-length': _whole, ...headers } = answer.headers;
+        res.writeHead(OK, { ...headers, 'content-encoding': 'zstd' });
+        // One that breaks off ends the connection, so it never looks like a whole answer.
+        pipeline(answer, zlib.createZstdCompress(PACKING), res, () => {});
       });
       upstream.on('error', (e) => {
         if (!res.headersSent) res.writeHead(BAD_GATEWAY, { 'content-type': 'application/json' });
