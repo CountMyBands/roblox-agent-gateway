@@ -832,6 +832,10 @@ export const PLAYTESTS_SCRIPTED_UNITS_ONLY_WHEN_ASKED_TEXT = 'The unit tests did
  *   2026-12-20 to 12-24 no unfiltered unit run of one large game answered in time (53 ended at the limit with no
  *   results), and one module alone took 86 s. The report is read only once every unit is done, so a set that runs
  *   over loses all of its results.
+ *   Each poll may wait as long as is left of it, never less than PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS: a Studio answers
+ *   nothing while a unit works without a pause, and with 40 s per poll 25 copies were closed as lost in the middle of
+ *   their units from 2027-01-01 to 01-02, on slower machines; one had answered 1.5 s after its poll was given up.
+ *   A Studio that closes still ends the poll at once (health.HEALTH_END_CALLS_ON_STUDIO_DISCONNECT).
  * v2: lib/scripted-playtests.js:33
  * Applies to: run_playtest
  * Was the fixed rule playtests.scripted.unitTimeoutMs.
@@ -923,7 +927,8 @@ export const PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS = 30_000;
 /**
  * One result poll, time limit (ms).
  *
- * Why: Bounds each execute_luau call that reads suite results.
+ * Why: Bounds each execute_luau call that reads suite results. A poll of the unit tests may wait longer
+ *   (PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS).
  * v2: lib/scripted-playtests.js:376
  * Applies to: run_playtest
  * Was the fixed rule playtests.scripted.pollTimeoutMs.

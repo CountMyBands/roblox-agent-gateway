@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { mockMachine, sleep, startGateway, textOf, tmpDir } from './helpers.mjs';
 import { HEALTH_ASKED_TIMEOUT_MARGIN_MS, HEALTH_FORWARD_TIMEOUT_MAX_MS } from '../src/constants/health.js';
-import { PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS } from '../src/constants/playtests.js';
+import { PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS } from '../src/constants/playtests.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_FIRST_SYNC_SECONDS } from '../src/constants/rojo.js';
 
@@ -192,7 +192,7 @@ test('run_playtest: units in Edit with their own limit, suites in Play, and the 
   const units = sent.agent.find((c) => c.tool === 'execute_luau' && c.code.includes('RunUnits'));
   const unitPoll = sent.agent.find((c) => c.tool === 'execute_luau' && c.code.includes('UNITS_NOT_STARTED'));
   assert.equal(units.timeoutMs, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS, 'the unit start reached the machine with its own limit, not health.callTimeoutMs');
-  assert.equal(unitPoll.timeoutMs, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, 'so did the poll that read the unit report');
+  assert.ok(unitPoll.timeoutMs > PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS && unitPoll.timeoutMs <= PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, 'the poll that read the unit report may wait as long as the units still have');
   assert.deepEqual(sent.agent.filter((c) => c.tool === 'start_stop_play').length, 2, 'Play started and stopped');
 
   const playtests = await g.api('GET', '/playtests');
