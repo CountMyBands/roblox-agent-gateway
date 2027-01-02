@@ -154,9 +154,11 @@ test("a run's copies are made from its own copy of the file, no Studio is saved 
   await setup({ projects: g.projects, open: async (_a, _n, callCtx) => { assert.equal(callCtx.runPlace, undefined); } }).run({ project: 'Game' });
 });
 
-/** createSources on a data folder of its own. */
-function frozen(values = {}) {
+/** createSources on a data folder of its own. maxMb: less disk for it than the setting allows, so a small file is too much. */
+function frozen(values = {}, maxMb = 0) {
   const rules = createRegistry();
+  const get = rules.get.bind(rules);
+  if (maxMb) rules.get = (id, ...rest) => (id === 'playtests.scripted.exportsMaxMb' ? maxMb : get(id, ...rest));
   rules.useValues({ global: values });
   let t = 1_000_000;
   const dataDir = tmp();
@@ -183,9 +185,9 @@ test('freeze: the place file is stored once for all runs, counts towards their d
   fs.writeFileSync(b.place.file, 'damaged');
   await assert.rejects(w.make().revive('b'), /is not what was frozen/);
 
-  fs.writeFileSync(g.place, Buffer.alloc(101 * 1024 * 1024));
-  const small = frozen({ 'playtests.scripted.exportsMaxMb': 100 });
-  await assert.rejects(small.sources.freeze({ id: 'c', project: g.project, localPlace: g.place }), (e) => e.fault === 'gateway' && /100 MB/.test(e.message));
+  fs.writeFileSync(g.place, Buffer.alloc(3 * 1024 * 1024));
+  const small = frozen({}, 2);
+  await assert.rejects(small.sources.freeze({ id: 'c', project: g.project, localPlace: g.place }), (e) => e.fault === 'gateway' && /\b2 MB/.test(e.message));
   assert.deepEqual(fs.readdirSync(small.dir), []);
 });
 

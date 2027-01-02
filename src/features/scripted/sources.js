@@ -414,7 +414,7 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
       halt();
       const from = change || sourceDir || staged || ref ? await gitSources.open({ projectFile: project.projectPath, change, sourceDir, staged, ref, linkedRefs, origin, halt, say, scratch: path.join(dir, '.git-work') }) : { layer, info: () => ({}), done: async () => {} };
       if (closed || places) from.layer = (await createReach({ closed: closed ?? dataDir, projectFile: project.projectPath, sourceDir, stagedDir, copied: brought, asOnDisk: !(change || sourceDir || staged || ref), planOf }))(from.layer);
-      if (places) from.layer = withoutSignIns(from.layer, places, brought && await fs.promises.realpath(brought));
+      if (places) from.layer = withoutSignIns(from.layer, places, { own: brought && await fs.promises.realpath(brought), dirs: [path.dirname(project.projectPath), ...(sourceDir ? [sourceDir] : [])], planOf });
       // The copy of a place file was checked on its way here.
       if (places && localPlace && !localPlaceAs) places.check(await fs.promises.realpath(localPlace));
       const maxBytes = Math.max(1, Number(rules.get('playtests.scripted.exportsMaxMb')) || 1) * MB;

@@ -208,6 +208,28 @@ export function fakeStudio({ id = 'win', place = { placeId: 123, universeId: 456
   return { backend, studio };
 }
 
+/** How long a poll waits for a decision: never reached when a test passes, and its timer keeps nothing running. */
+const DECISION_WAIT_MS = 30_000;
+
+/**
+ * An upload call answers as soon as its screening is over, where the real one waits minutes for a person: what a test
+ * reads is then always past the screening, however busy the PC is. Only the first wait of a request made here; an
+ * asset_request_status poll waits for the decision as in the gateway. A test that gives its own approvalWaitMs gets
+ * the gateway's own wait.
+ * @param {*} service
+ */
+function answerOnceScreened(service) {
+  const { queue } = service;
+  const create = queue.create.bind(queue);
+  const wait = queue.wait.bind(queue);
+  const fresh = new Set();
+  queue.create = (...args) => { const request = create(...args); fresh.add(request.id); return request; };
+  queue.wait = (id, ...args) => {
+    const decided = wait(id, ...args);
+    return fresh.delete(id) ? Promise.race([decided, service.settled().then(() => queue.get(id))]) : decided;
+  };
+}
+
 /**
  * The uploads feature on fakes. values: rule values ({global, machines}).
  * Returns the feature plus its fakes and helpers.
@@ -222,8 +244,9 @@ export async function makeUploads({ values = {}, deps = {}, provider = fakeProvi
   const secrets = deps.secrets ?? new MemorySecretStore({ now });
   const feature = createFeature({
     rules, activity, router, dataDir, now,
-    deps: { fetch: roblox.fetch, sleep: async () => {}, secrets, screeningProvider: provider, standards: () => 'THE STANDARDS', argv: [], env: {}, approvalWaitMs: 200, ...deps },
+    deps: { fetch: roblox.fetch, sleep: async () => {}, secrets, screeningProvider: provider, standards: () => 'THE STANDARDS', argv: [], env: {}, approvalWaitMs: DECISION_WAIT_MS, ...deps },
   });
+  if (deps.approvalWaitMs === undefined) answerOnceScreened(feature.service);
   const call = async (name, args) => {
     const tool = feature.tools.find((t) => t.name === name);
     if (!tool) throw new Error(`no tool ${name}`);
