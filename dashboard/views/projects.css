@@ -23,6 +23,8 @@
   display: grid; grid-template-columns: minmax(170px, 1.35fr) minmax(200px, 1.5fr) minmax(80px, 110px) 112px;
   gap: 12px; align-items: center;
 }
+.pj-cols.no-branch, .pj-list.no-branch .pj-row { grid-template-columns: minmax(170px, 1.35fr) minmax(200px, 1.5fr) 112px; }
+.pj-cols.no-branch .pj-c-branch, .pj-list.no-branch .pj-c-branch { display: none; }
 .pj-cols { padding: 7px 16px; font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--hair); }
 /* The column names keep their small caps: the row cells' fonts are for rows only. */
 .pj-cols > span { display: block; font: inherit; color: inherit; letter-spacing: inherit; }

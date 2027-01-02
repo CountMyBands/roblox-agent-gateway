@@ -48,12 +48,12 @@ test("one failed background read keeps the last known counts; they move again on
   });
   try {
     await open('#/connect');
-    await b.waitFor(`${UPLOADS} === '2' && ${BADGE} === '3' && ${PILL} === '4 need you'`, 15000, 'the counts');
+    await b.waitFor(`${UPLOADS} === '2' && ${BADGE} === '3' && ${PILL} === '5 need you'`, 15000, 'the counts');
     for (const p of ['/tray', '/keys', '/devices-map']) failing.add(p);
     const from = trays;
     for (const until = Date.now() + 60_000; trays < from + 2 && Date.now() < until;) await new Promise((r) => setTimeout(r, 100));
     await new Promise((r) => setTimeout(r, 300)); // not-a-rule: the page draws the failed read
-    assert.deepEqual(await b.eval(`[${UPLOADS}, ${BADGE}, ${PILL}]`), ['2', '3', '4 need you'], 'nothing looks solved because a read failed');
+    assert.deepEqual(await b.eval(`[${UPLOADS}, ${BADGE}, ${PILL}]`), ['2', '3', '5 need you'], 'nothing looks solved because a read failed');
     failing.clear(); waiting = 0;
     await b.waitFor(`${UPLOADS} === null && ${PILL} === '3 need you'`, 15000, 'the new counts');
   } finally { srv.answer(null); }
@@ -67,7 +67,7 @@ test('the Keys badge and the list of what needs you agree, in number and in colo
     assert.deepEqual(await b.eval(`[document.querySelector('#nav a[href="#/keys"] .count').classList.contains('bad'), document.querySelector('.triage-pill').classList.contains('bad')]`), [true, true], 'both red: a key check failed');
     await b.eval(`document.querySelector('.triage-pill').click()`);
     const rows = await b.eval(`[...document.querySelectorAll('.triage-row')].map((r) => [r.querySelector('.t-txt').textContent, r.querySelector('.t-ic').classList.contains('crit')])`);
-    assert.deepEqual(rows, [['Key main needs a check', true], ['Roblox cookie invalid', true], ['Key spare is missing a scope', false]]);
+    assert.deepEqual(rows, [['Key main needs a check', true], ['Roblox cookie invalid', true], ['Key spare is missing a permission', false]]);
   } finally { srv.answer(null); }
 });
 
@@ -144,7 +144,7 @@ const box = (css) => `(() => { const r = document.querySelector(${JSON.stringify
 const SCREENS = [
   ['#/devices', '.dv [data-machine]'], ['#/devices/machine/win', '.dv.panel-open .dv-panel .ph'], ['#/projects', '#view .tab-pane > *'], ['#/uploads', '.up-page'],
   ['#/activity', '.act-main'], ['#/keys', '.ky-page'], ['#/settings/general', '.set-body .set-row'], ['#/settings/uploads', '.set-body .set-row'],
-  ['#/settings/all', '.set-body .set-row'], ['#/settings/machine/agent', '.set-body .set-row'], ['#/connect', '.wdlg-b'], ['#/add-machine', '.code-box'], ['#/host-rojo/win', '.wdlg.hr'],
+  ['#/settings/general', '.set-body .set-row'], ['#/settings/machine/agent', '.set-body .set-row'], ['#/connect', '.wdlg-b'], ['#/add-machine', '.code-box'], ['#/host-rojo/win', '.wdlg.hr'],
 ];
 
 for (const [name, width, height] of /** @type {[string, number, number][]} */ ([['phone', 390, 844], ['tablet', 768, 1024]])) {

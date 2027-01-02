@@ -1304,7 +1304,7 @@ export const PLAYTESTS_AGENT_PLAY_WHERE_MACHINE_TEXT = "on machine '{machine}' (
 /**
  * The setting named in a Play-off refusal and list note when it is off for every machine; {placeholders} are filled in at runtime.
  *
- * Why: v2 named its config entry; v3 names the tool switch that turned Play off (Settings › All machines › Tools).
+ * Why: v2 named its config entry; v3 names the tool switch that turned Play off (tools.disabled).
  * v2: server.js:2375 (setting: config.json disabledTools 'start_stop_play')
  * Applies to: start_stop_play, wait_for_playtest, list_roblox_studios
  */

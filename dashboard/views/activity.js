@@ -410,7 +410,7 @@ export async function mount(ctx) {
       if (id === 'problems') void load();
     };
     render(chipsEl, segmented([
-      { id: 'agents', label: 'Actions' }, { id: 'needs', label: 'Needs you', count: needsN, tone: 'warn' }, { id: 'all', label: 'Everything' }, { id: 'system', label: 'System' }, { id: 'problems', label: 'Problems' },
+      { id: 'agents', label: 'Actions' }, { id: 'needs', label: 'Needs you', count: needsN, tone: 'warn' }, { id: 'all', label: 'Everything' }, { id: 'system', label: 'Gateway' }, { id: 'problems', label: 'Problems' },
     ], S.filter, pick, { label: 'Feed filter' }));
     const L = labels();
     render(machineEl, h('option', { value: '' }, 'All machines'), [...L.machines].map(([id, label]) => h('option', { value: id, selected: id === S.machine || null }, label)));
@@ -475,7 +475,7 @@ export async function mount(ctx) {
     const all = rows();
     const shown = all.slice(0, S.rows);
     const copyIds = new Set((S.map?.testCopies ?? []).map((c) => c.target));
-    const head = h('div', { class: 'act-row act-head' }, h('span', null, 'Who'), h('span', null, 'Where'), h('span', null, 'Action or decision'), h('span', { class: 'act-ago' }, 'Time'));
+    const head = h('div', { class: 'act-row act-head' }, h('span', null, 'Who'), h('span', null, 'Where'), h('span', null, 'What'), h('span', { class: 'act-ago' }, 'Time'));
     const body = shown.length ? shown.map((r) => {
       const on = S.selKey === r.key;
       const whereEl = whereLink(r, copyIds);
@@ -524,7 +524,8 @@ export async function mount(ctx) {
     const queue = Object.fromEntries((S.map?.studios ?? []).filter((s) => s.heldBy).map((s) => [s.id, { holder: s.heldBy }]));
 
     render(playtestsEl,
-      h('div', { class: 'act-pt-head' }, h('h2', null, 'Playtests')),
+      h('div', { class: 'act-pt-head' }, h('h2', null, 'Playtests'),
+        h('span', { class: 'act-legend' }, [['play', 'Play'], ['edit', 'Working'], ['idle', 'Idle']].map(([kind, word]) => h('span', null, h('i', { class: `act-seg ${kind}` }), word)))),
       machineIds.size ? [...machineIds].map((id) => {
         const m = (S.map?.machines ?? []).find((x) => x.id === id);
         const mine = copies.filter((c) => c.machine === id);

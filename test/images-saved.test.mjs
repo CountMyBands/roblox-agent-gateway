@@ -125,7 +125,7 @@ function refusedByFolders(r, file) {
   assert.equal(r.refusal?.decision.rule, 'capture.saveImage.allowedFolders', JSON.stringify(r.content));
   assert.match(r.content[0].text, /is outside the folders save_image may write into/);
   assert.match(r.content[0].text, /Settings > Agents/);
-  assert.match(r.content[0].text, /rule: Folders save_image may write/);
+  assert.match(r.content[0].text, /rule: Folders agents may save pictures in/);
   assert.equal(fs.existsSync(file), false, `nothing written at ${file}`);
 }
 

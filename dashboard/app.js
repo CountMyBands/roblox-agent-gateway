@@ -58,7 +58,7 @@ function evictAllTabs() {
 }
 let uploadsWaiting = 0;
 let keysAlerts = 0; let keysCritical = false;
-let devicesBroken = 0;
+let devicesBroken = 0; let devicesCritical = false;
 let downSince = null;
 let gatewayVersion = null;
 let doorwayDown = null;
@@ -167,7 +167,7 @@ function markHoldsSeen(keys) {
   return false;
 }
 
-/** @typedef {{sev: 'crit'|'warn', label: string, sub: string, hash: string, icon: string}} NeedsItem */
+/** @typedef {{sev: 'crit'|'warn', label: string, sub: string, hash: string, icon: string, count?: number}} NeedsItem */
 
 /** A problem's own icon and level (ui.js PROBLEMS), the same as on its page: red when it stops working. @param {string} key @returns {{sev: 'crit'|'warn', icon: string}} */
 const lookOf = (key) => { const p = problemOf(key); return { sev: p.level === 'critical' ? 'crit' : 'warn', icon: p.icon }; };
@@ -190,7 +190,7 @@ function keysNeedYou() {
   return [
     ...keys.filter((/** @type {*} */ k) => isModeratedHold(k) && !seen.has(holdToken(k)))
       .map((/** @type {*} */ k) => ({ ...lookOf('keyHeld'), label: `Key ${k.label || k.id} is held`, sub: 'Keys', hash: `#/keys?key=${encodeURIComponent(k.id)}` })),
-    ...[...bad.values()].map((s) => ({ ...lookOf(s.status === 'missing' ? 'scopeMissing' : 'keyCheckFailed'), label: `Key ${s.keyLabel || s.label} ${s.status === 'missing' ? 'is missing a scope' : 'needs a check'}`, sub: 'Keys', hash: `#/keys?focus=${encodeURIComponent(s.use)}` })),
+    ...[...bad.values()].map((s) => ({ ...lookOf(s.status === 'missing' ? 'scopeMissing' : 'keyCheckFailed'), label: `Key ${s.keyLabel || s.label} ${s.status === 'missing' ? 'is missing a permission' : 'needs a check'}`, sub: 'Keys', hash: `#/keys?focus=${encodeURIComponent(s.use)}` })),
     ...(cookie?.set && cookie.valid === false ? [{ ...lookOf('cookieInvalid'), label: 'Roblox cookie invalid', sub: 'Keys', hash: '#/keys' }] : []),
   ];
 }
@@ -256,7 +256,7 @@ function needsYouItems() {
     }
   }
   if (uploadsWaiting > 0) {
-    items.push({ sev: 'warn', label: `${uploadsWaiting} ${uploadsWaiting === 1 ? 'upload' : 'uploads'} waiting`, sub: 'Uploads', hash: '#/uploads', icon: 'uploads' });
+    items.push({ sev: 'warn', label: `${uploadsWaiting} ${uploadsWaiting === 1 ? 'upload' : 'uploads'} waiting`, sub: 'Uploads', hash: '#/uploads', icon: 'uploads', count: uploadsWaiting });
   }
   items.push(...keysNeedYou());
   items.sort((a, b) => Number(a.sev !== 'crit') - Number(b.sev !== 'crit'));
@@ -303,13 +303,15 @@ function drawTriage(precomputed = null) {
     triageSig = '';
     render(slot, triageBtn);
   }
+  // As many as the sidebar's badges add up to: two waiting uploads are one row in the list and count as two.
+  const total = items.reduce((n, it) => n + (it.count ?? 1), 0);
   const sig = items.map((it) => `${it.sev}:${it.label}`).join('|');
   if (sig === triageSig) return;
   triageSig = sig;
   // Red when anything has stopped working (items are worst first), else amber.
   const worst = items[0].sev === 'crit' ? 'bad' : 'warn';
   triageBtn.className = `triage-pill ${worst}`;
-  triageBtn.replaceChildren(h('span', { class: `dot ${worst}` }),h('span', { class: 't-txt' }, `${items.length} need${items.length === 1 ? 's' : ''} you`));
+  triageBtn.replaceChildren(h('span', { class: `dot ${worst}` }),h('span', { class: 't-txt' }, `${total} need${total === 1 ? 's' : ''} you`));
   if (triageMenu) openTriage();
 }
 
@@ -495,7 +497,7 @@ function ensureSidebar() {
 function drawSidebar() {
   ensureSidebar();
   const route = parse();
-  const sig = `${route.tab}|${route.overlay ?? ''}|${devicesBroken ? 1 : 0}|${uploadsWaiting}|${keysAlerts}|${keysCritical ? 1 : 0}|${gatewayVersion ?? ''}`;
+  const sig = `${route.tab}|${route.overlay ?? ''}|${devicesBroken}|${uploadsWaiting}|${keysAlerts}|${keysCritical ? 1 : 0}|${gatewayVersion ?? ''}`;
   if (sig === lastSideSig) return;
   lastSideSig = sig;
   for (const t of TABS) {
@@ -508,7 +510,9 @@ function drawSidebar() {
   const devA = navLinks.get('devices');
   if (devA) {
     if (devicesBroken) {
-      if (!devDotEl) devDotEl = /** @type {HTMLSpanElement} */ (h('span', { class: 'nav-dot' }));
+      if (!devDotEl) devDotEl = /** @type {HTMLSpanElement} */ (h('span', { class: 'count' }));
+      devDotEl.className = `count${devicesCritical ? ' bad' : ''}`;
+      devDotEl.textContent = String(devicesBroken);
       if (!devDotEl.isConnected) devA.appendChild(devDotEl);
     } else if (devDotEl?.isConnected) devDotEl.remove();
   }
@@ -815,7 +819,8 @@ async function refreshShell() {
       countKeys();
       // The Devices dot counts what the pill lists for Devices: only what needs the user (never an offline machine).
       triageItems = needsYouItems();
-      devicesBroken = triageItems.filter((it) => it.hash.startsWith('#/devices')).length;
+      const onDevices = triageItems.filter((it) => it.hash.startsWith('#/devices'));
+      devicesBroken = onDevices.length; devicesCritical = onDevices.some((it) => it.sev === 'crit');
     }
   } catch {
     if (downSince === null) downSince = Date.now();

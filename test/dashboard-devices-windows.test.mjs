@@ -171,7 +171,7 @@ test('Devices Mac card folds multi-client Server and player windows into their t
 });
 
 const copies = `document.querySelector('.dv-panel .dv-pt-n')`;
-const placeBox = `document.querySelector('.dv-panel .dv-pt-add input')`;
+const blender = `document.querySelector('.dv-panel [data-rule="blender.allowed"] [role="switch"]')`;
 const copiesOn = async () => (await gw.api('GET', '/devices-map')).body.machines.find((/** @type {*} */ m) => m.id === 'agent').testCopiesMax;
 
 test("the machine panel's Undo puts back that save, not a newer change made elsewhere", { skip: NO_CHROME }, async () => {
@@ -196,19 +196,19 @@ test("the machine panel's Undo puts back that save, not a newer change made else
 test('text being typed in the machine panel stays while the map changes; the change shows once the box is left', { skip: NO_CHROME }, async () => {
   const page = /** @type {NonNullable<typeof b>} */ (b);
   await page.goto(`${srv.base}/?n=3#/devices/machine/agent&admin=test`);
-  await page.waitFor(`!!${placeBox} && ${copies}?.value === '4'`, 15000, 'the machine panel');
-  await page.eval(`(() => { window.__box = ${placeBox}; window.__box.focus(); window.__box.value = '1000'; })()`);
-  await gw.api('POST', '/settings', { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 3 });
-  // Two reads of the map later (each answer passes here) the box is the same one, with its text and focus.
+  await page.waitFor(`${copies}?.value === '4'`, 15000, 'the machine panel');
+  await page.eval(`(() => { const i = ${copies}; i.focus(); i.value = '10'; })()`);
+  await gw.api('POST', '/settings', { rule: 'blender.allowed', scope: 'machine', target: 'agent', value: false });
+  // Two reads of the map later (each answer passes here) the box still has its text and focus.
   let reads = 0;
   srv.answer(({ path: at }) => { if (at === '/devices-map') reads += 1; return null; });
   for (const until = Date.now() + 60_000; reads < 3 && Date.now() < until;) await new Promise((r) => setTimeout(r, 100));
   srv.answer(null);
   assert.ok(reads >= 3, 'the map was read again');
-  assert.deepEqual(await page.eval(`[window.__box === ${placeBox}, document.activeElement === window.__box, window.__box.value]`), [true, true, '1000']);
-  await page.eval(`window.__box.blur()`);
-  await page.waitFor(`${copies}?.value === '3'`, 10000, 'the new number once the box is left');
-  await gw.api('POST', '/settings', { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 4 });
+  assert.deepEqual(await page.eval(`[document.activeElement === ${copies}, ${copies}.value]`), [true, '10']);
+  await page.eval(`(() => { const i = ${copies}; i.value = '4'; i.blur(); })()`);
+  await page.waitFor(`${blender}?.getAttribute('aria-checked') === 'false'`, 10000, 'the new switch once the box is left');
+  await gw.api('POST', '/settings', { rule: 'blender.allowed', scope: 'machine', target: 'agent', value: true });
 });
 
 test('on a phone the machines are a plain list: a card opens its lists or its panel, and a wider page has the map back', { skip: NO_CHROME }, async () => {

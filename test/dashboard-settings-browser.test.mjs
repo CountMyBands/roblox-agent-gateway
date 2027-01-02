@@ -41,7 +41,7 @@ const sw = `document.querySelector('#overlay [role=switch][aria-label="Machine e
 const btn = (/** @type {string} */ label) => `[...document.querySelectorAll('#overlay .off-dlg button')].find((x) => x.textContent.trim() === ${JSON.stringify(label)})`;
 
 test('turning off a machine an agent works on asks first; Cancel changes nothing, Turn off saves it', { skip: NO_CHROME }, async () => {
-  await b.goto(`${srv.base}/?n=1#/settings/machine/agent&admin=test`);
+  await b.goto(`${srv.base}/?n=1#/settings/general?find=Machine%20enabled&admin=test`);
   await b.waitFor(`!!${sw}`, 15000, 'the Machine enabled switch');
   assert.equal(await b.eval(`${sw}.getAttribute('aria-checked')`), 'true');
   await b.eval(`${sw}.click()`);
@@ -73,57 +73,63 @@ test('the first Settings open draws once, complete: no half-empty "Loading…" f
   assert.deepEqual(b.errors, [], 'no uncaught errors');
 });
 
-const IMAGES = 'data.images.keepDays';
-const daysIn = `document.querySelector('#overlay [data-rule="${IMAGES}"] input')`;
-const type = (/** @type {number} */ n) => b.eval(`(() => { const i = ${daysIn}; i.focus(); i.value = '${n}'; i.dispatchEvent(new Event('change', { bubbles: true })); i.blur(); })()`);
+const KEEP = ['data.recordings.keepDays', 'data.images.keepDays', 'data.blender.keepDays'];
+const keepIn = `document.querySelector('#overlay [data-rule="@keep"] input')`;
+const IDLE = 'testCopies.idleCloseMinutes';
+const IDLE_PAGE = '#/settings/general?find=End%20unused%20playtests';
+const idleIn = `document.querySelector('#overlay [data-rule="${IDLE}"] input')`;
+const type = (/** @type {number} */ n, box = idleIn) => b.eval(`(() => { const i = ${box}; i.focus(); i.value = '${n}'; i.dispatchEvent(new Event('change', { bubbles: true })); i.blur(); })()`);
 const toastText = `document.querySelector('#toast')?.textContent ?? ''`;
 const undoBtn = `[...document.querySelectorAll('#toast button')].find((x) => x.textContent === 'Undo')`;
 const valueOf = async (/** @type {string} */ id) => (await g.api('GET', '/settings')).body.rules.find((/** @type {*} */ r) => r.id === id).global.value;
 
-test("a saved setting's toast offers Undo, which undoes that save and not a newer change made elsewhere", { skip: NO_CHROME }, async () => {
-  await b.goto(`${srv.base}/?n=5#/settings/storage&admin=test`);
-  await b.waitFor(`!!${daysIn}`, 15000, 'the keep-images setting');
-  const before = await valueOf(IMAGES);
+test('a row that is several settings saves them all, and its one Undo puts them all back, not a newer change made elsewhere', { skip: NO_CHROME }, async () => {
+  await b.goto(`${srv.base}/?n=5#/settings/general&admin=test`);
+  await b.waitFor(`!!${keepIn}`, 15000, 'the Keep row');
+  const all = () => Promise.all(KEEP.map(valueOf));
+  const before = await all();
+  const shownBefore = await b.eval(`${keepIn}.value`);
   // Someone else saves another setting right after this save reaches the gateway: the newest change is theirs.
   srv.answer(async ({ method, path }) => {
     if (method !== 'POST' || path !== '/settings') return null;
-    await g.api('POST', '/settings', { rule: 'data.recordings.keepDays', value: 21 });
+    await g.api('POST', '/settings', { rule: IDLE, value: 21 });
     return null;
   });
-  await type(before + 2);
-  await b.waitFor(`!!${undoBtn}`, 5000, 'the toast with Undo');
+  await type(9, keepIn);
+  await b.waitFor(`!!${undoBtn}`, 10000, 'the toast with Undo');
   srv.answer(null);
-  assert.equal(await valueOf(IMAGES), before + 2, 'saved');
+  assert.deepEqual(await all(), [9, 9, 9], 'saved');
   await b.eval(`${undoBtn}.click()`);
-  await b.waitFor(`${daysIn}?.value === '${before}'`, 5000, 'the value from before the save');
-  assert.equal(await valueOf(IMAGES), before);
-  assert.equal(await valueOf('data.recordings.keepDays'), 21, 'the other change stays');
+  for (const until = Date.now() + 10_000; (await all()).includes(9) && Date.now() < until;) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(await all(), before);
+  await b.waitFor(`${keepIn}?.value === '${shownBefore}'`, 5000, 'the value from before the save');
+  assert.equal(await valueOf(IDLE), 21, 'the other change stays');
   assert.deepEqual(b.errors, [], 'no uncaught errors');
 });
 
 test('Reset offers Undo too; an Undo after someone else changed the setting keeps their value and shows it', { skip: NO_CHROME }, async () => {
-  await g.api('POST', '/settings', { rule: IMAGES, value: 9 });
-  await b.goto(`${srv.base}/?n=8#/settings/storage&admin=test`);
-  await b.waitFor(`${daysIn}?.value === '9'`, 15000, 'the keep-images setting');
-  const reset = `document.querySelector('#overlay [data-rule="${IMAGES}"] .set-reset')`;
+  await g.api('POST', '/settings', { rule: IDLE, value: 9 });
+  await b.goto(`${srv.base}/?n=8${IDLE_PAGE}&admin=test`);
+  await b.waitFor(`${idleIn}?.value === '9'`, 15000, 'the setting');
+  const reset = `document.querySelector('#overlay [data-rule="${IDLE}"] .set-reset')`;
   await b.eval(`${reset}.click()`);
   await b.waitFor(`!!${undoBtn} && /^Reset to default/.test(${toastText})`, 5000, 'the reset toast with Undo');
-  assert.notEqual(await valueOf(IMAGES), 9);
+  assert.notEqual(await valueOf(IDLE), 9);
   await b.eval(`${undoBtn}.click()`);
-  await b.waitFor(`${daysIn}?.value === '9'`, 5000, 'the value from before the reset');
+  await b.waitFor(`${idleIn}?.value === '9'`, 5000, 'the value from before the reset');
 
   await type(11);
   await b.waitFor(`!!${undoBtn} && /^Saved/.test(${toastText})`, 5000, 'the saved toast');
-  await g.api('POST', '/settings', { rule: IMAGES, value: 13 });
+  await g.api('POST', '/settings', { rule: IDLE, value: 13 });
   await b.eval(`${undoBtn}.click()`);
   await b.waitFor(`/changed again since/.test(${toastText})`, 5000, 'why it was not undone');
-  await b.waitFor(`${daysIn}?.value === '13'`, 5000, 'the value it has now');
-  assert.equal(await valueOf(IMAGES), 13);
+  await b.waitFor(`${idleIn}?.value === '13'`, 5000, 'the value it has now');
+  assert.equal(await valueOf(IDLE), 13);
 });
 
 test("an Undo that fails says so, wherever the page is", { skip: NO_CHROME }, async () => {
-  await b.goto(`${srv.base}/?n=6#/settings/storage&admin=test`);
-  await b.waitFor(`!!${daysIn}`, 15000, 'the keep-images setting');
+  await b.goto(`${srv.base}/?n=6${IDLE_PAGE}&admin=test`);
+  await b.waitFor(`!!${idleIn}`, 15000, 'the setting');
   await type(5);
   await b.waitFor(`!!${undoBtn}`, 5000, 'the toast with Undo');
   srv.answer(({ path }) => (path === '/settings/revert' ? { status: 500, json: { error: 'The disk is full.' } } : null));
@@ -133,13 +139,13 @@ test("an Undo that fails says so, wherever the page is", { skip: NO_CHROME }, as
 });
 
 test('a setting that was saved never says it failed, even when the page cannot be read again', { skip: NO_CHROME }, async () => {
-  await b.goto(`${srv.base}/?n=7#/settings/storage&admin=test`);
-  await b.waitFor(`!!${daysIn}`, 15000, 'the keep-images setting');
+  await b.goto(`${srv.base}/?n=7${IDLE_PAGE}&admin=test`);
+  await b.waitFor(`!!${idleIn}`, 15000, 'the setting');
   srv.answer(({ method, path }) => (method === 'GET' && path.startsWith('/settings') ? { status: 500, json: { error: 'broken on purpose (test)' } } : null));
   await type(6);
   await b.waitFor(`/^Saved/.test(${toastText})`, 5000, 'the saved toast');
   assert.equal(await b.eval(`document.querySelector('#overlay .set-err')?.textContent ?? null`), null, 'no "could not save"');
-  assert.equal(await b.eval(`${daysIn}.value`), '6', 'the saved value shows');
+  assert.equal(await b.eval(`${idleIn}.value`), '6', 'the saved value shows');
   srv.answer(null);
-  assert.equal(await valueOf(IMAGES), 6);
+  assert.equal(await valueOf(IDLE), 6);
 });

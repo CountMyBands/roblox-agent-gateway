@@ -142,11 +142,11 @@ export function expandHome(filePath) {
 export function checkPromptFile(settingValue, { defaultFile = DEFAULT_PROMPT_PATH } = {}) {
   const raw = typeof settingValue === 'string' ? settingValue.trim() : '';
   if (!raw) {
-    return { ok: false, error: 'No screening prompt is selected. Choose the default prompt or a readable prompt file in Settings > Uploads & screening (screening.promptFile).' };
+    return { ok: false, error: 'No screening prompt is selected. Choose the default prompt or a readable prompt file in Settings (search for screening) (screening.promptFile).' };
   }
   const isDefault = raw === SCREENING_PROMPT_DEFAULT;
   if (!isDefault && !PROMPT_VALUE_RE.test(raw)) {
-    return { ok: false, isDefault: false, error: `Screening prompt path must be 'default' or a full path to a readable file (got '${raw}'). Fix it in Settings > Uploads & screening (screening.promptFile).` };
+    return { ok: false, isDefault: false, error: `Screening prompt path must be 'default' or a full path to a readable file (got '${raw}'). Fix it in Settings (search for screening) (screening.promptFile).` };
   }
   const file = isDefault ? defaultFile : expandHome(raw);
   let stat;
@@ -158,8 +158,8 @@ export function checkPromptFile(settingValue, { defaultFile = DEFAULT_PROMPT_PAT
     return {
       ok: false, file, isDefault,
       error: isDefault
-        ? `Could not read the default screening prompt (${SCREENING_PROMPT_FILE}): ${why}. Restore it or choose a custom prompt file in Settings > Uploads & screening (screening.promptFile).`
-        : `Could not read screening prompt file '${raw}': ${why}. Choose a readable file or switch back to the default prompt in Settings > Uploads & screening (screening.promptFile).`,
+        ? `Could not read the default screening prompt (${SCREENING_PROMPT_FILE}): ${why}. Restore it or choose a custom prompt file in Settings (search for screening) (screening.promptFile).`
+        : `Could not read screening prompt file '${raw}': ${why}. Choose a readable file or switch back to the default prompt in Settings (search for screening) (screening.promptFile).`,
     };
   }
   if (!stat.isFile()) {
@@ -167,7 +167,7 @@ export function checkPromptFile(settingValue, { defaultFile = DEFAULT_PROMPT_PAT
       ok: false, file, isDefault,
       error: isDefault
         ? `Could not read the default screening prompt (${SCREENING_PROMPT_FILE}): path is not a file.`
-        : `Screening prompt path is a folder, not a file: '${raw}'. Choose a readable prompt file in Settings > Uploads & screening (screening.promptFile).`,
+        : `Screening prompt path is a folder, not a file: '${raw}'. Choose a readable prompt file in Settings (search for screening) (screening.promptFile).`,
     };
   }
   let text;
@@ -179,7 +179,7 @@ export function checkPromptFile(settingValue, { defaultFile = DEFAULT_PROMPT_PAT
       ok: false, file, isDefault,
       error: isDefault
         ? `Could not read the default screening prompt (${SCREENING_PROMPT_FILE}): ${why}.`
-        : `Could not read screening prompt file '${raw}': ${why}. Choose a readable file or switch back to the default prompt in Settings > Uploads & screening (screening.promptFile).`,
+        : `Could not read screening prompt file '${raw}': ${why}. Choose a readable file or switch back to the default prompt in Settings (search for screening) (screening.promptFile).`,
     };
   }
   if (!text) {
@@ -187,7 +187,7 @@ export function checkPromptFile(settingValue, { defaultFile = DEFAULT_PROMPT_PAT
       ok: false, file, isDefault,
       error: isDefault
         ? `Could not read the default screening prompt (${SCREENING_PROMPT_FILE}): the file is empty.`
-        : `Screening prompt file is empty: '${raw}'. Add instructions to it or switch back to the default prompt in Settings > Uploads & screening (screening.promptFile).`,
+        : `Screening prompt file is empty: '${raw}'. Add instructions to it or switch back to the default prompt in Settings (search for screening) (screening.promptFile).`,
     };
   }
   return { ok: true, file, isDefault, text };
