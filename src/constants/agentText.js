@@ -129,32 +129,32 @@ export const AGENT_TEXT_INSTRUCTIONS_OPEN_PLACE_WHERE = "Leave out machine: open
 /**
  * Playtests go only to machines that allow them.
  *
- * Why: Sent when two or more machines are in Playtest or Both mode (machines.mode, the only thing that decides where
+ * Why: Sent when two or more machines are in Playtests or Both mode (machines.mode, the only thing that decides where
  * playtests go, the hub like any machine); open_test_copy enforces it.
  * v2: server.js:2700-2717 (instructions())
  * Applies to: MCP instructions
  * Was the fixed rule agentText.instructions.playtestsWhere.
  */
-export const AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE = 'Playtests go to the machines in Playtest or Both mode, {playtestMachines}, never any other machine: leave out machine and open_test_copy picks one. If none of them can take a copy, wait and retry, or report the test as untested; open_test_copy refuses every other machine.';
+export const AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE = 'Playtests go to the machines in Playtests or Both mode, {playtestMachines}, never any other machine: leave out machine and open_test_copy picks one. If none of them can take a copy, wait and retry, or report the test as untested; open_test_copy refuses every other machine.';
 
 /**
  * Playtests go only to the one machine that allows them.
  *
- * Why: Sent instead of AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE when exactly one machine is in Playtest or Both mode: v2's own sentence (v2 had one playtest machine), with that machine's name filled in at runtime.
+ * Why: Sent instead of AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE when exactly one machine is in Playtests or Both mode: v2's own sentence (v2 had one playtest machine), with that machine's name filled in at runtime.
  * v2: server.js:2711 (instructions(), config.playtestMachine)
  * Learned from: parity gate P20 (2026-12-04)
  * Applies to: MCP instructions
  */
-export const AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE_ONE = 'Playtests go to {playtestMachines} only, the one machine in Playtest or Both mode, never any other machine: leave out machine and open_test_copy picks it. If {playtestMachines} is down, wait and retry, or report the test as untested; open_test_copy refuses every other machine.';
+export const AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE_ONE = 'Playtests go to {playtestMachines} only, the one machine in Playtests or Both mode, never any other machine: leave out machine and open_test_copy picks it. If {playtestMachines} is down, wait and retry, or report the test as untested; open_test_copy refuses every other machine.';
 
 /**
  * No machine takes playtests.
  *
- * Why: Sent instead of the sentences above when no machine is in Playtest or Both mode: no test copy opens anywhere
+ * Why: Sent instead of the sentences above when no machine is in Playtests or Both mode: no test copy opens anywhere
  * (PLAYTESTS_NONE_ALLOWED_TEXT), so agents report tests as untested at once.
  * Applies to: MCP instructions
  */
-export const AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_NOWHERE = 'No machine takes playtests now (no machine is in Playtest or Both mode): open_test_copy and run_playtest refuse, so report tests as untested and tell the user.';
+export const AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_NOWHERE = 'No machine takes playtests now (no machine is in Playtests or Both mode): open_test_copy and run_playtest refuse, so report tests as untested and tell the user.';
 
 /**
  * Leave autoPick: false Studios alone.

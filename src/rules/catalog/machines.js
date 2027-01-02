@@ -1,7 +1,7 @@
 // @ts-check
 // Machine roles and what agents may do on each machine: which machine is the
 // hub (always behind Change hub…, MACHINES_HUB_LOCKED), and each machine's
-// name, OS, on/off and Mode (machines.mode: Off, Developer, Playtest or Both,
+// name, OS, on/off and Mode (machines.mode: Off, Developer, Playtests or Both,
 // what agents may open there). Its tool switches (open_place, open_test_copy;
 // machines.allowOpenPlace until 2026-12-04) can turn a tool off there too. The
 // order playtests fill is in playtests.js. Everything else about machines is fixed
@@ -65,7 +65,7 @@ export default [
   defineRule({
     id: 'machines.mode', title: 'Mode', group,
     type: t.choice(['off', 'developer', 'playtest', 'both']), default: 'developer', hubDefault: 'both', scopes: ['machine'], safetyRail: true, level: 'essential',
-    why: "What this machine is for. Developer: no playtests here. Playtest and Both: agents' test copies and playtests go here. Off: agents open nothing here. Whether agents open places to look at or edit is Agents may open places here. Your own Open and Restart clicks, and Studios already open, are not affected. The hub starts in Both with one test copy at a time, so a one-PC install can develop and playtest; other machines start in Developer.",
+    why: "What this machine is for. Editing (saved as developer): no playtests here. Playtests (saved as playtest) and Both: agents' test copies and playtests go here. Off: agents open nothing here. Whether agents open places to look at or edit is Agents may open places here. Your own Open and Restart clicks, and Studios already open, are not affected. The hub starts in Both with one test copy at a time, so a one-PC install can edit and playtest; other machines start in Editing.",
     learnedFrom: { date: '2026-12-19', ref: 'the user: "actual like modes for each device ... playtest mode, which only allows you to open up playtests, and ... developer mode ... it doesn\'t open playtest there"; then "Also have ... an off option"; replaces playtests.allowed ("Playtests here", rules schema 13; true became Playtest, false Developer)' },
     applies: 'immediately',
     agentText: "Playtests are not allowed on '{machine}'. They go to {allowed}: leave out machine and open_test_copy picks one. If something can only be tested on {where}, list it as untested and tell the user.",

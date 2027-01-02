@@ -1075,7 +1075,7 @@ test('a copy waiting in line keeps its place while its machine is only disconnec
   s.rules.useValues({ machines: { agent: { 'machines.mode': 'off' } } });
   const refused = await collect(s, next.ticket);
   assert.equal(refused.ok, false);
-  assert.match(refused.error, /No machine is in Playtest or Both mode/);
+  assert.match(refused.error, /No machine is in Playtests or Both mode/);
 });
 
 test('a copy waiting for a machine that is away holds back no copy that may go to another; one not in line yet is told at once', async () => {
@@ -1284,7 +1284,7 @@ test('with Playtests here off everywhere no copy opens, the hub included (PLAYTE
   const s = await setup({ values: {} });
   const r = await s.open({ project: 'harbor' });
   assert.equal(r.ok, false);
-  assert.match(String(r.error), /^No machine is in Playtest or Both mode, so no test copy was opened\./);
+  assert.match(String(r.error), /^No machine is in Playtests or Both mode, so no test copy was opened\./);
   assert.deepEqual(s.tc.copies.list(), []);
   assert.deepEqual(s.tc.copies.playtestMachines(), [], 'run_playtest has no machine for its slots');
 });

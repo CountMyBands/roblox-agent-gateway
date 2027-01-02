@@ -251,7 +251,7 @@ export class Router {
     return this.hub() ?? this.enabled()[0]?.id ?? 'machine';
   }
 
-  /** Enabled machines whose Mode takes agents' test copies and playtests (machines.mode Playtest or Both), in machine order. @returns {string[]} */
+  /** Enabled machines whose Mode takes agents' test copies and playtests (machines.mode Playtests or Both), in machine order. @returns {string[]} */
   playtestMachines() {
     return this.enabled().filter((b) => playtestsHere(this.rules, b.id)).map((b) => b.id);
   }
@@ -262,7 +262,7 @@ export class Router {
   }
 
   /**
-   * Whether agents playtest on this machine (its Mode is Playtest or Both, machines.mode, which replaced "Playtests
+   * Whether agents playtest on this machine (its Mode is Playtests or Both, machines.mode, which replaced "Playtests
    * here", playtests.allowed): the hub like any machine; none, nowhere. wait_for_playtest picks
    * Studios only here, and list_roblox_studios marks the rest autoPick: false.
    * @param {string} machine

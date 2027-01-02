@@ -1151,7 +1151,7 @@ export function createFeature(ctx) {
       const taken = slotsText();
       activity.decide({
         rule: weight > 1 ? 'playtests.scripted.maxClients' : 'testCopies.maxPerMachine', action: 'hold',
-        summary: `${label} waits in line for ${needs}: ${taken || outText() || 'no machine in Playtest or Both mode can take a copy now'}, and ${ahead} ${ahead === 1 ? 'run waits' : 'runs wait'} ahead${again ? ' (back at the place its run was asked for: its last copy could not finish)' : ''}`,
+        summary: `${label} waits in line for ${needs}: ${taken || outText() || 'no machine in Playtests or Both mode can take a copy now'}, and ${ahead} ${ahead === 1 ? 'run waits' : 'runs wait'} ahead${again ? ' (back at the place its run was asked for: its last copy could not finish)' : ''}`,
         detail: { running: runningNow(), slots: Object.fromEntries(busy), label, ahead, weight },
       });
     }

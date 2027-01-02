@@ -185,7 +185,7 @@ Protected settings stay closed to agents whatever the switches say, and no agent
 
 **Its own Mode and playtests** (`DEVICES_OWN_MACHINE_SETTINGS`, the user 2026-12-18). Whether or not it
 can approve uploads, a device's dashboard may change these settings for its own machine:
-its **Mode** (`machines.mode`: Off, Developer, Playtest or Both; it replaced **Playtests here**
+its **Mode** (`machines.mode`: Off, Editing, Playtests or Both, saved as `off`, `developer`, `playtest`, `both`; it replaced **Playtests here**
 2026-12-19), **Test copies at once** (`testCopies.maxPerMachine`), **Can open Blender** (`blender.allowed`), on its
 Settings search finds **Test slots per Blender job** (`blender.slots`) and, under **Settings › General**, its **Notifications**
 (`app.notify.*`: upload needs approval, Studio signed out, app is updating, serious failure, a machine is overloaded).

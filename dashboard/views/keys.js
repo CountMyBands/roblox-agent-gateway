@@ -658,8 +658,8 @@ export async function mount(ctx) {
             h('button', { class: 'btn small', onclick: () => { removingEndpointKey = engine; draw(); } }, 'Remove'),
           ] : h('button', { class: 'btn small', onclick: () => openEndpointDialog(engine) }, 'Set key')) : null));
     };
-    // Nobody set one: nothing to show.
-    if (!Object.keys(ENDPOINT_ENGINES).some((engine) => all[engine]?.set)) return null;
+    // Nobody uses one: nothing to show.
+    if (!Object.keys(ENDPOINT_ENGINES).some((engine) => all[engine]?.set || all[engine]?.address)) return null;
     return h('section', { 'aria-label': 'Screening endpoint keys' },
       h('div', { class: 'ky-h quiet' }, h('h2', null, 'Screening endpoints')),
       h('div', { class: 'card' }, ...Object.entries(ENDPOINT_ENGINES).map(([engine, label]) => row(engine, label))));
