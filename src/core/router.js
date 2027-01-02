@@ -94,6 +94,7 @@ import {
  *
  * @typedef {{fullId: string, machine: string}} StudioRef
  * @typedef {object} RouterHooks  what features add to every Studio-bound call (all optional)
+ * @property {(tool: string, args: Record<string, *>, callCtx: {session?: string, agent?: CallCtx['agent']}) => void} [deviceMay]  refuses an agent's call that its paired device has no permission for (deviceSwitches.js)
  * @property {(call: StudioRef & {code: unknown, signal?: AbortSignal}, send: () => Promise<ToolResult>) => Promise<ToolResult>} [agentLuau]  an agent's execute_luau, sent on its turn when it starts a multi-client test (PLAYTESTS_AGENT_TESTS_TAKE_TURN)
  * @property {(target: StudioRef, tool: string, timeoutMs: number, send: () => Promise<*>) => Promise<*>} [guardCall]  the studios feature's per-Studio breaker
  * @property {(fullId: string, tool: string, timeoutMs?: number) => ToolResult|null} [timeoutAnswer]  what a timed-out call answers instead
@@ -754,6 +755,7 @@ export class Router {
     if (this.mode !== 'full' && !readOnly) {
       this.#refuse({ constant: 'tools.GATEWAY_MODE', machine, studio, summary: `Refused '${name}': observe mode forwards read-only tools only`, detail: { tool } });
     }
+    this.hooks.deviceMay?.(name, args, callCtx);
     if (feature) {
       if (machine && this.#offOn(machine).has(name)) {
         const label = this.backends.get(machine)?.label ?? machine;

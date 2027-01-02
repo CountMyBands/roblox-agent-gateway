@@ -14,6 +14,7 @@ import express from 'express';
 import { RuleRefusal } from '../rules/decision.js';
 import { RuleLocked } from '../rules/store.js';
 import { createSettings } from './settings.js';
+import { settingOf, settingPermission } from './deviceSwitches.js';
 import { errorText } from '../machines/backend.js';
 import { formFactorOf, localFormFactorNow } from '../machines/formFactor.js';
 import { osOf } from '../machines/placeHost.js';
@@ -793,12 +794,6 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   // One service with the settings_* tools (src/core/settings.js): the dashboard changes as 'dashboard', with unlock after its warning.
   /** @param {*} q */
   const machineQuery = (q) => (typeof q === 'string' && q ? q : null);
-  /** The permission a device needs to change this value for another device (DEVICES_OTHER_MACHINE_SETTINGS), or null when that is the hub's alone. @param {{rule?: *, scope?: *, target?: *}} c @param {string} device @returns {string|null} */
-  const otherNeeds = ({ rule, scope, target }, device) => {
-    const id = String(target ?? '');
-    if (scope !== 'machine' || id === device || id === router.hub() || !router.backends.has(id)) return null;
-    return Object.hasOwn(DEVICES_OTHER_MACHINE_SETTINGS, rule) ? /** @type {Record<string, string>} */ (DEVICES_OTHER_MACHINE_SETTINGS)[rule] : null;
-  };
   /** What a device may change on each other device now: {<machine>: [rule]}, only machines with something. @param {string} device */
   const othersOf = (device) => {
     const may = Object.entries(DEVICES_OTHER_MACHINE_SETTINGS).filter(([, needs]) => rules.get(needs, { machine: device }) === true).map(([rule]) => rule);
@@ -812,10 +807,8 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   /** The value a checked change is about: a recorded change's own (/settings/revert's {id}), else the one it names. @param {*} body @returns {{rule?: *, scope?: *, target?: *}|null} */
   const valueOf = (body) => {
     const { id, rule, scope = 'global', target } = body ?? {};
-    return id !== undefined && id !== null && id !== '' ? store.change(String(id)) ?? null : { rule, scope, target };
+    return settingOf(id, { rule, scope, target }, (known) => store.change(known));
   };
-  /** One of the device's own machine's settings (DEVICES_OWN_MACHINE_SETTINGS). @param {{rule?: *, scope?: *, target?: *}} c @param {string} device */
-  const ownSetting = ({ rule, scope, target }, device) => DEVICES_OWN_MACHINE_SETTINGS.includes(rule) && scope === 'machine' && String(target ?? '') === device;
   /**
    * Refuses a device's POST /settings or /settings/revert that the hub did not permit. With devices.canChangeSettings it
    * may change (and unlock) every setting, else its own machine's own ones, and another device's that a permission
@@ -830,10 +823,8 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
       throw new RuleRefusal(activity.decide({ constant: 'devices.DEVICES_PERMISSIONS_FROM_HUB', action: 'refuse', machine: device, summary: `Refused a change to the permission '${rules.def(String(c.rule)).title}' from '${device}': only the hub gives permissions`, detail: { device, ...detail } }));
     }
     if (may(caller, 'devices.canChangeSettings')) return;
-    const locked = body?.unlock === true;
-    if (!locked && c && ownSetting(c, device)) return;
-    const needs = (!locked && c && otherNeeds(c, device)) || 'devices.canChangeSettings';
-    if (!may(caller, needs)) throw new RuleRefusal(refusal(caller, needs, `change ${detail.setting ?? 'a setting'}${detail.target ? ` on '${detail.target}'` : ''}`, detail));
+    const needs = body?.unlock === true ? 'devices.canChangeSettings' : settingPermission(c, device, (id) => id !== device && id !== router.hub() && router.backends.has(id));
+    if (needs && !may(caller, needs)) throw new RuleRefusal(refusal(caller, needs, `change ${detail.setting ?? 'a setting'}${detail.target ? ` on '${detail.target}'` : ''}`, detail));
   };
   /** Who made a change, for its Activity line: a device by name. @param {Caller} caller */
   const whoOf = (caller) => (caller.hub ? {} : { who: `the app on '${caller.device}'` });

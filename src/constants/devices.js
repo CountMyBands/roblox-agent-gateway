@@ -417,6 +417,32 @@ export const DEVICES_OTHER_MACHINE_SETTINGS = Object.freeze({
 });
 
 /**
+ * The tools that need one of a paired device's permissions when an agent on that device calls them: the tool, then the
+ * switch. What a call is about can make it free (src/core/deviceSwitches.js): reading, a dry run, the device's own
+ * windows, and windows the gateway opened. The Blender tools ask for devices.canRunBlender themselves.
+ *
+ * Why: an agent there could do what the device's own dashboard may not. The same switch decides for both, so turning one
+ * off means it. A tool that is not here does nothing the dashboard keeps behind a switch.
+ * v2: none: new in v3
+ * Learned from: the user, 2026-12-31: every PC is a full gateway for its own agents, and no PC can widen its own permissions
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: every call from an agent on a paired device
+ */
+export const DEVICES_TOOL_PERMISSIONS = Object.freeze({
+  settings_update: 'devices.canChangeSettings',
+  settings_revert: 'devices.canChangeSettings',
+  machine_rename: 'devices.canManageMachines',
+  gateway_setup: 'devices.canManageMachines',
+  gateway_restart: 'devices.canManageMachines',
+  set_key: 'devices.canManageKeys',
+  rojo_project: 'devices.canManageRojo',
+  rojo_connect: 'devices.canManageRojo',
+  close_studio: 'devices.canControlStudios',
+  close_place: 'devices.canControlStudios',
+  save_place: 'devices.canControlStudios',
+});
+
+/**
  * The permissions unpairing takes back: each returns to its default, off, so a device paired again starts without them.
  *
  * Why: Whoever pairs that machine next gets only what the hub gives it then.

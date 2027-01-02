@@ -143,6 +143,20 @@ machine with a permission it lacks. **Unpair** takes every permission back.
 
 Without any of them a device's dashboard only looks, apart from its own machine; its agents still reach MCP and the relay.
 
+**Its agents follow the same switches** (`src/core/deviceSwitches.js`). Which device a call comes from is its link's to say.
+The refusal names the switch. The hub's own agents need none.
+
+| Switch off | An agent there can't | It still can |
+|---|---|---|
+| Can control Studio windows | `close_studio`, `close_place` and `save_place` on a person's window on another machine | windows on its own machine, and the ones the gateway opened: test copies and `open_place` |
+| Can manage Rojo projects | `rojo_project`; `rojo_connect`'s connect and disconnect | `rojo_projects`, `rojo_connect`'s status, and test copies with a project's code |
+| Can manage machines | `machine_rename`, `gateway_setup`'s turn_on_studio_mcp, `gateway_restart` of another machine | its own machine's restart, a dry run, the setup list |
+| Can manage keys | `set_key` | |
+| Can change all settings | `settings_update` and `settings_revert` (Can change other devices' Mode covers that one setting) | its own machine's own settings below, reading every setting |
+
+Protected settings stay closed to agents whatever the switches say, and no agent turns a switch on. An agent a person gave the power
+**Settings** (Agents that fix machines, below) uses it from any machine without the switch.
+
 **Its own Mode and playtests** (`DEVICES_OWN_MACHINE_SETTINGS`, the user 2026-12-18). Whether or not it
 can approve uploads, a device's dashboard may change these settings for its own machine:
 its **Mode** (`machines.mode`: Off, Developer, Playtest or Both; it replaced **Playtests here**
@@ -451,7 +465,7 @@ Most agents can't look inside a machine or change a protected setting. One whose
 | Commands | `machine_command`: anything, in PowerShell or sh, as the person signed in |
 | Restart PC | `machine_restart`, Windows only |
 
-- The tools behind a power are listed only for an agent that has it. `gateway_restart` stays open to every agent.
+- The tools behind a power are listed only for an agent that has it. `gateway_restart` needs no power; from another PC it follows **Can manage machines** (Permissions, above).
 - **Left alone**, whatever an agent was given: a machine whose **Agents may fix it** is off (`machines.agentsMayFix`, which each
   device's own dashboard can switch), a Studio window a person opened, a PC or app something is being tested on or (for a PC restart)
   somebody uses, and the hub, which never restarts this way.
