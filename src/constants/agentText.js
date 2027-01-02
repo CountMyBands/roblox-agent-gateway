@@ -444,6 +444,13 @@ export const AGENT_TEXT_REFUSALS_TOOL_DISABLED_ON_MACHINE = "Tool '{tool}' is di
 export const AGENT_TEXT_REFUSALS_TOOL_NOT_ON_MACHINE = "Tool '{tool}' is not provided by machine '{machine}' ({label}). Choose a target_studio_id on a machine that provides it.";
 
 /**
+ * Refusal: no machine and no part of the gateway has the tool.
+ *
+ * Why: it was answered with "needs a target_studio_id", so the agent looked for a Studio (machine_check, 16 times by 2027-01-01).
+ */
+export const AGENT_TEXT_REFUSALS_NO_SUCH_TOOL = "There is no tool '{tool}' here. Use one from this session's tool list.";
+
+/**
  * Refusal: no usable target_studio_id.
  *
  * Why: Routing is stateless, so a call without a machine-prefixed Studio id cannot go anywhere.

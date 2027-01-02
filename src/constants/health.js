@@ -210,7 +210,9 @@ export const HEALTH_NEVER_RETRY_TIMED_OUT_CALLS_TEXT = "Tool '{tool}' got no ans
 /**
  * A busy Studio is not a stuck one.
  *
- * Why: A timeout while another call to the same Studio is still running adds no strike; that other call will tell.
+ * Why: A timeout while another call to the same Studio is still running adds no strike; that other call will tell. Unless
+ * none of them does: with HEALTH_QUARANTINE_AFTER timeouts in a row and no answer to any call since, it counts as stuck
+ * (2027-01-01: several agents kept calling a crashed Studio, and over 40 calls in 11 minutes each waited 90 s).
  * v2: server.js:2152-2156
  * Learned from: 72de798
  * Was the fixed rule health.ignoreTimeoutWhileBusy.
