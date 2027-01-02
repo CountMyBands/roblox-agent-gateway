@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
+import { createClosedPlaces } from '../src/devices/closedPlaces.js';
 import { createCodeHost } from '../src/devices/codeHost.js';
 import { createFilesHost } from '../src/devices/filesHost.js';
 import { createCodeThere } from '../src/features/scripted/codeThere.js';
@@ -305,6 +306,38 @@ test('the code for an agent on another PC is without files that hold sign-ins: t
   await assert.rejects(withModel({ on: null, askedFrom: 'den_pc' }), /the user closed that folder/);
   await assert.rejects(withModel({ on: null }), /could not be read/);
   assert.deepEqual([...left(pc.hubData), ...left(pc.appData)], []);
+});
+
+test("a project's worktree in a closed place comes with the worktree beside it of a repo the registered project links to, and with no other repo there", async () => {
+  const root = tmp();
+  const top = path.join(root, 'Users', 'alex');
+  const game = path.join(top, 'Games', 'hollow');
+  const frame = path.join(top, 'Games', 'framework');
+  const trees = path.join(top, '.trees');
+  const maps = (...others) => JSON.stringify({ name: 'Hollow Game', tree: { $className: 'DataModel', ServerStorage: { Server: { $path: 'src' }, ...Object.fromEntries(others.map((o) => [o, { $path: `../${o}` }])) } } });
+  put(game, { 'default.project.json': maps('framework'), 'src/Round.lua': 'return 1\n' });
+  put(frame, { 'Knit.lua': 'return "knit"\n' });
+  put(path.join(trees, 'diary'), { 'Day.lua': 'return "private"\n' });
+  for (const dir of [game, frame, path.join(trees, 'diary')]) { git(dir, 'init', '--quiet', '-b', 'main'); git(dir, 'add', '-A'); git(dir, 'commit', '--quiet', '-m', 'first'); }
+  git(root, 'clone', '--quiet', '--bare', game, 'origin.git');
+  git(game, 'remote', 'add', 'origin', path.join(root, 'origin.git'));
+  for (const [dir, name] of [[game, 'hollow'], [frame, 'framework']]) git(dir, 'worktree', 'add', '--quiet', '-b', 'work', path.join(trees, name));
+  put(path.join(trees, 'framework'), { 'Knit.lua': 'return "mine"\n' });
+  // A made-up home folder: the real temp folder, where all this is, is always let through.
+  const dataDir = tmp();
+  const rules = createRegistry();
+  const list = { off: [], readAnyway: [], closedFolders: [], closedNames: [], projects: [game] };
+  const closedPlaces = () => createClosedPlaces({ list, dataDir, system: { platform: process.platform, home: top, temp: [], systemFolders: [] } });
+  const sources = createSources({ rules, activity: new Activity(rules), dataDir, closedPlaces });
+  const project = { name: 'Hollow Game', projectPath: path.join(game, 'default.project.json') };
+  const freeze = () => sources.freeze({ id: 'r1', project, sourceDir: path.join(trees, 'hollow'), askedFrom: 'den_pc' });
+  const run = await freeze();
+  assert.equal(read(path.join(run.repoDir, '..', 'framework', 'Knit.lua')), 'return "mine"\n');
+  await run.drop();
+  // What only the worktree links to is not the registered project's.
+  put(path.join(trees, 'hollow'), { 'default.project.json': maps('framework', 'diary') });
+  await assert.rejects(freeze(), /diary.*can't be used from another PC: programs keep their own data/);
+  assert.deepEqual(left(dataDir), []);
 });
 
 test("change, staged_dir and ref on a paired PC's own project, by the hub's settings", async (t) => {

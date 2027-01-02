@@ -99,6 +99,9 @@ test('let through inside a closed place: the temp folder, what a setting names, 
   assert.equal(places().why(mine), 'place', 'not registered');
   const p = places({ projects: [repo] });
   assert.deepEqual([p.why(mine), p.why(path.dirname(mine)), p.why(claims), p.why(other), p.why(loose)], [null, null, 'place', 'place', 'place']);
+  put(path.join(closed, 'trees', 'one', 'Packages', 'signal', '.git'), 'gitdir: ../nowhere\n');
+  put(path.join(closed, 'trees', 'one', 'Packages', 'knit', '.git', 'HEAD'));
+  for (const name of ['signal', 'knit']) assert.equal(p.why(put(path.join(closed, 'trees', 'one', 'Packages', name, 'a.lua'))), null, 'a package with a .git of its own');
   assert.equal(p.why(path.join(closed, 'trees', 'one', '.env')), 'name', 'names count there too');
   assert.equal(p.why(path.join(closed, 'trees', 'one', '.git')), 'name');
   assert.equal(places({ readAnyway: [path.join(closed, 'other')] }).why(other), null);
