@@ -184,7 +184,7 @@ export const PROBLEMS = {
   keyOnHold: { level: 'fixing', icon: 'keyPause', label: 'On hold (you)' },
   keyInvalid: { level: 'critical', icon: 'keyX', label: 'Key can’t sign' },
   keyCheckFailed: { level: 'critical', icon: 'checkX', label: 'Check failed' },
-  scopeMissing: { level: 'needs', icon: 'keyMinus', label: 'Missing scope' },
+  scopeMissing: { level: 'needs', icon: 'keyMinus', label: 'Missing permission' },
   uploadBlocked: { level: 'critical', icon: 'shieldX', label: 'Blocked' },
   uploadFailed: { level: 'critical', icon: 'uploadX', label: 'Failed' },
   cookieInvalid: { level: 'critical', icon: 'lock', label: 'Cookie invalid' },
@@ -268,8 +268,8 @@ export function icon(name, cls) {
  */
 export const MODES = Object.freeze([
   { value: 'off', label: 'Off', studios: false, playtests: false, line: 'Agents open nothing here.' },
-  { value: 'developer', label: 'Developer', studios: true, playtests: false, line: 'No playtests here.' },
-  { value: 'playtest', label: 'Playtest', studios: true, playtests: true, line: 'Playtests go here.' },
+  { value: 'developer', label: 'Editing', studios: true, playtests: false, line: 'No playtests here.' },
+  { value: 'playtest', label: 'Playtests', studios: true, playtests: true, line: 'Playtests go here.' },
   { value: 'both', label: 'Both', studios: true, playtests: true, line: 'Playtests go here.' },
 ]);
 /** The Modes a control offers: Both does what Playtest does since places have their own switch, so only a machine set to it shows it. @param {string|null|undefined} mode */

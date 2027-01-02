@@ -335,7 +335,7 @@ export async function mount(ctx) {
     error: '',
     sel: rest[1] ? { id: rest[1], i: rest[2] !== undefined ? Number(rest[2]) : null } : null,
     histSel: routeTab && routeTab !== 'waiting' && rest[1] ? `${rest[1]}:${rest[2] ?? 0}` : null,
-    filter: 'all', histFilter: routeTab && routeTab !== 'waiting' ? routeTab : 'all', search: '',
+    filter: 'waiting', histFilter: routeTab && routeTab !== 'waiting' ? routeTab : 'all', search: '',
     /** @type {Map<string, Map<number, 'approve'|'decline'>>} */ staged: new Map(),
     /** @type {Map<string, string>} */ busy: new Map(),
     /** @type {Map<string, string>} */ failures: new Map(),
@@ -527,7 +527,7 @@ export async function mount(ctx) {
     if (d === 'decline' && fresh && everything) { send(request, { kind: 'decline' }); return; }
     for (const r of rows) staged.set(r.i, d);
     S.sel = { id: request.id, i: null };
-    if (!visibleRows(request).length) S.filter = 'all';
+    if (!visibleRows(request).length) S.filter = 'waiting';
     maybeSend(request);
   }
 
@@ -627,7 +627,7 @@ export async function mount(ctx) {
                 : [h('span', { class: 'dot warn' }), `${c.flagged ? `${c.flagged} flagged` : `${c.waiting} waiting`}${c.screened ? '' : ' · not screened'} · ${ago(r.createdAt)}`];
         const firsts = waitingRows(r).slice(0, 4);
         return h('button', {
-          class: `up-q${String(r.id) === String(sel.id) ? ' on' : ''}`, onclick: () => { S.sel = { id: r.id, i: null }; S.filter = 'all'; draw(); },
+          class: `up-q${String(r.id) === String(sel.id) ? ' on' : ''}`, onclick: () => { S.sel = { id: r.id, i: null }; S.filter = 'waiting'; draw(); },
           'aria-current': String(r.id) === String(sel.id) ? 'true' : null,
         },
         h('span', { class: 'up-q-thumb' }, firsts.map((row) => h('i', { class: row.verdict === 'violation' ? 'c' : row.verdict === 'caution' ? 'w' : null }, thumb(row.url, row.kind, 'up-q-img')))),
@@ -731,10 +731,10 @@ export async function mount(ctx) {
           ]
           : c.screened ? [
             h('div', { class: 'seg up-filter', role: 'group', 'aria-label': 'Show' },
-              // Some done without the user: All counts every row and Waiting what is theirs, so the chips add up to the head.
+              // Some done without the user: what waits for them first, every row under All.
               (c.done
-                ? [['all', `All (${c.count})`], ['waiting', `Waiting (${c.waiting})`], ['flagged', `Flagged (${c.flaggedAll})`], ['clear', `Clear (${c.clearAll})`]]
-                : [['all', `All (${c.waiting})`], ['flagged', `Flagged (${c.flagged})`], ['clear', `Clear (${c.clear})`]]).map(([id, label]) => h('button', { class: S.filter === id ? 'on' : null, onclick: () => { S.filter = id; if (S.sel && !visibleRows(request).some((x) => x.i === S.sel?.i)) S.sel.i = null; drawBody(); } }, label))),
+                ? [['waiting', `Waiting (${c.waiting})`], ['flagged', `Flagged (${c.flaggedAll})`], ['clear', `Clear (${c.clearAll})`], ['all', `All (${c.count})`]]
+                : [['waiting', `All (${c.waiting})`], ['flagged', `Flagged (${c.flagged})`], ['clear', `Clear (${c.clear})`]]).map(([id, label]) => h('button', { class: S.filter === id ? 'on' : null, onclick: () => { S.filter = id; if (S.sel && !visibleRows(request).some((x) => x.i === S.sel?.i)) S.sel.i = null; drawBody(); } }, label))),
           ]
             // Nobody screened it (failed, never asked) or it is still screening: one grey line, no Flagged or Clear
             // (the user 2026-12-14: "it didnt scan"); the raw error is under Details.
@@ -750,7 +750,7 @@ export async function mount(ctx) {
         () => { if (!showStagedGrid) { S.sel = { id: request.id, i: r.i }; drawBody(); } },
         { choice: showStagedGrid ? (staged.get(r.i) ?? null) : null, locked: showStagedGrid },
       )))
-        : h('div', { class: 'empty' }, S.filter === 'all' ? 'Nothing left on this request.' : 'None here.'));
+        : h('div', { class: 'empty' }, S.filter === 'all' || S.filter === 'waiting' ? 'Nothing left on this request.' : 'None here.'));
 
     return h('section', { class: 'up-ws up-wait-ws' }, head, strips,
       h('div', { class: `up-split${selRow ? ' has-insp' : ''}` },

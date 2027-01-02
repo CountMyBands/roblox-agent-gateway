@@ -289,6 +289,8 @@ details > summary::-webkit-details-marker { display: none; }
   body { flex-direction: column; }
   .side { order: 1; width: 100%; flex-direction: row; align-items: center; padding: 4px 6px; border-right: 0; border-top: 1px solid var(--line); }
   .brand, .version { display: none; }
+  /* Six on a phone's bar; Connect is in Settings there. */
+  .side-foot a[href="#/connect"] { display: none; }
   .nav, .side-foot { display: flex; min-width: 0; }
   .nav { flex: 5; }
   .side-foot { flex: 2; margin: 0; padding: 0; border: 0; }

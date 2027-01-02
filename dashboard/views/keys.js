@@ -43,7 +43,7 @@ function keyHasScopes(key, slot) {
 
 /**
  * The scopes a slot needs, each marked when its key lacks it (slot.missing / slot.grantMissing):
- * the missing ones are the only amber words on the line, so the right side can just say "Missing scope".
+ * the missing ones are the only amber words on the line, so the row says nothing more on its right side.
  * @returns {{t: string, w?: string, miss: boolean, tip?: string}[]}
  */
 export function scopeParts(slot, allSlots) {
@@ -125,7 +125,7 @@ export function scopeText(slot, allSlots) {
  */
 export function keyStatusWord(status) {
   return /** @type {Record<string, string>} */ ({
-    ok: 'Scopes OK', short: 'Missing scope', unchecked: 'Unchecked', missing: 'No key stored',
+    ok: 'Scopes OK', short: 'Missing permission', unchecked: 'Unchecked', missing: 'No key stored',
     bad: 'Not a valid key', expired: 'Expired', off: 'Turned off', failed: 'Check failed',
   })[status] ?? 'Needs a look';
 }
@@ -418,6 +418,11 @@ export async function mount(ctx) {
       const scopes = keyScopes(k);
       return scopes.length ? h('ul', { class: 'ky-scopes' }, scopes.map((s) => h('li', null, h('span', { class: 'k' }, s.label), h('span', { class: 'v' }, s.ops)))) : null;
     })(),
+    // What its slots need and it lacks, and where that is changed.
+    (() => {
+      const lacks = isWarn ? [...new Set(pinned.flatMap((s) => s.missing ?? []).map((n) => `${scopeWord(n.name)} ${String(n.operation).replace(/-/g, ' ')}`))] : [];
+      return lacks.length ? h('div', { class: 'ky-lacks' }, h('span', null, `Missing: ${lacks.join(', ')}`), h('a', { class: 'ky-link', href: 'https://create.roblox.com/dashboard/credentials', target: '_blank', rel: 'noopener' }, 'Change on Roblox')) : null;
+    })(),
     removingKeyId === k.id
       ? h('div', { class: 'inline-ask bad' },
         h('p', null, h('b', null, `Remove ${k.label}?`), pinned.length ? ` ${pinned.length} pinned ${pinned.length === 1 ? 'slot' : 'slots'} will have no key.` : ' No slots pinned.'),
@@ -511,7 +516,7 @@ export async function mount(ctx) {
     const slotWhy = isHeldSlot
       ? h('span', { class: `ky-slot-why ${heldManual ? 'muted' : 'crit'}` }, problemIcon(heldManual ? 'keyOnHold' : 'keyHeld'), heldManual ? 'On hold (you)' : 'Account moderated')
       : isWarn
-        ? h('span', { class: 'ky-slot-why warn' }, problemIcon('scopeMissing'), 'Missing scope')
+        ? null
         : isCrit
           ? h('span', { class: 'ky-slot-why crit' }, problemIcon('keyCheckFailed'), 'Check failed')
           : slot.warning
@@ -566,8 +571,8 @@ export async function mount(ctx) {
         const on = !isStudio && !slot.fallback && slot.keyId === k.id;
         const owner = ownerTag(k);
         const note = cand
-          ? (!cand.ok ? (cand.warning || (cand.held ? 'held' : cand.unchecked ? 'unchecked' : 'missing scope')) : '')
-          : (isHeld ? (isManualHold(k) ? 'on hold (you)' : 'held') : chk.state === 'warn' ? 'missing scope' : chk.state === 'unchecked' ? 'unchecked' : '');
+          ? (!cand.ok ? (cand.warning || (cand.held ? 'held' : cand.unchecked ? 'unchecked' : 'missing permission')) : '')
+          : (isHeld ? (isManualHold(k) ? 'on hold (you)' : 'held') : chk.state === 'warn' ? 'missing permission' : chk.state === 'unchecked' ? 'unchecked' : '');
         const noteWarn = cand ? (!cand.ok && !cand.held && !cand.unchecked) : (!isHeld && chk.state === 'warn');
         return h('button', {
           class: `ky-menu-item${on ? ' on' : ''}`, role: 'menuitemradio', 'aria-checked': String(on),
@@ -653,9 +658,10 @@ export async function mount(ctx) {
             h('button', { class: 'btn small', onclick: () => { removingEndpointKey = engine; draw(); } }, 'Remove'),
           ] : h('button', { class: 'btn small', onclick: () => openEndpointDialog(engine) }, 'Set key')) : null));
     };
+    // Nobody set one: nothing to show.
+    if (!Object.keys(ENDPOINT_ENGINES).some((engine) => all[engine]?.set)) return null;
     return h('section', { 'aria-label': 'Screening endpoint keys' },
-      h('div', { class: 'ky-h quiet' }, h('h2', null, 'Screening endpoints'),
-        h('a', { class: 'cap ky-link', href: '#/settings/uploads?highlight=screening.codexEndpoint' }, 'Addresses in Settings')),
+      h('div', { class: 'ky-h quiet' }, h('h2', null, 'Screening endpoints')),
       h('div', { class: 'card' }, ...Object.entries(ENDPOINT_ENGINES).map(([engine, label]) => row(engine, label))));
   }
 

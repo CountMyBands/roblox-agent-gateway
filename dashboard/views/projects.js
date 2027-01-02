@@ -269,7 +269,7 @@ export function stateWord(p) {
     return sd.retrying ? { word: s.word, tone: '', ...of(s.key), tip: s.tip } : { word: s.word, state: 'notSyncing', tone: '', key: null, level: 'fine', tip: s.tip };
   }
   if (p.connecting && p.state === 'running') return { word: 'Connecting…', state: 'connecting', tone: '', key: null, level: 'fine', tip: 'Waiting for the window to confirm the sync' };
-  const WORDS = { syncing: 'Syncing', starting: 'Starting', running: 'Running', stopped: 'Stopped' };
+  const WORDS = { syncing: 'Syncing', starting: 'Starting', running: 'Not syncing', stopped: 'Stopped' };
   return { word: /** @type {*} */ (WORDS)[p.state] ?? 'Stopped', state: /** @type {*} */ (WORDS)[p.state] ? p.state : 'stopped', tone: '', key: null, level: 'fine', tip: null };
 }
 
@@ -435,9 +435,9 @@ export async function mount(ctx) {
             m.hub ? h('span', { class: 'tag' }, 'Hub') : null,
             h('div', { class: 'm-acts' }, installButton(m), addBtn)),
           installError(m),
-          h('div', { class: 'pj-cols', 'aria-hidden': 'true' },
+          h('div', { class: `pj-cols${branched(m) ? '' : ' no-branch'}`, 'aria-hidden': 'true' },
             h('span', null, 'Project'), h('span', { class: 'pj-c-sync' }, 'Syncing to'), h('span', { class: 'pj-c-branch' }, 'Branch'), h('span', { class: 'pj-c-state' }, 'State')),
-          h('ul', { class: 'pj-list' }, entries.map((entry) => (entry.kind === 'group'
+          h('ul', { class: `pj-list${branched(m) ? '' : ' no-branch'}` }, entries.map((entry) => (entry.kind === 'group'
             ? h('li', { class: 'pj-group', 'data-game': entry.game },
               // The game title has no icon; each place inside keeps the folder icon like any project row (the user 2026-12-06).
               h('div', { class: 'pj-ghead' }, h('span', null, entry.game)),
@@ -453,6 +453,9 @@ export async function mount(ctx) {
     splitEl.classList.toggle('has-ins', Boolean(ins));
     if (insSlotEl) render(insSlotEl, ins);
   }
+
+  /** Whether any of a machine's projects has a branch to show; without one the column is not there. @param {*} m */
+  const branched = (m) => m.projects.some((/** @type {*} */ p) => p.state !== 'missing' && projectInfo(p.id, Date.now())?.branch);
 
   /** One row of the table: name, the window it syncs to, its branch, its state. A click shows it in the inspector. */
   function listRow(/** @type {*} */ p, /** @type {string} */ label, /** @type {number} */ now) {

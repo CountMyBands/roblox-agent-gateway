@@ -921,6 +921,7 @@ const SYNC_LANE_GAP = 12;
 const SYNC_LANE_ROOM = 40;
 // A sync arrow that would cross another machine card goes around it instead (syncRoute): its upright runs this far
 // inside the gap from the card it passes (each further detour another step), its bottom run this far under the cards.
+const MAP_ROW_CARDS = 4;
 const SYNC_DETOUR_INSET = 10; const SYNC_DETOUR_STEP = 6; const SYNC_DETOUR_BELOW = 22;
 
 /**
@@ -954,6 +955,42 @@ export function syncRoute(a, b, cards, lane = 0) {
   const d = `M ${x1 + 3 * s} ${y1} H ${xs - s * r} Q ${xs} ${y1} ${xs} ${y1 + r} V ${yb - r} Q ${xs} ${yb} ${xs + s * r} ${yb}`
     + ` H ${xt - s * r} Q ${xt} ${yb} ${xt} ${yb - r} V ${y2 + r} Q ${xt} ${y2} ${xt + s * r} ${y2} H ${x2 - 7 * s}`;
   return { d, x1, y1, x2, y2, right, detour: true, chip: { x: (xs + xt) / 2, y: yb } };
+}
+
+/**
+ * How many machine cards each row of the map holds: one row up to four, then rows of equal size (or one less), so the
+ * cards stay large enough to read when the whole map is in view.
+ * @param {number} n
+ * @returns {number[]}
+ */
+export function mapRows(n) {
+  const rows = Math.max(1, Math.ceil(n / MAP_ROW_CARDS));
+  return Array.from({ length: rows }, (_, i) => Math.ceil((n - i) / rows)).filter((size) => size > 0);
+}
+
+/**
+ * A sync arrow from a card in one row of the map to a card in another: out beside the source card, along the free space
+ * between the rows, and in beside the target card. Boxes are scene offsets; `from` and `to` are the two cards.
+ * @param {{x: number, y: number, w: number, h: number}} a the project row @param {{x: number, y: number, w: number, h: number}} b the window row
+ * @param {{x: number, w: number}} from @param {{x: number, w: number}} to @param {number} yb the height between the rows it runs along
+ */
+export function syncRowRoute(a, b, from, to, yb) {
+  const right = b.x >= a.x; const s = right ? 1 : -1;
+  const x1 = right ? a.x + a.w : a.x; const y1 = a.y + a.h / 2;
+  const x2 = right ? b.x : b.x + b.w; const y2 = b.y + b.h / 2;
+  const xs = (right ? from.x + from.w : from.x) + s * SYNC_DETOUR_INSET;
+  const xt = (right ? to.x : to.x + to.w) - s * SYNC_DETOUR_INSET;
+  const points = [[x1 + 3 * s, y1], [xs, y1], [xs, yb], [xt, yb], [xt, y2], [x2 - 7 * s, y2]];
+  let d = `M ${points[0][0]} ${points[0][1]}`;
+  for (let i = 1; i < points.length - 1; i++) {
+    const [[px, py], [x, y], [nx, ny]] = [points[i - 1], points[i], points[i + 1]];
+    const before = Math.hypot(x - px, y - py); const after = Math.hypot(nx - x, ny - y);
+    const r = Math.min(8, before / 2, after / 2);
+    if (!r) continue;
+    d += ` L ${x - Math.sign(x - px) * r} ${y - Math.sign(y - py) * r} Q ${x} ${y} ${x + Math.sign(nx - x) * r} ${y + Math.sign(ny - y) * r}`;
+  }
+  const end = points[points.length - 1];
+  return { d: `${d} L ${end[0]} ${end[1]}`, x1, y1, x2, y2, right, detour: true, chip: { x: (xs + xt) / 2, y: yb } };
 }
 
 /**
@@ -1827,7 +1864,8 @@ export async function mount(ctx) {
     const gwPort = model.gateway?.port;
     const gwNode = h('div', { class: `dv-gw${gwPort ? ' two' : ''}` }, icon('hub'),
       h('div', { class: 'gwt' }, h('span', { class: 'nm' }, 'Gateway'), gwPort ? h('span', { class: 'addr' }, `localhost:${gwPort}`) : null));
-    const cols = h('div', { class: 'dv-cols' }, model.columns.map((c) => mapColumn(c)));
+    let at = 0;
+    const cols = h('div', { class: 'dv-cols' }, mapRows(model.columns.length).map((size) => h('div', { class: 'dv-colrow' }, model.columns.slice(at, at += size).map((c) => mapColumn(c)))));
     const wires = svg('svg', { class: 'dv-wires', width: 1, height: 1 });
     const pills = h('div', { class: 'dv-pills' });
     render(scene, gwNode, cols, wires, pills);
@@ -1997,8 +2035,14 @@ export async function mount(ctx) {
     const sceneW = scene.offsetWidth;
     const sceneH = scene.offsetHeight;
     const g = off(gwNode);
-    const colEls = [...cols.children];
+    const rowEls = [...cols.children];
+    const colEls = rowEls.flatMap((el) => [...el.children]);
     const cards = colEls.map(off);
+    /** Each card's row of the map, and where that row's cards end. */
+    const rowOf = rowEls.flatMap((el, i) => [...el.children].map(() => i));
+    const rowCards = rowEls.map((_, i) => cards.filter((_c, j) => rowOf[j] === i));
+    const rowEnd = rowCards.map((list) => list.reduce((m, c) => Math.max(m, c.y + c.h), 0));
+    const cardOf = (r) => cards.findIndex((c) => r.x >= c.x && r.x <= c.x + c.w && r.y >= c.y && r.y <= c.y + c.h);
     const n = colEls.length;
     const step = n > 1 ? Math.min(52, (g.w - 40) / (n - 1)) : 0;
 
@@ -2017,13 +2061,14 @@ export async function mount(ctx) {
       const to = rowByAttr.get(`studio:${s.to}`);
       if (!from || !to) continue;
       const a = off(from); const b = off(to);
-      items.push({ s, a, b, same: Math.abs(a.x - b.x) < 8, lane: 0, gap: 0, span: Math.abs((b.y + b.h / 2) - (a.y + a.h / 2)) });
+      const ca = cardOf(a); const cb = cardOf(b);
+      items.push({ s, a, b, ca, cb, same: ca === cb, lane: 0, gap: 0, span: Math.abs((b.y + b.h / 2) - (a.y + a.h / 2)) });
     }
 
     const cardLanes = new Map();
     for (const it of items) {
       if (!it.same) continue;
-      const key = Math.round(it.a.x + it.a.w);
+      const key = it.ca;
       let list = cardLanes.get(key);
       if (!list) { list = []; cardLanes.set(key, list); }
       list.push(it);
@@ -2034,7 +2079,9 @@ export async function mount(ctx) {
     }
     // Arrows between cards: those that would cross a card detour under the cards, one lane each, the shortest run
     // innermost (so nested detours never cross); the scene grows at the bottom to hold their lanes.
-    const detours = items.filter((x) => !x.same && syncRoute(x.a, x.b, cards).detour)
+    const routeOf = (it, lane = 0) => (rowOf[it.ca] === rowOf[it.cb] ? syncRoute(it.a, it.b, rowCards[rowOf[it.ca]], lane)
+      : syncRowRoute(it.a, it.b, cards[it.ca], cards[it.cb], rowEnd[Math.min(rowOf[it.ca], rowOf[it.cb])] + SYNC_DETOUR_BELOW + lane * SYNC_LANE_GAP));
+    const detours = items.filter((x) => !x.same && routeOf(x).detour)
       .sort((p, q) => Math.abs(p.b.x - p.a.x) - Math.abs(q.b.x - q.a.x));
     detours.forEach((it, i) => { it.lane = i; });
 
@@ -2045,16 +2092,24 @@ export async function mount(ctx) {
       const c = model.columns[i];
       if (!c.link) continue;
       const b = cards[i];
-      const sx = g.x + g.w / 2 + (i - (n - 1) / 2) * step; const sy = g.y + g.h;
+      // Left to right along the gateway card, so no two lines cross, whichever row their machines are in.
+      const nth = cards.filter((o, j) => o.x + o.w / 2 < b.x + b.w / 2 || (o.x === b.x && j < i)).length;
+      const sx = g.x + g.w / 2 + (nth - (n - 1) / 2) * step; const sy = g.y + g.h;
       const ex = b.x + b.w / 2; const ey = b.y;
-      const dy = Math.max(30, (ey - sy) / 2);
+      // To a lower row: down the gap between the cards above it, then to its card.
+      const above = rowCards.slice(0, rowOf[i]);
+      const top = above.length ? above[0][0].y : ey;
+      const gaps = above.length ? above[above.length - 1].slice(1).map((c2, j) => (above[above.length - 1][j].x + above[above.length - 1][j].w + c2.x) / 2) : [];
+      const gx = gaps.length ? gaps.reduce((p, q) => (Math.abs(q - ex) < Math.abs(p - ex) ? q : p)) : ex;
+      const dy = Math.max(30, (top - sy) / 2);
+      const down = above.length ? ` V ${rowEnd[rowOf[i] - 1]} C ${gx} ${(rowEnd[rowOf[i] - 1] + ey) / 2}, ${ex} ${(rowEnd[rowOf[i] - 1] + ey) / 2}, ${ex} ${ey - 7}` : '';
       const kind = c.link.state === 'inUse' ? 'u' : c.link.state === 'offline' ? 's off' : 's';
-      wireFrag.append(svg('path', { class: kind, d: `M ${sx} ${sy} C ${sx} ${sy + dy}, ${ex} ${ey - dy}, ${ex} ${ey - 7}` }));
+      wireFrag.append(svg('path', { class: kind, d: `M ${sx} ${sy} C ${sx} ${sy + dy}, ${gx} ${top - dy}, ${gx} ${top - (down ? 0 : 7)}${down}` }));
       wireFrag.append(svg('path', { class: c.link.state === 'inUse' ? 'ah-u' : 'ah-s', d: `M ${ex} ${ey} l -4.2 -7.2 h 8.4 z` }));
       // How it is reached, grey on the line's middle (brighter while in use); the port in its tooltip.
-      const my = (sy + 3 * (sy + dy) + 3 * (ey - dy) + ey) / 8;
+      const my = (sy + 3 * (sy + dy) + 3 * (top - dy) + top) / 8;
       const word = linkText(c.machine.reach);
-      if (word) pillFrag.append(h('span', { class: `dv-lk${c.link.state === 'inUse' ? ' use' : ''}`, style: { left: `${(sx + ex) / 2}px`, top: `${my}px` } }, word));
+      if (word) pillFrag.append(h('span', { class: `dv-lk${c.link.state === 'inUse' ? ' use' : ''}`, style: { left: `${(sx + gx) / 2}px`, top: `${my}px` } }, word));
     }
     syncElsByFrom.clear();
     syncElsByTo.clear();
@@ -2065,7 +2120,8 @@ export async function mount(ctx) {
     };
     /** @type {{el: HTMLElement, x: number, y: number, lo: number, hi: number, w: number, h: number}[]} */
     const chips = [];
-    for (const { s, a, b, same, lane, gap } of items) {
+    for (const it of items) {
+      const { s, a, b, same, lane, gap } = it;
       const hi = (sel?.kind === 'rojo' && sel.id === s.from) || ((sel?.kind === 'studio' || sel?.kind === 'copy') && sel.id === s.to);
       const syncAttrs = { 'data-sync-from': s.from, 'data-sync-to': s.to };
       let d; let mx; let my; let lo; let hiY;
@@ -2079,7 +2135,7 @@ export async function mount(ctx) {
         registerSyncEl(s, dot); registerSyncEl(s, head);
         wireFrag.append(dot, head);
       } else {
-        const route = syncRoute(a, b, cards, lane);
+        const route = routeOf(it, lane);
         const { right, x1, y1, x2, y2 } = route;
         d = route.d; mx = route.chip.x; my = route.chip.y;
         // A detour's chip stays on its bottom run; a short curve's may slide along it.
@@ -2195,15 +2251,12 @@ export async function mount(ctx) {
         show.blender && m.blender ? h('div', { class: 'dv-pt-row', 'data-rule': blenderRule },
           icon('blender'),
           h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES[blenderRule]),
-          blenderNote ? h('span', { class: 'dv-pt-v' }, blenderNote) : null,
+          offer ? h('span', { class: 'dv-pt-v', role: 'status' }, offer.text) : blenderNote ? h('span', { class: 'dv-pt-v' }, blenderNote) : null,
+          offer?.button && mayInstall ? h('button', { type: 'button', class: 'btn small', disabled: Boolean(installSaid?.busy), onclick: () => void installBlender(c.id, offer) }, offer.button) : null,
           may(blenderRule) ? h('button', {
             type: 'button', class: `switch${blender ? ' on' : ''}`, role: 'switch', 'aria-checked': String(blender), 'aria-label': PLAYTEST_RULES[blenderRule],
             disabled: modeBusy || busy(blenderRule), onclick: () => void savePlaytestSetting(c.id, blenderRule, !blender),
           }) : blender ? null : h('span', { class: 'dv-pt-v' }, 'Off')) : null,
-        show.blender && offer ? h('div', { class: 'dv-pt-row dv-pt-sub' },
-          h('span', { class: 'dv-pt-l' }, 'Blender'),
-          h('span', { class: 'dv-pt-v', role: 'status' }, offer.text),
-          offer.button && mayInstall ? h('button', { type: 'button', class: 'btn small', disabled: Boolean(installSaid?.busy), onclick: () => void installBlender(c.id, offer) }, offer.button) : null) : null,
         show.blender && installError ? h('div', { class: 'dv-pt-err', role: 'alert' }, problemIcon('actionFailed'), installError) : null,
         show.copies ? h('div', { class: 'dv-pt-row', 'data-rule': copiesRule },
           icon('flask'),
@@ -2219,23 +2272,7 @@ export async function mount(ctx) {
               if (n !== max) void savePlaytestSetting(c.id, copiesRule, n);
             },
             onkeydown: (/** @type {*} */ e) => { if (e.key === 'Enter') e.target.blur(); },
-          }) : h('span', { class: 'dv-pt-v mono' }, max === null ? '' : String(max))) : null,
-        showPlaces ? h('div', { class: 'dv-pt-places', 'data-rule': placesRule },
-          h('div', { class: 'dv-pt-row' },
-            icon('ban'),
-            h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES[placesRule]),
-            placesOnHub ? h('span', { class: 'dv-pt-ro' }, icon('lock'), 'Edited on hub')
-              : places.length ? null : h('span', { class: 'dv-pt-v' }, 'None')),
-          places.length ? h('ul', { class: 'dv-pt-chips' }, places.map((id) => h('li', { class: `dv-pt-chip${mayPlaces ? '' : ' ro'}` },
-            h('span', { class: 'mono' }, id),
-            mayPlaces ? h('button', {
-              type: 'button', class: 'dv-pt-x', 'aria-label': `Remove ${id}`, disabled: modeBusy || busy(placesRule),
-              onclick: () => void savePlaytestSetting(c.id, placesRule, places.filter((x) => x !== id)),
-            }, icon('close')) : null)))
-            : placesOnHub ? h('div', { class: 'dv-pt-none' }, 'None') : null,
-          addBox ? h('form', { class: 'dv-pt-add', onsubmit: addPlace },
-            addBox,
-            h('button', { type: 'submit', class: 'btn small', disabled: modeBusy || busy(placesRule) }, 'Add')) : null) : null) : null,
+          }) : h('span', { class: 'dv-pt-v mono' }, max === null ? '' : String(max))) : null) : null,
       error ? h('div', { class: 'dv-pt-err', role: 'alert' }, problemIcon('actionFailed'), error) : null);
   }
 

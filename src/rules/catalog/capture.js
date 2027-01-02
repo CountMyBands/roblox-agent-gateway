@@ -15,7 +15,7 @@ export default [
   // Read by src/features/images/saved.js (saveImage). Was the constant IMAGES_SAVE_IMAGE_ALLOWED_FOLDERS (null: anywhere
   // on the hub); as a setting its default keeps that: empty = any folder, a list restricts.
   defineRule({
-    id: 'capture.saveImage.allowedFolders', title: 'Folders save_image may write', group,
+    id: 'capture.saveImage.allowedFolders', title: 'Folders agents may save pictures in', group,
     type: t.list('folder'), default: [], safetyRail: true, level: 'advanced',
     why: "With none listed, agents may copy saved images with save_image to any folder on the hub. With a list, only into those folders (links, '..' and letter case resolved) and the gateway's own image folder.",
     agentText: "'{path}' is outside the folders save_image may write into: {folders}. The user can add a folder in Settings > Agents.",
