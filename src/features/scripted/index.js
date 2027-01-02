@@ -663,9 +663,10 @@ export function createFeature(ctx) {
    * The machines a scripted copy may go to now, with their slots: "Playtests here" on, enabled, connected, signed in,
    * open_test_copy on (testCopies' playtestMachines). A machine's slots are its "Test copies at once"
    * (testCopies.maxPerMachine, the one cap for every copy there) less the copies agents opened there with open_test_copy
-   * (with their server and players), so the two never add up past it. Without that list (a gateway without the test
+   * (with their server and players), so the two never add up past it. One whose memory fits fewer copies than that
+   * (testCopies' fits) counts as that much smaller. Without that list (a gateway without the test
    * copies feature's machine list), one pool of maxCopies() slots, machine ''.
-   * @returns {{id: string, slots: number, cap?: number, others?: number, blender?: number}[]}  blender: the slots of others Blender jobs take
+   * @returns {{id: string, slots: number, cap?: number, others?: number, blender?: number, most?: number}[]}  blender: the slots of others Blender jobs take; most: what the user set, when its memory fits fewer
    */
   function machinesNow() {
     const copies = deps.testCopies?.copies;
@@ -673,9 +674,12 @@ export function createFeature(ctx) {
     if (!listed) return [{ id: '', slots: maxCopies() }];
     return listed.map((id) => {
       const set = Number(ctx.rules.get('testCopies.maxPerMachine', { machine: id }));
-      const cap = Number.isInteger(set) && set > 0 ? set : maxCopies();
+      const most = Number.isInteger(set) && set > 0 ? set : maxCopies();
+      const blender = Number(copies?.blenderSlots?.(id) ?? 0) || 0;
+      const fits = copies?.fits?.(id) ?? null;
+      const cap = fits === null ? most : Math.min(most, fits + blender);
       const others = Number(copies?.openCount?.(id, { others: true }) ?? 0) || 0;
-      return { id, slots: Math.max(0, cap - others), cap, others, blender: Number(copies?.blenderSlots?.(id) ?? 0) || 0 };
+      return { id, slots: Math.max(0, cap - others), cap, others, blender, ...(cap < most ? { most } : {}) };
     });
   }
   /** Why no machine takes a copy now, when they are only out until their trial passes (playtests.takeOutFailingMachines). @returns {string} */
@@ -838,7 +842,7 @@ export function createFeature(ctx) {
   const slotsText = () => machinesNow().map((m) => {
     const of = m.cap ?? m.slots;
     const used = busyOn(m.id) + (m.others ?? 0);
-    return `${m.id ? `${m.id} ` : ''}${used} of ${of} in use${used ? inBrackets(inUseText({ ...heldOn(m.id, (m.others ?? 0) - (m.blender ?? 0)), blender: m.blender })) : ''}`;
+    return `${m.id ? `${m.id} ` : ''}${used} of ${of} in use${m.most ? ` (its memory fits ${of}, not ${m.most})` : ''}${used ? inBrackets(inUseText({ ...heldOn(m.id, (m.others ?? 0) - (m.blender ?? 0)), blender: m.blender })) : ''}`;
   }).join(', ');
   /**
    * What holds a machine's slots: open copies (run_playtest's and others'), copies still starting,
