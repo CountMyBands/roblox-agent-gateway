@@ -130,6 +130,18 @@ test('a window the gateway opened closes once its edits are saved, though its un
   assert.equal(r.unsaved_work, 'none');
 });
 
+test('the step the gateway\'s own look after a save leaves is no edit: saved at "Assistant 6", closed at "Assistant 7" (2027-01-01)', async () => {
+  const s = await setup();
+  const id = (await s.open({ machine: 'win', place_id: 5 })).target_studio_id;
+  await s.launch.baselines.pending(id);
+  const w = s.studios.get(id);
+  w.undo = 'Assistant 6';
+  const look = s.studios.editState.bind(s.studios);
+  s.studios.editState = async (fullId) => { const read = await look(fullId); w.undo = 'Assistant 7'; return read; };
+  await savePlace(s, id);
+  assert.equal((await s.close({ target_studio_id: id })).closed, true);
+});
+
 test("a person's own edits after or under a save are as safe as before", async () => {
   const s = await setup();
   const id = (await s.open({ machine: 'win', place_id: 5 })).target_studio_id;

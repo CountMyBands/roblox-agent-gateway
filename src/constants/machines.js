@@ -473,25 +473,13 @@ export const PROCESS_KILL_POLL_MS = 100;
 export const MACHINES_MODE_PLAYTESTS = Object.freeze(['playtest', 'both']);
 
 /**
- * The Modes (machines.mode) whose machine agents' open_place may open a Studio on. Test copies, sync_test_copy and the
- * user's own Open and Restart clicks are not held by a mode.
- *
- * Why: the user 2026-12-19: Developer mode "allows you to ... open up studios there"; Playtest and Off keep agents'
- * windows off a machine kept for test copies or left alone ("Agents only" blocked, the user's answer).
- * v2: none
- * Applies to: open_place
- */
-export const MACHINES_MODE_OPEN_PLACE = Object.freeze(['developer', 'both']);
-
-/**
- * What agents are told when open_place is refused by a machine's Mode. {label} the machine's name, {mode} its Mode,
- * {open} the machines agents may open places on (or "no machine").
+ * What agents are told when open_place names a machine in Off mode. {label} the machine's name.
  *
  * Why: the agent should open the place where it may instead of retrying, and say so when there is nowhere.
  * v2: none
  * Applies to: open_place
  */
-export const MACHINES_MODE_OPEN_PLACE_TEXT = "{label} is in {mode} mode, so agents' open_place does not open Studio there. Open it on {open} instead. If none fits, tell the user: only they change a machine's Mode, in Devices or Settings.";
+export const MACHINES_MODE_OPEN_PLACE_TEXT = '{label} is in Off mode, so agents open nothing there. Leave out machine and open_place picks a machine nobody is using.';
 
 // ---------------------------------------------------------------- agents fixing a machine (src/machines/repairHost.js)
 

@@ -65,23 +65,31 @@ export function createBaselines({ studios, launcher, activity }) {
   /** @type {Map<string, Promise<void>>} */
   const capturing = new Map();
 
+  /**
+   * The window's last undo step once two reads agree: a read can itself record Studio's pending changes as a step of its
+   * own, after it looked.
+   * @param {string} fullId
+   */
+  async function settledStep(fullId) {
+    let step = undoStep(await studios.editState(fullId));
+    for (let i = 0; i < STUDIO_UNDO_BASELINE_EXTRA_READS && step !== null; i++) {
+      const again = undoStep(await studios.editState(fullId));
+      if (again === step) break;
+      step = again;
+    }
+    return step;
+  }
+
   return {
     /**
-     * Records a window's baseline once it first connects, reading until two
-     * reads agree: the first execute_luau in a fresh window records Studio's
-     * pending load-time changes as an undo step of its own.
+     * Records a window's baseline once it first connects: the first read records Studio's load-time changes as a step.
      * @param {string} fullId
      */
     capture(fullId) {
       const existing = capturing.get(fullId);
       if (existing) return existing;
       const run = (async () => {
-        let step = undoStep(await studios.editState(fullId));
-        for (let i = 0; i < STUDIO_UNDO_BASELINE_EXTRA_READS && step !== null; i++) {
-          const again = undoStep(await studios.editState(fullId));
-          if (again === step) break;
-          step = again;
-        }
+        const step = await settledStep(fullId);
         if (step !== null) launcher.setUndoBaseline(fullId, step);
         else activity.event({ type: 'close-studio', studio: fullId, message: "could not read the window's undo history when it opened; close_studio will ask before closing it" });
       })().catch(() => {}).finally(() => capturing.delete(fullId));
@@ -93,7 +101,7 @@ export function createBaselines({ studios, launcher, activity }) {
     async saved(fullId) {
       const opened = launcher.openedAs(fullId);
       if (!opened?.launched || opened.testCopy) return;
-      const step = undoStep(await studios.editState(fullId));
+      const step = await settledStep(fullId);
       launcher.setSavedStep(fullId, step && AGENT_STEP.test(step) ? step : null);
     },
 

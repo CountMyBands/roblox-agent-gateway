@@ -8,7 +8,7 @@
 // failed write shows its error under the row. "Recent changes" at the foot of
 // the System pages (#/settings/changes) lists each change with Undo. A rule not placed below
 // still shows, under "Other", so a new rule is never hidden.
-import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon, agoText, routeName, routeEntry, MODES, blenderFailed, blenderOffer, blenderPost } from '../ui.js';
+import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon, agoText, routeName, routeEntry, modeChoices, MODES, blenderFailed, blenderOffer, blenderPost } from '../ui.js';
 import { get, getShared, post, del, isHub, can, deviceMayChange } from '../api.js';
 import { agentAccessPage, loadAgents, waiting } from './agentAccess.js';
 
@@ -150,7 +150,7 @@ const FILE_ROWS = ['devices.files.noReading', 'devices.files.readAnyway', 'devic
 export const MACHINE_SECTIONS = [
   { title: 'Connection', rows: ['machines.label', 'machines.id', 'machines.formFactor', '@reach', 'machines.enabled', 'app.launchAtLogin'] },
   { title: 'Routes', note: 'Tried in this order', rows: ['devices.routes'] },
-  { title: 'Mode', rows: ['machines.mode', 'testCopies.maxPerMachine', 'studio.launch.placesAgentsCantOpen', 'machines.agentsMayFix'] },
+  { title: 'Mode', rows: ['machines.mode', 'studio.launch.agentsMayOpen', 'testCopies.maxPerMachine', 'studio.launch.placesAgentsCantOpen', 'machines.agentsMayFix'] },
   { title: 'Blender', rows: ['@blender', 'blender.allowed', 'blender.slots', 'blender.cpuPercent', 'health.inUse.minutes', 'health.inUse.gpuPercent'] },
   { title: 'Permissions', rows: PERMISSION_ROWS },
   { title: 'Files', rows: FILE_ROWS },
@@ -199,9 +199,10 @@ const LINE = {
   'devices.canChangeOtherModes': 'Off: it changes only its own.',
   'devices.canChangeSettings': 'On every machine and the hub, except these permissions.',
   'devices.canManageMachines': 'Pair, rename, update and remove them.',
+  'studio.launch.agentsMayOpen': 'They pick a PC nobody is using. Off: only when you ask for this one.',
   'studio.launch.placesAgentsCantOpen': "Agents' open_place refuses these here. Your clicks and test copies still open.",
   'playtests.placesAgentsCantPlaytest': 'No test copies of these on any machine, not even to look.',
-  'machines.mode': "Developer: agents open Studios here. Playtest: test copies only. Both: either. Off: neither.", // a machine's page shows its chosen Mode's line instead (modeLine)
+  'machines.mode': 'Developer: no playtests. Playtest: playtests go here. Off: agents open nothing.', // a machine's page shows its chosen Mode's line instead (modeLine)
   'testCopies.maxPerMachine': "Every agent's and run_playtest's copy here. A server and 2 players count as 3.",
   'testCopies.saveSyncHolder': 'Before a copy, save the Studio syncing the game, on any machine.',
   'testCopies.hubSaveTimeoutSeconds': 'How long one save before a copy may take. Past it, the copy goes on.',
@@ -409,7 +410,7 @@ export const RECENT_CHANGES = 12;
 
 /** Choice labels as shown. */
 /** A machine's Mode rows and what each needs of the chosen Mode (ui.js MODES) to be in use there. */
-const MODE_ROW_NEEDS = /** @type {Record<string, 'studios'|'playtests'>} */ ({ 'testCopies.maxPerMachine': 'playtests', 'studio.launch.placesAgentsCantOpen': 'studios' });
+const MODE_ROW_NEEDS = /** @type {Record<string, 'studios'|'playtests'>} */ ({ 'testCopies.maxPerMachine': 'playtests', 'studio.launch.agentsMayOpen': 'studios', 'studio.launch.placesAgentsCantOpen': 'studios' });
 const CHOICE_LABEL = { off: 'Off', developer: 'Developer', playtest: 'Playtest', both: 'Both', auto: 'Auto', windows: 'Windows', mac: 'Mac', laptop: 'Laptop', desktop: 'Desktop', yes: 'Yes', dashboard: 'When I pick', no: 'No', none: 'None', claude: 'Claude Code', codex: 'Codex', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'X-high', max: 'Max' };
 
 /** Tool groups by purpose, in order; the first that matches a name wins. Unmatched tools go to "Other". */
@@ -894,7 +895,7 @@ export async function mount(ctx) {
       }
       case 'choice':
         return h('div', { class: 'seg', role: 'radiogroup', 'aria-label': rule.title },
-          (t.options ?? []).map((opt) => h('button', { type: 'button', role: 'radio', 'aria-checked': opt === v ? 'true' : 'false', class: opt === v ? 'on' : null, disabled: ro, 'data-fk': `${o.fk}:${opt}`, onclick: () => { if (opt !== v) set(opt); } }, CHOICE_LABEL[opt] ?? opt)));
+          (t.options ?? []).filter((opt) => rule.id !== 'machines.mode' || modeChoices(v).some((c) => c.value === opt)).map((opt) => h('button', { type: 'button', role: 'radio', 'aria-checked': opt === v ? 'true' : 'false', class: opt === v ? 'on' : null, disabled: ro, 'data-fk': `${o.fk}:${opt}`, onclick: () => { if (opt !== v) set(opt); } }, CHOICE_LABEL[opt] ?? opt)));
       case 'text': case 'machines': {
         // Machines to pick from, by name: the picked ones are dark.
         if (rule.id === 'devices.files.noReading') {

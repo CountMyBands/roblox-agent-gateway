@@ -54,9 +54,9 @@ test("the hub takes playtests by default, one copy at a time; another machine do
     assert.equal(g.gw.rules.get('machines.mode', { machine: hub }), 'developer');
     assert.deepEqual(g.gw.router.playtestMachines(), []);
     assert.deepEqual(g.gw.router.openPlaceMachines(), [hub, other], 'Developer on both');
-    // Playtest: copies, no open_place; Off: neither.
+    // Playtest: copies, and places as the switch says; Off: neither.
     await g.api('POST', '/settings', { rule: 'machines.mode', scope: 'machine', target: hub, value: 'playtest' });
     await g.api('POST', '/settings', { rule: 'machines.mode', scope: 'machine', target: other, value: 'off' });
-    assert.deepEqual([g.gw.router.playtestMachines(), g.gw.router.openPlaceMachines()], [[hub], []]);
+    assert.deepEqual([g.gw.router.playtestMachines(), g.gw.router.openPlaceMachines()], [[hub], [hub]]);
   } finally { await g.close(); }
 });
