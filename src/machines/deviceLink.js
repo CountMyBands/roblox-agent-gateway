@@ -67,6 +67,7 @@
 //   app → hub  {type:'update-ready', version}  an update is unpacked there and waits for the playtests on that machine to
 //              end (DEVICES_UPDATES_WAIT_FOR_TESTS); version null: it no longer waits. Sent only when the welcome said
 //              updateWait: true, and again on each new link. hub → app {type:'update-go', version} nothing is tested there now
+//   app → hub  {type:'form-factor', formFactor}  laptop or desktop, when the app knew it only after its hello (Devices' icon)
 //   hub → app  {type:'request', id, method, params}     app → hub {type:'response', id, result} | {type:'response', id, error:{message}}
 //   both       {type:'ping', t} | {type:'pong', t}
 //   both       {type:'mcp', channel, message}           app → hub {type:'mcp-closed', channel, reason}
@@ -97,6 +98,7 @@
 // (v2's app, which put its token in the hello, is no longer taken).
 // v2: lib/devices.js (the WebSocket server, sessions, heartbeat, pair/unpair), client/rag-client.mjs.
 import { formerIdsOf } from './machineId.js';
+import { formFactorOf } from './formFactor.js';
 import http from 'node:http';
 import net from 'node:net';
 import tls from 'node:tls';
@@ -755,6 +757,10 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       case 'app-error':
         // APP_ERRORS_TO_ACTIVITY: the app on that machine hit an error; Activity shows it, at most APP_ERRORS_TO_ACTIVITY_PER_MINUTE a minute.
         appError(session.machine, m.text, m.serious);
+        return;
+      case 'form-factor':
+        // Its laptop-or-desktop probe answered after the hello: Devices' icon is right without a reconnect.
+        if (formFactorOf(m.formFactor)) session.client.formFactor = m.formFactor;
         return;
       case 'agent':
         // DEVICES_AGENT_MCP_VIA_LINK: an agent on that machine, run as that device.
