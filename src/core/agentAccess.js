@@ -3,7 +3,7 @@
 // count on. Without one, an agent can't change a protected setting, look inside a machine or fix anything on it.
 //
 // An agent asks (agent_access): it gets its key at once, and the key opens nothing until a person allows it on the
-// dashboard's Agent access page (the user, 2026-12-31: "give her some kind of special permission ... because we might
+// dashboard's People page (the user, 2026-12-31: "give her some kind of special permission ... because we might
 // have more agents in the future that might need to fix this kind of stuff"). Only the hub's own dashboard allows, changes
 // or removes one: no tool and no setting does, so an agent never gives itself or another one a power.
 //
@@ -176,8 +176,8 @@ export function createAgentAccess({ secrets, activity, machines, dataDir, now = 
         // One nobody answered leaves by itself, so a forgotten ask never holds a name.
         const old = next.filter((a) => !a.powers.length && a.ask && now() - Date.parse(a.ask.at) > TOOLS_ACCESS_ASK_KEEP_MS);
         for (const a of old) next.splice(next.indexOf(a), 1);
-        if (next.some((a) => a.name.toLowerCase() === name.toLowerCase())) throw statusError(`There is already an agent named '${name}'. If that is you, send your key; if you lost it, the user removes '${name}' under Settings, Agent access, and you ask again.`, CONFLICT);
-        if (next.filter((a) => !a.powers.length).length >= TOOLS_ACCESS_ASK_MAX) throw statusError('Too many agents are waiting for an answer already. The user answers them under Settings, Agent access.', CONFLICT);
+        if (next.some((a) => a.name.toLowerCase() === name.toLowerCase())) throw statusError(`There is already an agent named '${name}'. If that is you, send your key; if you lost it, the user removes '${name}' under Settings, People, and you ask again.`, CONFLICT);
+        if (next.filter((a) => !a.powers.length).length >= TOOLS_ACCESS_ASK_MAX) throw statusError('Too many agents are waiting for an answer already. The user answers them under Settings, People.', CONFLICT);
         const made = { id: crypto.randomBytes(ID_BYTES).toString('hex'), name, hash: sha256(/** @type {string} */ (key)), powers: [], machines: ask.machines, paused: false, createdAt: iso(), ask };
         next.push(made);
         return made;

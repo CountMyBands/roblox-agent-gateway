@@ -679,7 +679,7 @@ export const TOOLS_ACCESS_NO_KEY_TEXT = "This needs the power '{title}' ({power}
 export const TOOLS_ACCESS_UNKNOWN_KEY_TEXT = 'The key you sent is not known: your access was removed, or the key is wrong. Tell the user. To ask again, call agent_access without the key.';
 
 /** What a paused agent is told. */
-export const TOOLS_ACCESS_PAUSED_TEXT = "'{name}' is paused: the user stopped your extra powers under Settings, Agent access. Do nothing that needs them.";
+export const TOOLS_ACCESS_PAUSED_TEXT = "'{name}' is paused: the user stopped your extra powers under Settings, People. Do nothing that needs them.";
 
 /** What an agent is told that has a key and not this power. */
 export const TOOLS_ACCESS_NO_POWER_TEXT = "'{name}' does not have the power '{title}' ({power}). Ask for it with agent_access and say why, or tell the user.";

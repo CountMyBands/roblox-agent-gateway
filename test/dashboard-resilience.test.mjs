@@ -39,6 +39,7 @@ const ROUTES = [
   { hash: '#/activity', title: 'Activity' },
   { hash: '#/keys', title: 'Keys' },
   { hash: '#/settings', overlay: true },
+  { hash: '#/settings/access', overlay: true },
   { hash: '#/connect', overlay: true },
   { hash: '#/add-machine', overlay: true },
   { hash: `#/host-rojo/${HUB}`, overlay: true },

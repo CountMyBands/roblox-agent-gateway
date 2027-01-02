@@ -47,6 +47,9 @@ export class Decision {
       this.value = eff.value;
       this.valueFrom = eff.from;
       text = def.agentText;
+      // Off for the person who uses that machine: said of them, whoever asked.
+      const person = init.machine ? registry.people?.refusal(init.rule, init.machine) : null;
+      if (person && init.action === 'refuse') init = { ...init, agentText: person };
     }
     this.action = init.action;
     this.summary = init.summary;

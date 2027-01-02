@@ -7,7 +7,7 @@
 export const SETTINGS_JUMP = [
   { id: 'general', title: 'General', words: 'hub machine gateway change hub notifications notify updates releases storage recordings videos images blender keep days' },
   { id: 'agents', title: 'Agents', words: 'playtest order places folder model files pictures' },
-  { id: 'access', title: 'Agent access', words: 'permission machines fix commands restart allow ask key pause' },
+  { id: 'access', title: 'People', words: 'person permission permissions agent access bot publish approve uploads control studios machines fix commands restart allow ask key pause' },
   { id: 'uploads', title: 'Uploads', words: 'screening artwork lock uploads approval goes up on its own waits for you' },
   { id: 'changes', title: 'Recent changes', words: 'recent changes undo history' },
 ];

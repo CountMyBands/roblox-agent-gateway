@@ -135,6 +135,11 @@ import {
   TRANSFER_TAILSCALE_UNPUBLISH_TIMEOUT_MS,
 } from '../constants/transfer.js';
 
+import { PEOPLE_LOGIN_HEADER } from '../constants/devices.js';
+
+/** This PC itself, where Tailscale's serve comes in. */
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
  * @typedef {import('../core/activity.js').Activity} Activity
@@ -326,9 +331,11 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   hubTls?: () => Promise<import('../tls/hubCert.js').HubCert|null>,
  *   nextPort?: () => number|null,
  *   agentPort?: () => number|null,
+ *   seen?: (machine: string, login: string) => void,
  *   testsOn?: (machine: string) => string[],
  *   updateChanged?: () => void,
  * }} o
+ *   seen: a machine's request came in over Tailscale, which says whose PC sent it (PEOPLE_LOGIN_HEADER)
  *   testsOn: what is being tested on a machine now, each in a few words: its app's update waits until it is empty
  *     (DEVICES_UPDATES_WAIT_FOR_TESTS); updateChanged: an app started or stopped waiting to update
  *   nextPort: the device port the hub takes at its next start (the devices.port rule) when it listens on the rule's
@@ -348,7 +355,7 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   tailscale: run: the process runner for the Tailscale CLI (only real entry points pass one; tests a fake);
  *   skip: why not to publish this run (a dev run beside v2), named in a Decision
  */
-export function createDeviceLink({ machines, activity, rules, authorize, pairing = () => null, agents = null, dashboard = () => null, tailscale = {}, tailnetHost = null, hub = { name: 'agent-gateway', version: '' }, timing = {}, now = Date.now, lanAt = () => lanAddress(), hubPin = () => null, opened = () => {}, hubTls = async () => null, nextPort = () => null, agentPort = () => null, routesWorkedFile = null, testsOn = () => [], updateChanged = () => {} }) {
+export function createDeviceLink({ machines, activity, rules, authorize, pairing = () => null, agents = null, dashboard = () => null, tailscale = {}, tailnetHost = null, hub = { name: 'agent-gateway', version: '' }, timing = {}, now = Date.now, lanAt = () => lanAddress(), hubPin = () => null, opened = () => {}, hubTls = async () => null, nextPort = () => null, agentPort = () => null, routesWorkedFile = null, seen = () => {}, testsOn = () => [], updateChanged = () => {} }) {
   const heartbeatMs = timing.heartbeatMs ?? DEVICES_HEARTBEAT_MS;
   const missed = timing.missedHeartbeats ?? DEVICES_MISSED_HEARTBEATS;
   const helloTimeoutMs = timing.helloTimeoutMs ?? DEVICES_HELLO_TIMEOUT_MS;
@@ -1077,6 +1084,17 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   }
 
   /**
+   * Whose PC a request came from, as Tailscale's serve says it; null for any request that did not come in through serve, on
+   * this PC's own address: on the LAN anyone could write the header. @param {http.IncomingMessage} req
+   */
+  const loginOf = (req) => {
+    const login = req.headers[PEOPLE_LOGIN_HEADER];
+    return typeof login === 'string' && login && LOOPBACK.has(req.socket.remoteAddress ?? '') ? login : null;
+  };
+  /** @param {http.IncomingMessage} req @param {Caller|null} caller */
+  const noteSeen = (req, caller) => { const login = loginOf(req); if (login && caller?.device) seen(caller.device, login); };
+
+  /**
    * An app asking to open the link: its token must be a device token of a
    * machine paired by code (never the admin header).
    * @param {http.IncomingMessage} req @param {import('node:stream').Duplex} socket @param {Buffer} head
@@ -1100,6 +1118,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       refuseUpgrade(socket, req, FORBIDDEN, 'devices.DEVICES_LINK_APP_MACHINES_ONLY', fill(DEVICES_LINK_APP_MACHINES_ONLY_TEXT, { machine }), `Refused a device link for '${machine}': the hub reaches it another way`, machine);
       return;
     }
+    noteSeen(req, caller);
     wss.handleUpgrade(req, socket, head, (ws) => accept(ws, machine, req));
   }
 
@@ -1143,6 +1162,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   app.disable('x-powered-by');
   // The admin header opens nothing here: it is dropped before anything reads it.
   app.use((req, _res, next) => { delete req.headers[NETWORK_ADMIN_TOKEN_HEADER]; next(); });
+  app.use((req, _res, next) => { if (loginOf(req)) void authorize(req).then((caller) => noteSeen(req, caller), () => {}); next(); });
   // Pairing by code from another machine (pairing.js); refusals are one plain line.
   app.post('/api/pair', express.json({ limit: NETWORK_JSON_BODY_LIMIT_BYTES }), (req, res) => {
     const p = pairing();
@@ -1406,6 +1426,14 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     if (!tsRun) return { code: null, stdout: '', stderr: 'no process runner' };
     try { return await tsRun(tailscaleBinary(), args, { timeoutMs }); } catch (e) { return { code: null, stdout: '', stderr: errorText(e) }; }
   };
+
+  /** What Tailscale says about this tailnet (`tailscale status --json`): its people and their PCs. null without a way to ask. */
+  async function tailscaleStatus() {
+    if (!tsRun) return null;
+    const out = await ts(['status', '--json'], TRANSFER_TAILSCALE_TIMEOUT_MS);
+    if (out.code !== 0) throw new Error(`Tailscale did not answer (${String(out.stderr || `exit ${out.code}`).trim().slice(0, SHOWN_CHARS)})`);
+    return JSON.parse(String(out.stdout));
+  }
 
   /**
    * Publishes the device port on the tailnet (the devices.tailscalePublish setting), as
@@ -1687,6 +1715,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     hub: { ...hub },
     /** This PC's LAN address for the device port (lanAt), for list_devices. */
     lanAddress: () => lanAt(),
+    tailscaleStatus,
     /** The device port on the tailnet: {state, host}. */
     get tailnet() { return { ...tailnet }; },
     /** Settles when the last listen()'s tailnet publish has ended, whatever it found (DEVICES_TAILNET_PUBLISH_IN_BACKGROUND). */
