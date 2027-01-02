@@ -4083,7 +4083,10 @@ export function createFeature(ctx) {
     summary: () => ({
       running: runningNow(), maxCopies: slotsNow(), runs: recent.filter((r) => r.state === 'running').length, inLine: slotQueue.length + launchWaiting + roomWaiting(),
       // Each machine's scripted slots (testCopies.maxPerMachine, less others' copies), with copies still holding slots on one that left.
-      machines: [...new Set([...machinesNow().map((m) => m.id), ...busy.keys()])].map((id) => ({ machine: id, running: busyOn(id), slots: machinesNow().find((m) => m.id === id)?.slots ?? 0 })),
+      machines: [...new Set([...machinesNow().map((m) => m.id), ...busy.keys()])].map((id) => {
+        const m = machinesNow().find((x) => x.id === id);
+        return { machine: id, running: busyOn(id), slots: m?.slots ?? 0, ...(m?.blender ? { blender: m.blender } : {}) };
+      }),
     }),
     /**
      * Each copy share's slots now, on a machine: Devices lists one still starting (no target yet) and the room a
