@@ -394,7 +394,7 @@ test("Places agents can't open: a pasted roblox.com/games link keeps its place i
   assert.equal(S.placeIdOf(' https://www.roblox.com/games/1234/Some-Game '), '1234');
   assert.equal(S.placeIdOf(' 5678 '), '5678');
   // The Mode section (the user 2026-12-19): the Mode, then what Playtest and Developer each show.
-  assert.deepEqual(S.MACHINE_SECTIONS.find((x) => x.title === 'Mode').rows, ['machines.mode', 'testCopies.maxPerMachine', 'studio.launch.placesAgentsCantOpen', 'machines.agentsMayFix']);
+  assert.deepEqual(S.MACHINE_SECTIONS.find((x) => x.title === 'Mode').rows, ['machines.mode', 'studio.launch.agentsMayOpen', 'testCopies.maxPerMachine', 'studio.launch.placesAgentsCantOpen', 'machines.agentsMayFix']);
   const g = await startGateway([mockMachine('win')]);
   try {
     for (const value of [['place'], [1234], ['0'], ['12a']]) {

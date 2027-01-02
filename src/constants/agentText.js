@@ -118,15 +118,13 @@ export const AGENT_TEXT_INSTRUCTIONS_RULES_HEADING = 'Rules:';
 export const AGENT_TEXT_INSTRUCTIONS_OPEN_CLOSE = "Open Studio only through open_place (or open_test_copy), never any other way. Close a window you opened with close_studio once you are done with it; leave the user's own Studios open unless they ask you to close one.";
 
 /**
- * Agents' open_place opens Studio only on machines whose Mode lets it (machines.mode Developer or Both).
+ * Agents leave the machine to open_place, which picks one nobody is using (features/launch/freeMachine.js).
  *
- * Why: Sent when some enabled machine is in Playtest or Off mode, so agents open places where they may instead of
- * being refused (MACHINES_MODE_OPEN_PLACE_TEXT); left out when every machine allows it. {openMachines} is filled in
- * at runtime ("no machine" when none does).
+ * Why: Sent when there is more than one machine, so nothing opens on the PC someone works on (the user 2027-01-01).
  * v2: none
  * Applies to: MCP instructions
  */
-export const AGENT_TEXT_INSTRUCTIONS_OPEN_PLACE_WHERE = "open_place opens Studio only on machines in Developer or Both mode: {openMachines}.";
+export const AGENT_TEXT_INSTRUCTIONS_OPEN_PLACE_WHERE = "Leave out machine: open_place picks one nobody is using, and sends it a file from this PC. Name a machine only when the user asked for that one.";
 
 /**
  * Playtests go only to machines that allow them.
