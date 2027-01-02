@@ -10,6 +10,8 @@
 //                  return {status, json} to answer that instead; null passes it through, answer(null) stops
 //   refuse(fn)     fn({method, path}) sees every /api call before the gateway does and may return {status, json}: the
 //                  gateway never gets that call, so nothing changes there; refuse(null) stops
+//   fast: true     (off unless asked) the pages poll and reconnect several times a second instead of every few seconds:
+//                  the times in FAST replace the page's own in the files served here, never on disk
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -19,8 +21,29 @@ import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dashboard');
 const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
 
-/** @param {{upstream: {base: string, token: string}}} o */
-export async function startDashboardServer({ upstream }) {
+/** The dashboard's own poll times (a const on a line of its own in each file) and what fast: true makes of them. */
+const FAST = {
+  'app.js': { SHELL_POLL_MS: '300', RECONNECT_BACKOFF_MS: '[200]' },
+  'api.js': { SHARED_FRESH_MS: '150' },
+  ...Object.fromEntries(['activity', 'devices', 'keys', 'projects', 'uploads'].map((view) => [`views/${view}.js`, { POLL_MS: '300' }])),
+};
+
+/** The files of FAST with the short times in them. A time that is no longer there fails the test that asked for it. */
+function fastFiles() {
+  return new Map(Object.entries(FAST).map(([file, times]) => {
+    let source = fs.readFileSync(path.join(ROOT, file), 'utf8');
+    for (const [name, value] of Object.entries(times)) {
+      const line = new RegExp(`^const ${name} = .+;`, 'm');
+      if (!line.test(source)) throw new Error(`dashboard/${file} has no "const ${name} = …;" any more: update FAST in test/dashboard-server.mjs`);
+      source = source.replace(line, `const ${name} = ${value};`);
+    }
+    return [file, source];
+  }));
+}
+
+/** @param {{upstream: {base: string, token: string}, fast?: boolean}} o */
+export async function startDashboardServer({ upstream, fast = false }) {
+  const quick = fast ? fastFiles() : new Map();
   let mode = 'up';
   let up = upstream;
   /** @type {Map<string, string>} */
@@ -56,6 +79,7 @@ export async function startDashboardServer({ upstream }) {
       if (!file.startsWith(ROOT)) { res.writeHead(403); res.end(); return; }
       const type = TYPES[path.extname(file)] ?? 'application/octet-stream';
       if (overrides.has(rel)) { res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' }); res.end(overrides.get(rel)); return; }
+      if (quick.has(rel)) { res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' }); res.end(quick.get(rel)); return; }
       const data = await fs.promises.readFile(file);
       res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' });
       res.end(data);

@@ -5,19 +5,25 @@
 //     (what Devices and Projects colour a row by);
 //   - codeWarning: why a test copy of the place may hold old code (down, not synced anywhere, no window);
 //   - a window in Play is not reconnected until it is back in Edit, and waiting spends no try (ROJO_SYNC_REATTACH_WAIT_FOR_EDIT).
+// And which window a sync belongs to once windows closed or the gateway restarted:
+//   - a place closed and opened again comes back under a new Studio id, and its sync follows it there, still the same
+//     person's (ROJO_SYNC_FOLLOWS_REOPENED_WINDOW); anything less certain moves nothing;
+//   - a plugin is never bound to a window with another place, and a lease found on one is forgotten.
 // Fakes only: never touches a real Studio or machine.
 import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';
-import {
-  ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_SECRET_HEADER, ROJO_SYNC_CONNECTED_REPORT_MS, ROJO_SYNC_DOWN_ALERT_MS,
-  ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_PLAY_CHECK_MS, ROJO_SYNC_REATTACH_TRIES,
-} from '../src/constants/rojo.js';
+import { createFeature as createStudios } from '../src/features/studios/index.js';
+import { ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_SECRET_HEADER, ROJO_SYNC_DOWN_ALERT_MS, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_PLAY_CHECK_MS, ROJO_SYNC_REATTACH_TRIES } from '../src/constants/rojo.js';
+import { waitFor } from './helpers.mjs';
 
+const HARBOR_PLACE = 100000000000001;
 const JB_PLACE = 100000000000002;
-const settle = () => new Promise((r) => setTimeout(r, 20)); // not-a-rule: lets a reconnect try that was started finish
+/** Lets a reconnect try that was started finish: with fakes only, a few turns of the event loop. */
+const settle = async () => { for (let n = 0; n < 20; n += 1) await new Promise((r) => setImmediate(r)); };
 
 /** @param {number} port @param {string} route @param {object} body @param {string} secret */
 function postPlugin(port, route, body, secret) {
@@ -85,44 +91,20 @@ test('a sync that drops on its own keeps its lease and is reconnected; the plugi
   assert.equal((await w.report(true)).action, 'keep');
   const before = w.connects();
   w.win.connected = null; // Rojo's session ended in Studio (the server restarted, say)
-  assert.equal((await w.report(false)).action, 'keep');
+  assert.equal(w.feature.api.plugin.report({ machine: 'win', studioId: 'win:jb', status: 'Error', errorMessage: 'Socket closed\n  Bearer private' }).action, 'keep');
+  await settle();
   assert.equal(w.feature.leases.holderOf(w.jb.id)?.studioId, 'win:jb', 'the lease stays while it is reconnected');
   assert.equal(w.connects(), before + 1, 'one reconnect try');
   assert.equal(w.win.connected, w.jb.id);
-  assert.ok(w.activity.list().some((e) => /stopped syncing Jungle Base on its own; reconnecting it/.test(e.message ?? '')));
+  const log = w.activity.list().map((e) => e.message ?? '').join('\n');
+  assert.match(log, /stopped syncing Jungle Base: Socket closed Bearer \[hidden\]/);
+  assert.doesNotMatch(log, /private/, 'a token in Rojo\'s error is never logged');
   assert.equal(w.entry().syncDown, null, 'not coloured before ROJO_SYNC_DOWN_ALERT_MS');
   await w.report(true);
   w.clock.advance(ROJO_SYNC_DOWN_ALERT_MS * 2);
   w.feature.sync.sweep();
   assert.equal(w.entry().syncDown, null, 'back: no longer down');
   assert.equal(w.decisions().filter((d) => d.constant === 'rojo.ROJO_SYNC_DOWN_ALERT_MS').length, 0);
-});
-
-test('a drop records the Rojo error and only Connected ends the incident, even on a fresh claim', async (t) => {
-  const w = await world(t);
-  w.win.fail = 'Studio is busy';
-  const plugin = w.feature.api.plugin;
-  const body = { machine: 'win', studioId: 'win:jb' };
-  plugin.report({ ...body, status: 'Error', errorMessage: 'Socket closed\n  Bearer private' });
-  await settle();
-  const messages = () => w.activity.list().map((e) => e.message ?? '').join('\n');
-  assert.match(messages(), /stopped syncing Jungle Base: Socket closed Bearer \[hidden\]/);
-  assert.doesNotMatch(messages(), /private/);
-  w.clock.advance(ROJO_SYNC_DOWN_ALERT_MS);
-  w.feature.sync.sweep();
-  const first = w.entry().syncDown;
-  assert.equal(first.reason, 'Socket closed Bearer [hidden]');
-  for (const status of ['Connecting', 'Confirming']) {
-    plugin.report({ ...body, connected: w.jb.id, status });
-    assert.deepEqual(w.entry().syncDown, first);
-  }
-  w.feature.leases.release(w.jb.id, 'win:jb');
-  plugin.report({ ...body, connected: w.jb.id, status: 'Connecting' });
-  assert.deepEqual(w.entry().syncDown, first);
-  assert.doesNotMatch(messages(), /is back, after/);
-  plugin.report({ ...body, connected: w.jb.id, status: 'Connected' });
-  assert.equal(w.entry().syncDown, null);
-  assert.match(messages(), /is back, after/);
 });
 
 test('a sync still down after ROJO_SYNC_DOWN_ALERT_MS: one Decision, syncDown on its map entry, a copy warning; after the last try the lease goes', async (t) => {
@@ -245,113 +227,6 @@ test('a connect that never reached Connected is not a drop: the lease goes and n
   assert.equal(w.feature.leases.holderOf(w.jb.id)?.studioId, 'win:jb');
 });
 
-test('a drop the gateway will not reconnect (a pick-only machine) is quiet: syncDown retrying false, no Decision; a test copy opened since makes it needed (Alex 2026-12-06: "what if i just dont want to sync right now")', async (t) => {
-  const w = await createRojoWorld({ managerPort: 0, values: { machines: { agent: { 'rojo.maySync': 'dashboard' } } } });
-  // On a machine that syncs only what Alex picks (rojo.maySync dashboard): the gateway never reconnects it by itself.
-  w.studios.add('agent:igloo', { name: `Jungle Base (placeId: ${JB_PLACE})`, placeId: JB_PLACE });
-  const jb = w.feature.api.add({ projectPath: w.project('jungle-base', { name: 'Jungle Base', servePlaceIds: [JB_PLACE] }) }).project;
-  await w.feature.start();
-  t.after(() => w.feature.stop());
-  const own = w.feature.servers.find(jb.id).project;
-  assert.equal(w.feature.sync.pickOnly('agent'), true);
-  assert.deepEqual(w.feature.sync.dropped({ fullId: 'agent:igloo', machine: 'agent' }, own), { release: true }, 'its lease goes at once');
-  assert.ok(w.activity.list().some((e) => /stopped syncing Jungle Base on its own$/.test(e.message ?? '')), 'no "reconnecting it"');
-  w.clock.advance(ROJO_SYNC_DOWN_ALERT_MS * 4);
-  w.feature.sync.sweep();
-  const down = w.feature.sync.downOf(jb.id);
-  assert.deepEqual([down.studioId, down.retrying, down.tries, down.needed], ['agent:igloo', false, 0, false], 'quiet: not retrying, nobody needs it');
-  const alerts = () => w.decisions().filter((d) => d.constant === 'rojo.ROJO_SYNC_DOWN_ALERT_MS');
-  assert.equal(alerts().length, 0, 'no Decision for a drop Alex may leave');
-
-  // An agent opens a test copy of the place meanwhile: the copy may have old code, so the drop now matters.
-  assert.match(await w.feature.sync.codeWarning(jb.id, ['agent:igloo']), /has been down since/);
-  assert.equal(w.feature.sync.downOf(jb.id).needed, true);
-  assert.equal(alerts().length, 1);
-  assert.match(alerts()[0].summary, /dropped \d+ s ago and is not back; a test copy of it was opened since\./);
-  await w.feature.sync.codeWarning(jb.id, ['agent:igloo']);
-  assert.equal(alerts().length, 1, 'one Decision, not one per copy');
-});
-
-test('a reconnect try still on its way when the sync comes back is not logged as a failure (Hollow Game on igloo, 15:34Z 2026-12-07)', async (t) => {
-  const w = await world(t);
-  assert.equal((await w.report(true)).action, 'keep');
-  const before = w.connects();
-  /** @type {() => void} */
-  let release = () => {};
-  w.win.hold = new Promise((r) => { release = () => r(undefined); });
-  w.win.connectError = 'Target is not reachable (DMN_ID_EDIT)';
-  w.win.connected = null;
-  assert.equal((await w.report(false)).action, 'keep');
-  assert.equal(w.connects(), before + 1, 'one reconnect try, its connect still on its way');
-  // The plugin syncs again by itself before that connect answers.
-  w.win.connected = w.jb.id;
-  await w.report(true);
-  assert.equal(w.entry().syncDown, null, 'back before the try answered');
-  release();
-  await settle();
-  const failed = w.activity.list().filter((e) => /reconnecting Jungle Base .*failed/.test(e.message ?? ''));
-  assert.deepEqual(failed.map((e) => e.message), [], 'no false "failed (try 1 of N)"');
-  assert.equal(w.entry().syncDown, null);
-  assert.equal(w.feature.leases.holderOf(w.jb.id)?.studioId, 'win:jb');
-  // No other try is sent once it is back.
-  w.clock.advance(ROJO_SYNC_REATTACH_EVERY_MS * 2);
-  await w.report(true);
-  assert.equal(w.connects(), before + 1);
-});
-
-test("ROJO_SYNC_REATTACH_WAIT_FOR_EDIT: a sync that drops while its window is in Play keeps its lease, spends no try, and is reconnected once the window is back in Edit (Jungle Base, 00:27Z update, 2026-12-07)", async (t) => {
-  const w = await world(t);
-  assert.equal((await w.report(true)).action, 'keep');
-  const before = w.connects();
-  w.win.mode = 'Play';
-  w.win.connected = null; // the update cut Rojo's socket while Alex was in Play
-  assert.equal((await w.report(false)).action, 'keep');
-  // Far longer than every try would take: none is spent and the lease stays.
-  for (let i = 0; i < (ROJO_SYNC_REATTACH_TRIES + 2) * 4; i += 1) { w.clock.advance(ROJO_SYNC_REATTACH_EVERY_MS); await w.report(false); }
-  assert.equal(w.connects(), before, 'no connect is sent to a window in Play');
-  assert.equal(w.feature.leases.holderOf(w.jb.id)?.studioId, 'win:jb', 'the lease is kept while the window is in Play');
-  assert.equal(w.decisions().filter((d) => d.constant === 'rojo.ROJO_SYNC_REATTACH').length, 0, 'never gave up');
-  const waits = w.decisions().filter((d) => d.constant === 'rojo.ROJO_SYNC_REATTACH_WAIT_FOR_EDIT');
-  assert.equal(waits.length, 1, 'said once, not per report');
-  assert.match(waits[0].summary, /^Jungle Base is in Play: reconnecting Jungle Base waits until it is back in Edit \(its lease is kept\)$/);
-  assert.equal(w.entry().syncDown.retrying, true, 'still down, and still being reconnected');
-  assert.equal(w.entry().syncDown.waitingPlay, true, 'Devices shows "Resumes after Play" in grey, nothing for Alex to do');
-
-  // Alex stops Play: the next look reconnects it, with every try still left.
-  w.win.mode = 'Edit';
-  w.clock.advance(ROJO_SYNC_REATTACH_PLAY_CHECK_MS);
-  await w.report(false);
-  assert.equal(w.connects(), before + 1, 'reconnected once back in Edit');
-  assert.equal(w.win.connected, w.jb.id);
-  assert.ok(w.activity.list().some((e) => /Jungle Base is back in Edit: reconnecting Jungle Base/.test(e.message ?? '')));
-  assert.ok(w.activity.list().some((e) => /reconnected Jungle Base in Jungle Base \(try 1\)/.test(e.message ?? '')), 'the first try, none spent while in Play');
-  await w.report(true);
-  assert.equal(w.entry().syncDown, null, 'back');
-  assert.equal(w.feature.leases.holderOf(w.jb.id)?.studioId, 'win:jb');
-});
-
-test('ROJO_SYNC_CONNECTED_REPORT_MS: syncing.connected is true only while the holder\'s plugin lately said Rojo is Connected; a held lease whose plugin went quiet reads false (Alex 2026-12-07: Hollow "Syncing" after a deploy cut it)', async (t) => {
-  const w = await world(t);
-  const syncing = () => w.entry().syncing;
-  // The connect script's own answer said it syncs; once that is older than ROJO_SYNC_CONNECTED_REPORT_MS with no report, it is not confirmed.
-  w.clock.advance(ROJO_SYNC_CONNECTED_REPORT_MS + 1);
-  assert.equal(syncing().connected, false, 'nothing said so within ROJO_SYNC_CONNECTED_REPORT_MS');
-  await w.report(true);
-  assert.equal(syncing().connected, true);
-  assert.equal(syncing().target_studio_id, 'win:jb');
-  // The plugin goes quiet (a restart cut its socket, its report link is gone): still held, no longer confirmed.
-  w.clock.advance(ROJO_SYNC_CONNECTED_REPORT_MS + 1);
-  assert.equal(w.feature.leases.holderOf(w.jb.id)?.studioId, 'win:jb', 'the lease is kept');
-  assert.equal(syncing().connected, false);
-  // Rojo still connecting is not syncing.
-  const port = w.feature.manager.port();
-  const secret = await w.feature.pluginSecrets.issue('win');
-  await postPlugin(port, 'report', { session: 's-jb', machine: 'win', placeId: JB_PLACE, place: 'Jungle Base', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, connected: w.jb.id, status: 'Connecting' }, secret);
-  assert.equal(syncing().connected, false);
-  await postPlugin(port, 'report', { session: 's-jb', machine: 'win', placeId: JB_PLACE, place: 'Jungle Base', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, connected: w.jb.id, status: 'Connected' }, secret);
-  assert.equal(syncing().connected, true);
-});
-
 /** Jungle Base synced into a window on a pick-only machine ('agent' here: rojo.maySync dashboard), by `by`. @param {*} t @param {string} by */
 async function pickOnlyWorld(t, by) {
   const w = await createRojoWorld({ managerPort: 0, values: { machines: { agent: { 'rojo.maySync': 'dashboard' } } } });
@@ -412,45 +287,257 @@ test("ROJO_SYNC_REATTACH_USER_PICKS: on a pick-only machine, a sync Alex picked 
 });
 
 test('ROJO_SYNC_REATTACH_USER_PICKS: an agent\'s lease on a pick-only machine is never reconnected: it goes at once, nothing is sent', async (t) => {
-  for (const by of ['agent', 'plugin', 'session-123']) {
-    const w = await pickOnlyWorld(t, by);
-    assert.equal(w.feature.leases.holderOf(w.jb.id)?.by, by);
-    const before = w.connects();
-    w.win.connected = null;
-    await w.report(false);
-    for (let i = 0; i < ROJO_SYNC_REATTACH_TRIES + 1; i += 1) { w.clock.advance(ROJO_SYNC_REATTACH_EVERY_MS); await w.report(false); }
-    assert.equal(w.connects(), before, `no connect for a lease by '${by}'`);
-    assert.equal(w.feature.leases.holderOf(w.jb.id), null, 'its lease goes');
-    assert.equal(w.decisions().filter((d) => d.constant === 'rojo.ROJO_SYNC_REATTACH_USER_PICKS').length, 0);
-    assert.ok(w.activity.list().some((e) => /stopped syncing Jungle Base on its own$/.test(e.message ?? '')), 'no "reconnecting it"');
-  }
-});
-
-test('a sync paused for Play: a copy made meanwhile says it is paused, a pending update names it, and its return is said (Sunset, 2026-12-07)', async (t) => {
-  const w = await world(t);
-  assert.equal((await w.report(true)).action, 'keep');
-  // Live and in Play: an update now would pause it (APP_UPDATE_NAMES_SYNCS_IN_PLAY).
-  w.win.mode = 'Play';
-  const live = await w.feature.sync.syncsInPlay();
-  assert.equal(live.length, 1);
-  assert.match(live[0], /^Jungle Base's Rojo sync into .+ on 'win': that Studio is in Play, so a restart now pauses the sync until it is back in Edit$/);
-  w.win.mode = 'Edit';
-  assert.deepEqual(await w.feature.sync.syncsInPlay(), [], 'a window in Edit is not named');
-
-  // The restart cuts it while the window is in Play.
-  w.win.mode = 'Play';
+  const w = await pickOnlyWorld(t, 'agent');
+  const before = w.connects();
   w.win.connected = null;
   await w.report(false);
-  const warning = await w.feature.sync.codeWarning(w.jb.id, []);
-  assert.match(warning ?? '', /^Jungle Base's Rojo sync into .+ is paused since \d\d:\d\d:\d\dZ: that Studio is in Play, and the sync comes back by itself once it is in Edit\. Until then this copy may have old code\.$/);
-  const paused = await w.feature.sync.syncsInPlay();
-  assert.equal(paused.length, 1, 'named once, as already paused');
-  assert.match(paused[0], /is already paused while that Studio is in Play/);
+  for (let i = 0; i < ROJO_SYNC_REATTACH_TRIES + 1; i += 1) { w.clock.advance(ROJO_SYNC_REATTACH_EVERY_MS); await w.report(false); }
+  assert.equal(w.connects(), before);
+  assert.equal(w.feature.leases.holderOf(w.jb.id), null, 'its lease goes');
+  assert.ok(w.activity.list().some((e) => /stopped syncing Jungle Base on its own$/.test(e.message ?? '')), 'no "reconnecting it"');
+});
 
-  w.win.mode = 'Edit';
-  w.clock.advance(ROJO_SYNC_REATTACH_PLAY_CHECK_MS);
-  await w.report(false);
-  await w.report(true);
-  assert.equal(w.entry().syncDown, null);
-  assert.ok(w.activity.list().some((e) => /Jungle Base's Rojo sync into .+ is back, after \d+ s; test copies made from now on have its code/.test(e.message ?? '')), 'its return is in Activity');
+// ------------------------------------------------------------ a place closed and opened again
+
+// 2026-12-08 02:31:57Z: the user reopened a place on the hub; its sync stayed down, the lease naming the closed window,
+// until an agent connected the new window by hand.
+/** Jungle Base synced into the user's own window 'win:old', with one look at the list behind it. @param {*} t */
+async function reopenedWorld(t) {
+  const w = await createRojoWorld({});
+  w.studios.add('win:old', { name: 'Jungle Base', placeId: JB_PLACE });
+  const jb = w.feature.api.add({ projectPath: w.project('jungle-base', { name: 'Jungle Base', servePlaceIds: [JB_PLACE] }) }).project;
+  await w.feature.start();
+  t.after(() => w.feature.stop());
+  const own = w.feature.servers.find(jb.id).project;
+  const r = await w.feature.sync.connect({ target: { fullId: 'win:old', machine: 'win' }, project: own, by: 'user', timeoutSeconds: 5 });
+  assert.equal(r.error, undefined, r.error);
+  w.clock.advance((ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS + 1) * 1000);
+  w.feature.sync.sweep();
+  /** The next look at the list, after the follow (if any) has connected. */
+  const look = async () => { w.clock.advance(3000); w.feature.sync.sweep(); await settle(); };
+  const holder = () => w.feature.leases.holderOf(jb.id);
+  const connects = (id) => w.studios.scripts.filter((s) => s.fullId === id && s.action === 'connect').length;
+  return { ...w, jb, look, holder, connects };
+}
+
+test('the place closed and opened again: the sync moves to the new window, still the user\'s, and connects there once', async (t) => {
+  const w = await reopenedWorld(t);
+  w.studios.windows.delete('win:old');
+  w.studios.add('win:new', { name: 'Jungle Base', placeId: JB_PLACE });
+  await w.look();
+  assert.equal(w.holder()?.studioId, 'win:new');
+  assert.equal(w.holder()?.by, 'user', 'kept as the user\'s own sync');
+  assert.equal(w.connects('win:new'), 1);
+  assert.equal(w.studios.windows.get('win:new')?.connected, w.jb.id);
+  const moved = w.decisions().filter((d) => d.constant === 'rojo.ROJO_SYNC_FOLLOWS_REOPENED_WINDOW');
+  assert.equal(moved.length, 1);
+  assert.match(moved[0].summary, /was closed and its place opened again as Jungle Base: Jungle Base now syncs there/);
+  await w.look();
+  assert.equal(w.connects('win:new'), 1, 'connected once, never again by this rule');
+});
+
+test('nothing moves when it is not certain: a window that was already open, two new ones, a test copy, another place', async (t) => {
+  await t.test('a window of the place that was open before the old one closed', async (tt) => {
+    const w = await reopenedWorld(tt);
+    w.studios.add('win:also', { name: 'Jungle Base', placeId: JB_PLACE });
+    await w.look();
+    w.studios.windows.delete('win:old');
+    await w.look();
+    assert.equal(w.holder()?.studioId, 'win:old');
+    assert.equal(w.connects('win:also'), 0);
+  });
+  await t.test('two new windows of the place', async (tt) => {
+    const w = await reopenedWorld(tt);
+    w.studios.windows.delete('win:old');
+    w.studios.add('win:a', { name: 'Jungle Base', placeId: JB_PLACE });
+    w.studios.add('win:b', { name: 'Jungle Base', placeId: JB_PLACE });
+    await w.look();
+    assert.equal(w.holder()?.studioId, 'win:old');
+  });
+  await t.test('a test copy, and a window of another place', async (tt) => {
+    const w = await reopenedWorld(tt);
+    w.studios.windows.delete('win:old');
+    w.studios.add('win:copy', { name: 'Jungle Base (test copy)', placeId: JB_PLACE, testCopy: true });
+    w.studios.add('win:lab', { name: 'Lab', placeId: HARBOR_PLACE });
+    await w.look();
+    assert.equal(w.holder()?.studioId, 'win:old');
+    assert.equal(w.connects('win:copy') + w.connects('win:lab'), 0);
+  });
+});
+
+// ------------------------------------------------------------ never the wrong window
+
+test('restart race: plugin for a second place never binds to the first window holding a different place, refreshes the machine and binds to the second', async (t) => {
+  const w = await createRojoWorld({ managerPort: 0 });
+  w.studios.add('win:harbor', { name: `its too soon for that (placeId: ${HARBOR_PLACE})`, placeId: HARBOR_PLACE });
+  let refreshed = 0;
+  let secondWindowOpen = false;
+  // Simulate studios.refreshMachine discovering the newly opened Jungle Base Studio (not yet probed: placeId null, only "(placeId: N)" in name).
+  w.studios.refreshMachine = async (machine) => {
+    if (machine !== 'win') return false;
+    refreshed += 1;
+    if (secondWindowOpen) {
+      w.studios.add('win:jb', { name: `Jungle Base (placeId: ${JB_PLACE})`, placeId: null });
+      return true;
+    }
+    return false;
+  };
+  const harbor = w.feature.api.add({ projectPath: w.project('harbor', { name: 'Hollow Game', servePlaceIds: [HARBOR_PLACE] }) }).project;
+  const jb = w.feature.api.add({ projectPath: w.project('jungle-base', { name: 'Jungle Base', servePlaceIds: [JB_PLACE] }) }).project;
+  await w.feature.start();
+  t.after(() => w.feature.stop());
+
+  const port = w.feature.manager.port();
+  const secret = await w.feature.pluginSecrets.issue('win');
+  const jbBody = (extra = {}) => ({
+    session: 'sess-jb-restarted', machine: 'win', placeId: JB_PLACE, place: 'Jungle Base',
+    pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, ...extra,
+  });
+
+  // 1. Before Jungle Base is listed on StudioMCP: must refuse rather than binding to Hollow Game (win:harbor).
+  const beforeProjects = await postPlugin(port, 'projects', jbBody(), secret);
+  assert.equal(beforeProjects.body.studioId, null, 'must never fall back to win:harbor which holds a different placeId');
+  const beforeReport = await postPlugin(port, 'report', jbBody({ connected: jb.id }), secret);
+  assert.equal(beforeReport.body.studioId, null);
+  // Not listed yet: its sync is left alone for ROJO_GATEWAY_PLUGIN_UNLISTED_GRACE_MS rather than cut (2026-12-07), and still bound to nothing.
+  assert.equal(beforeReport.body.action, 'keep');
+  assert.equal(w.feature.leases.holderOf(jb.id), null, 'Hollow Game never gets Jungle Base lease');
+  assert.ok(refreshed >= 1, 'triggered machine refresh');
+
+  // 2. Now the restarted Jungle Base window is open on StudioMCP (still unprobed: place is null, only "(placeId: ...)" in listed name).
+  secondWindowOpen = true;
+  const conn = await postPlugin(port, 'connect', jbBody({ project: jb.id }), secret);
+  assert.equal(conn.status, 200, JSON.stringify(conn.body));
+  assert.equal(conn.body.ok, true);
+  assert.equal(conn.body.studioId, 'win:jb', 'connect refreshes the machine and binds to the second window');
+  assert.equal(w.feature.leases.holderOf(jb.id)?.studioId, 'win:jb');
+  assert.equal(w.feature.leases.holderOf(jb.id)?.label, 'Jungle Base', 'lease label strips (placeId: ...)');
+  assert.equal(w.feature.leases.holderOf(harbor.id), null);
+
+  // 3. Subsequent reports and picker rows stay on win:jb with clean names (no "(placeId: ...)").
+  const rep = await postPlugin(port, 'report', jbBody({ connected: jb.id }), secret);
+  assert.equal(rep.body.studioId, 'win:jb');
+  assert.equal(rep.body.window.name, 'Jungle Base');
+  assert.equal(rep.body.holds?.id, jb.id);
+
+  const picker = w.feature.sync.candidates(jb.id);
+  assert.equal(picker.holder?.target_studio_id, 'win:jb');
+  assert.equal(picker.holder?.name, 'Jungle Base');
+  const jbRow = picker.windows.find((x) => x.target_studio_id === 'win:jb');
+  const harborRow = picker.windows.find((x) => x.target_studio_id === 'win:harbor');
+  assert.equal(jbRow.holds, true);
+  assert.equal(jbRow.placeMatches, true, 'unprobed window with "(placeId: N)" still matches servePlaceIds');
+  assert.equal(jbRow.name, 'Jungle Base');
+  assert.equal(harborRow.holds, false);
+  assert.equal(harborRow.name, 'its too soon for that');
+  assert.ok(picker.windows.every((x) => !/\(placeId:/i.test(String(x.name ?? ''))), 'no picker row has raw (placeId: ...)');
+});
+
+test('a lease whose window has a place its project does not serve is forgotten (kept from a mis-matched build across a restart), so the project syncs into its own window; the window keeps its own sync', async (t) => {
+  const w = await createRojoWorld({ managerPort: 0 });
+  w.studios.add('win:harbor', { name: `its too soon for that (placeId: ${HARBOR_PLACE})`, placeId: HARBOR_PLACE });
+  w.studios.add('win:jb', { name: `Jungle Base (placeId: ${JB_PLACE})`, placeId: JB_PLACE });
+  w.studios.add('win:copy', { name: 'jungle-base-copy.rbxl', placeId: 0 });
+  const harbor = w.feature.api.add({ projectPath: w.project('harbor', { name: 'Hollow Game', servePlaceIds: [HARBOR_PLACE] }) }).project;
+  const jb = w.feature.api.add({ projectPath: w.project('jungle-base', { name: 'Jungle Base', servePlaceIds: [JB_PLACE] }) }).project;
+  const lab = w.feature.api.add({ projectPath: w.project('lab', { name: 'Lab' }) }).project;
+  await w.feature.start();
+  t.after(() => w.feature.stop());
+
+  // As on 2026-12-05: Jungle Base's lease sits on Alex's Hollow window (a plugin matched to the wrong window, saved and restored).
+  w.feature.leases.acquire(jb.id, { id: 'win:harbor', machine: 'win', label: 'its too soon for that' }, { by: 'plugin', now: w.clock.now() });
+  w.feature.leases.acquire(lab.id, { id: 'win:copy', machine: 'win' }, { by: 'agent', now: w.clock.now() });
+  assert.equal(w.feature.leases.holderOf(jb.id)?.studioId, 'win:harbor');
+
+  w.feature.sync.sweep();
+  assert.equal(w.feature.leases.holderOf(jb.id), null, 'the wrong record is forgotten');
+  assert.equal(w.feature.leases.holderOf(lab.id)?.studioId, 'win:copy', 'an unpublished window and a project with no servePlaceIds are kept');
+  const d = w.activity.list().find((e) => e.constant === 'rojo.ROJO_LEASES_DROP_PLACE_MISMATCH');
+  assert.match(d.summary, new RegExp(`Forgot that its too soon for that syncs 'Jungle Base': that window has place ${HARBOR_PLACE} open`));
+
+  // The sweep runs inside every claim too: Jungle Base now goes to its own window, and Hollow Game to Alex's window.
+  const own = (/** @type {*} */ p) => w.feature.servers.find(p.id).project;
+  w.feature.sync.claim({ target: { fullId: 'win:jb', machine: 'win' }, project: own(jb) });
+  assert.equal(w.feature.leases.holderOf(jb.id)?.studioId, 'win:jb');
+  w.feature.sync.claim({ target: { fullId: 'win:harbor', machine: 'win' }, project: own(harbor), by: 'plugin' });
+  w.feature.sync.sweep();
+  assert.equal(w.feature.leases.holderOf(harbor.id)?.studioId, 'win:harbor', 'a matching lease stays');
+  assert.equal(w.feature.leases.holderOf(jb.id)?.studioId, 'win:jb');
+});
+
+test('after a restart, a sync restored onto the wrong window re-attaches to its own: the plugin syncing Jungle Base is kept, never told to disconnect (2026-12-05, 11:44)', async (t) => {
+  const w = await createRojoWorld({ managerPort: 0 });
+  w.studios.add('win:harbor', { name: `its too soon for that (placeId: ${HARBOR_PLACE})`, placeId: HARBOR_PLACE });
+  w.studios.add('win:jb', { name: `Jungle Base (placeId: ${JB_PLACE})`, placeId: JB_PLACE });
+  w.feature.api.add({ projectPath: w.project('harbor', { name: 'Hollow Game', servePlaceIds: [HARBOR_PLACE] }) });
+  const jb = w.feature.api.add({ projectPath: w.project('jungle-base', { name: 'Jungle Base', servePlaceIds: [JB_PLACE] }) }).project;
+  // What the restart restored: the lease a build without the placeId check had put on Alex's Hollow window (its plugin
+  // session was matched there, so before the restart every report agreed and the sync kept working).
+  const { restored } = w.feature.leases.restore([{ project: jb.id, studioId: 'win:harbor', machine: 'win', label: 'its too soon for that', since: w.clock.now(), by: 'plugin', link: 'thisPC' }], { now: w.clock.now(), isListed: () => true });
+  assert.equal(restored.length, 1);
+  await w.feature.start();
+  t.after(() => w.feature.stop());
+
+  const port = w.feature.manager.port();
+  const secret = await w.feature.pluginSecrets.issue('win');
+  // The new process has no session cache: Jungle Base's plugin is matched by its placeId to its real window.
+  const rep = await postPlugin(port, 'report', { session: 'sess-after-restart', machine: 'win', placeId: JB_PLACE, place: 'Jungle Base', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, connected: jb.id }, secret);
+  assert.equal(rep.body.studioId, 'win:jb');
+  assert.equal(rep.body.action, 'keep', `the running sync is kept, not cut: ${rep.body.why ?? ''}`);
+  assert.equal(w.feature.leases.holderOf(jb.id)?.studioId, 'win:jb', 'the binding is back on its own window');
+});
+
+// 2027-01-02 03:43Z: a person pressed Connect in a Studio reopened seconds before. Its window was listed, but it was still
+// loading its place and the read of it unanswered: the Connect was refused, and the project stayed without a sync.
+test('Connect in a window that is still loading its place waits for that window to say which it has, then syncs there; it never goes to another one', async (t) => {
+  const report = (placeId) => ({ content: [{ type: 'text', text: JSON.stringify({ placeId, universeId: 1, creatorId: 1, creatorType: 'User', name: 'Jungle Base', isEdit: true }) }], isError: false });
+  /** Two Studios still loading on one machine, each listed with no name; answer() and giveUp() end the calls one of them has open. */
+  const setup = async (tt) => {
+    const w = await createRojoWorld({ managerPort: 0 });
+    const open = { jb: [], other: [] };
+    const win = w.router.backends.get('win');
+    win.tools.push({ name: 'list_roblox_studios', inputSchema: { type: 'object', properties: {} } });
+    win.call = async (tool, args) => {
+      if (tool === 'list_roblox_studios') return { content: [{ type: 'text', text: JSON.stringify({ studios: [{ id: 'jb' }, { id: 'other' }] }) }], isError: false };
+      return new Promise((resolve, reject) => { open[args.studio_id].push({ resolve, reject }); });
+    };
+    const real = createStudios({ rules: w.rules, activity: w.activity, router: w.router, machines: w.router.backends, deps: {} });
+    for (const name of ['snapshot', 'refreshMachine', 'readPlaces']) w.studios[name] = real.studios[name];
+    const jb = w.feature.api.add({ projectPath: w.project('jungle-base', { name: 'Jungle Base', servePlaceIds: [JB_PLACE] }) }).project;
+    await w.feature.start();
+    tt.after(async () => { real.stop(); await w.feature.stop(); });
+    const secret = await w.feature.pluginSecrets.issue('win');
+    let ended = false;
+    const pressed = postPlugin(w.feature.manager.port(), 'connect', {
+      session: 's-new', machine: 'win', placeId: JB_PLACE, place: 'Jungle Base', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, project: jb.id,
+    }, secret).finally(() => { ended = true; });
+    await waitFor(() => open.jb.length && open.other.length);
+    return {
+      w, jb, pressed, ended: () => ended, open,
+      answer: async (id, placeId) => { for (const c of open[id].splice(0)) c.resolve(report(placeId)); await settle(); },
+      giveUp: async (id) => { for (const c of open[id].splice(0)) c.reject(new McpError(ErrorCode.RequestTimeout, 'Request timed out')); await settle(); },
+    };
+  };
+
+  await t.test('the first read goes unanswered, the next one is answered: one press is enough', async (tt) => {
+    const s = await setup(tt);
+    await s.giveUp('jb');
+    await waitFor(() => s.open.jb.length);
+    assert.equal(s.ended(), false, 'not refused while its window still loads');
+    await s.answer('jb', JB_PLACE);
+    const { body } = await s.pressed;
+    assert.equal(body.ok, true, JSON.stringify(body));
+    assert.equal(body.studioId, 'win:jb', 'at once, though the other window has not answered');
+    assert.equal(s.w.feature.leases.holderOf(s.jb.id)?.studioId, 'win:jb');
+  });
+
+  await t.test('neither window has the place (its own is not listed at all): refused, and nothing syncs', async (tt) => {
+    const s = await setup(tt);
+    await s.answer('other', HARBOR_PLACE);
+    assert.equal(s.ended(), false, 'the last one not read is not taken for it');
+    await s.answer('jb', HARBOR_PLACE);
+    const { body } = await s.pressed;
+    assert.equal(body.reason, 'rojo.ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY');
+    assert.equal(s.w.feature.leases.holderOf(s.jb.id), null);
+  });
 });

@@ -21,7 +21,7 @@ A part whose source is not wired, or throws, is left out (`assets` is `null`), s
 
 ## Wiring (for `src/core/gateway.js`)
 
-Done (2026-12-04) in `src/core/gateway.js`; covered end to end by `test/gateway-wiring.test.mjs`.
+Done (2026-12-04) in `src/core/gateway.js`; covered end to end by `test/gateway-e2e.test.mjs`.
 
 Create it last, after every source:
 

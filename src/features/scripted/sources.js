@@ -36,6 +36,7 @@ import { gameFileOf } from './placeRows.js';
 import { createReach, withoutSignIns } from './reach.js';
 import { placeScriptsFileOf, readPlaceScripts } from './placeScripts.js';
 import { namesText } from './scriptList.js';
+import { createCodeTurns } from './codeTurns.js';
 import { readStaged } from './staged.js';
 
 /**
@@ -271,6 +272,7 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
   let bytesStored = 0;
   /** @type {Set<string>} the folders of exports in use */
   const used = new Set();
+  const turns = createCodeTurns();
 
   /** @param {string} file @param {string|undefined} hash */
   const forget = (file, hash) => {
@@ -375,7 +377,8 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
   /**
    * Freezes a project's code for one run.
    * @param {{id: string, project: {name: string, projectPath: string}, change?: string[]|null, sourceDir?: string|null, stagedDir?: string|null, stagedAs?: string|null, stagedInside?: boolean, ref?: string|null, linkedRefs?: Record<string, string>|null, localPlace?: string|null, localPlaceAs?: string|null, placeThere?: boolean, halt?: () => void, say?: (text: string) => void, line?: InLine|null, earlier?: Map<string, string>|null, onKept?: () => void,
-   *   on?: string|null, inRepo?: {file: string, origin: string}|null, origin?: string|null, began?: () => void}} o
+   *   on?: string|null, inRepo?: {file: string, origin: string}|null, origin?: string|null, began?: () => void, first?: boolean}} o
+   *   first: before the runs that wait to read their code (a copy someone is at)
    *   halt: throws once the run is cancelled; line: the run's place in line, taken when the folder is not quiet at once: it is
    *   looked at until the first quiet moment, at the longest until the run's turn comes. Without one, until playtests.scripted.settleSeconds is over.
    *   earlier: what each file held when the run was asked for, from before a restart (revive); onKept: what a restart needs of it is on the disk
@@ -387,10 +390,12 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
    *   askedFrom: the PC of the agent, when that is not the one the code is on: files with sign-ins stay there (devices/closedPlaces.js)
    * @returns {Promise<Frozen>}
    */
-  async function freeze({ id, project, change = null, sourceDir = null, stagedDir = null, stagedAs = null, stagedInside, ref = null, linkedRefs = null, localPlace = null, localPlaceAs = null, placeThere = false, halt = () => {}, say = () => {}, line = null, earlier = null, onKept = () => {}, on = null, inRepo = null, origin = null, askedFrom = null, began = () => {} }) {
+  async function freeze({ id, project, change = null, sourceDir = null, stagedDir = null, stagedAs = null, stagedInside, ref = null, linkedRefs = null, localPlace = null, localPlaceAs = null, placeThere = false, halt = () => {}, say = () => {}, line = null, earlier = null, onKept = () => {}, on = null, inRepo = null, origin = null, askedFrom = null, began = () => {}, first = false }) {
     if (askedFrom) try { mayRead?.(askedFrom, on, sourceDir ?? project.projectPath); } catch (e) { throw sourceError(errorText(e), 'user'); }
     if (on) return receive({ id, on, ask: { name: project.name, project: project.projectPath, inRepo, change, sourceDir, stagedDir, ref, linkedRefs, place: placeThere || null, from: askedFrom }, localPlace, localPlaceAs, halt, say, line, onKept, began });
-    const started = now();
+    let started = now();
+    /** Ends its turn to read the folder. */
+    let rested = () => {};
     const dir = dirOf(id);
     used.add(dir);
     /** @type {Map<string, string>} the export's files and the hash each is stored under */
@@ -409,14 +414,14 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
       halt();
       const from = change || sourceDir || staged || ref ? await gitSources.open({ projectFile: project.projectPath, change, sourceDir, staged, ref, linkedRefs, origin, halt, say, scratch: path.join(dir, '.git-work') }) : { layer, info: () => ({}), done: async () => {} };
       if (closed || places) from.layer = (await createReach({ closed: closed ?? dataDir, projectFile: project.projectPath, sourceDir, stagedDir, copied: brought, asOnDisk: !(change || sourceDir || staged || ref), planOf }))(from.layer);
-      if (places) from.layer = withoutSignIns(from.layer, places, brought && await fs.promises.realpath(brought));
+      if (places) from.layer = withoutSignIns(from.layer, places, { own: brought && await fs.promises.realpath(brought), dirs: [path.dirname(project.projectPath), ...(sourceDir ? [sourceDir] : [])], planOf });
       // The copy of a place file was checked on its way here.
       if (places && localPlace && !localPlaceAs) places.check(await fs.promises.realpath(localPlace));
       const maxBytes = Math.max(1, Number(rules.get('playtests.scripted.exportsMaxMb')) || 1) * MB;
       const settleMs = Math.max(0, Number(rules.get('playtests.scripted.settleSeconds')) || 0) * SECOND;
       const marker = randomInt(PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN, PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN * 2); // not-a-rule: any number in one range
       say(`freezing ${project.name}'s code for this run`);
-      const settleBy = now() + settleMs;
+      let settleBy = now() + settleMs;
       const nameOf = (/** @type {string} */ at) => path.relative(path.dirname(project.projectPath), at).replaceAll('\\', '/');
       const expired = () => now() >= settleBy && (!line || line.up());
       /** When the look that is being used began: the code is the folder as it was then. */
@@ -424,6 +429,8 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
       /** @param {string} why what is not quiet, for whoever waits for the run */
       const pause = async (why) => {
         halt();
+        // It may take long: whoever is next reads meanwhile.
+        rested();
         line?.join(why, settleBy);
         await (line && now() >= settleBy && !line.up() ? line.rest(PLAYTESTS_SCRIPTED_EXPORT_LATE_PAUSE_MS) : sleep(PLAYTESTS_SCRIPTED_EXPORT_SETTLE_PAUSE_MS));
         halt();
@@ -443,13 +450,25 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
         }
       };
       let plan = await planOf(from.layer, project.projectPath);
+      /** What was saved while the run waited for its turn: its content at the call is not known. @type {Set<string>} */
+      const since = new Set();
+      let waited = false;
+      rested = await turns.take({ first, check: halt, waits: (ahead) => { waited = true; say(`waiting to read ${project.name}'s code: other runs read theirs${ahead ? `, and ${ahead} ${ahead === 1 ? 'waits' : 'wait'} before it` : ''}`); } });
+      if (waited) {
+        say(`freezing ${project.name}'s code for this run`);
+        started = now();
+        settleBy = started + settleMs;
+        const asked = plan;
+        plan = await look();
+        for (const at of new Set([...asked.files.keys(), ...plan.files.keys()])) if (asked.files.get(at)?.stamp !== plan.files.get(at)?.stamp) since.add(at);
+      }
       /** @type {Map<string, {stamp: string, hash: string, script: string|null, size: number}>} what was copied, by the path the project names */
       const copied = new Map();
       /** @type {string|null} */
       let base = null;
       const out = (/** @type {string} */ at) => path.join(dir, 'files', path.relative(/** @type {string} */ (base), at));
       /** Each file's content when the run was asked for, by the same path. @type {Map<string, string>} */
-      const atCall = new Map(earlier);
+      const atCall = new Map(earlier ?? [...since].map((at) => [at, '']));
       if (earlier) onKept();
       const differs = () => ({
         todo: [...plan.files].filter(([at, node]) => copied.get(at)?.stamp !== node.stamp), gone: [...copied.keys()].filter((at) => !plan.files.has(at)),
@@ -488,7 +507,7 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
           halt();
           const hash = sha256(bytes);
           for (const at of places.get(node) ?? []) {
-            if (looks === 0 && !earlier) atCall.set(at, hash);
+            if (looks === 0 && !earlier && !since.has(at)) atCall.set(at, hash);
             // A project file with a path from the drive's root would read the live folder: made relative.
             const value = plan.projects.get(at);
             const own = value && (at === project.projectPath || JSON.stringify(relativePaths(value.tree, path.dirname(at))) !== JSON.stringify(value.tree))
@@ -548,7 +567,7 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
       // The gateway stops while it waits: what is on the disk is the next one's.
       if (!/** @type {*} */ (e)?.keep) await drop();
       throw e;
-    }
+    } finally { rested(); }
   }
 
   /**
@@ -709,6 +728,8 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
 
   return {
     freeze, revive, sweep,
+    /** A turn for more work on a run's code, before the runs that have none yet: what ends it. @param {() => void} check throws when it is not wanted any more */
+    turn: (check) => turns.take({ first: true, check }),
     /** A kept run's folder is in use before anything is swept. @param {string} id */
     keep: (id) => { used.add(dirOf(id)); },
     /** Where a project of the hub's is in its repo, for finding it in another PC's checkout. */ whereIs: gitSources.whereIs,
