@@ -752,6 +752,31 @@ export function createFeature(ctx) {
    * @param {Pick<SlotWaiter, 'weight'|'avoid'>} w @param {{id: string, slots: number, cap?: number}} m @param {{id: string, slots: number, cap?: number}[]} machines
    */
   const waitsFor = (w, m, machines) => sizeOf(m) >= needOf(w.weight, machines) && allows(w.avoid, m.id, machines, w.weight);
+  /**
+   * The one machine kept free for the first in line, as it starts on one only: where the slots it needs are expected
+   * first, its copies taken to end in the order they took theirs. It stays that one, or the line would fill each in turn
+   * and it never started, until agents' own copies there leave too few: nothing says when those close.
+   * @param {SlotWaiter} head @param {{id: string, slots: number, cap?: number}[]} machines @returns {string|null}
+   */
+  function keptFor(head, machines) {
+    const need = needOf(head.weight, machines);
+    const able = machines.filter((m) => waitsFor(head, m, machines));
+    const could = able.filter((m) => m.slots >= need);
+    const among = could.length ? could : able;
+    if (!among.some((m) => m.id === head.kept)) {
+      /** When the last of the copies that must end there took its slots. @param {{id: string, slots: number}} m */
+      const since = (m) => {
+        let free = m.slots - busyOn(m.id);
+        for (const h of [...holdsNow].filter((o) => o.machine === m.id).sort((a, b) => Date.parse(a.since) - Date.parse(b.since))) {
+          free += h.weight;
+          if (free >= need) return Date.parse(h.since);
+        }
+        return Infinity;
+      };
+      head.kept = among.map((m) => ({ id: m.id, at: since(m) })).sort((a, b) => (a.at === b.at ? 0 : a.at - b.at))[0]?.id;
+    }
+    return head.kept ?? null;
+  }
 
   // ------------------------------------------------------------ assets a copy failed to load
   // PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN: what a copy's Play logged failing to load is reported on the run, never held
@@ -896,6 +921,7 @@ export function createFeature(ctx) {
    * @property {string} label
    * @property {number} weight    slots it needs at once (a multi-client copy: its server and players, clients + 1; else 1)
    * @property {number} backfilled  runs let ahead of it into free slots while it waits for its weight (PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS)
+   * @property {string} [kept]    the machine kept free for it while it is the first in line (keptFor)
    * @property {Set<string>} [avoid]  machines that could not run it before (runShare, PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES)
    * @property {() => boolean} ready  its hub save has settled: it may take a slot
    * @property {() => boolean} stays  it takes no slot while an update waits (RunCallCtx)
@@ -1216,8 +1242,8 @@ export function createFeature(ctx) {
   /**
    * Lets the first ready one in line in while its weight fits on some machine (the one with the most slots free); while
    * it fits nowhere, a bounded number of ready runs behind it needing one slot take slots that would sit free
-   * (backfill). A machine the first in line never goes to (its slots could never hold it, or it failed it) takes runs
-   * behind it freely, whatever their size: that takes nothing from it. One needing several slots passes no older run that
+   * (backfill) on the one machine kept free for it (keptFor). Every other machine takes the runs needing one slot behind
+   * it freely, and one it never goes to (its slots could never hold it, or it failed it) runs of any size. One needing several slots passes no older run that
    * waits for that machine, the first in line or not: it would take the slots that one is waiting for. Runs whose hub save is still going keep their place and are passed over until it settles.
    * @returns {boolean} anyone was let in
    */
@@ -1277,14 +1303,15 @@ export function createFeature(ctx) {
       const m = machines.find((o) => o.id === id);
       return m ? { m, never: m } : null;
     };
-    // Only slots that would sit free: on a machine the first in line never goes to (too small for it, or one that failed it),
-    // any run behind it; on one it waits for, PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS runs.
+    // Only slots that would sit free: on the machine kept free for the first in line, PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS
+    // runs; on any other, every run behind it.
+    const kept = keptFor(head, machines);
     /** Where a run behind the first in line may go now. @param {SlotWaiter} x */
     const spareFor = (x) => {
       if (x === head || !goes(x)) return null;
       if (x.weight !== 1) return largeFor(x);
       const open = machines.filter((m) => busyOn(m.id) < m.slots && allows(x.avoid, m.id, machines, 1));
-      const never = open.find((m) => !waitsFor(head, m, machines));
+      const never = open.find((m) => !waitsFor(head, m, machines)) ?? open.find((m) => m.id !== kept);
       const m = never ?? (head.backfilled < PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS ? open.find((o) => busyOn(o.id) + w > o.slots) : undefined);
       return m ? { m, never } : null;
     };
