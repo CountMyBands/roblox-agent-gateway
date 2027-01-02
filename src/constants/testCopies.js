@@ -456,6 +456,40 @@ export const TEST_COPIES_KEEP_RUNNING_UNLISTED = true;
 export const TEST_COPIES_COUNT_UNTRACKED_PROCESSES = true;
 
 /**
+ * Memory that stays free on a machine beside its test copies (bytes): another copy opens only when it fits above this.
+ *
+ * Why: EDU lost 239 of its 375 copies in the day to 2027-01-01 23:50Z. One copy of the big game grows to 14-18 GB within
+ * two minutes and EDU has room for one, but it was given two each time, and its own protection ended the older one.
+ * Applies to: run_playtest, open_test_copy
+ */
+export const TEST_COPIES_MEMORY_KEEP_FREE_BYTES = 4 * 1024 ** 3;
+
+/**
+ * How long a test copy runs before its memory says what a copy takes (s).
+ *
+ * Why: measured on EDU, 2027-01-01: 0.5 GB after 9 s, 2 to 6 GB within the first minute, 14 to 18 GB from about 100 s on.
+ * Applies to: run_playtest, open_test_copy
+ */
+export const TEST_COPIES_MEMORY_GROWN_SECONDS = 90;
+
+/**
+ * How many of the last test copies, on all machines, say what a copy takes.
+ *
+ * Why: enough that one leaking copy does not decide it, few enough to follow a change of game within an hour or so.
+ * Applies to: run_playtest, open_test_copy
+ */
+export const TEST_COPIES_MEMORY_LEARN_FROM = 20;
+
+/**
+ * How long a machine's memory reading counts (ms).
+ *
+ * Why: it is read again with every look for room and every sweep of strays; an older one says nothing about now, and the
+ * number the user set counts alone.
+ * Applies to: run_playtest, open_test_copy
+ */
+export const TEST_COPIES_MEMORY_READING_MS = 30 * 60_000;
+
+/**
  * Never take a window younger than (min).
  *
  * Why: A window still starting up is never mistaken for a lost one.

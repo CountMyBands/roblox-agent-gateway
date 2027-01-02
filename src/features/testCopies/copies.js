@@ -28,6 +28,7 @@ import { isJsonObject, readStore, writeFileAtomic } from '../../core/files.js';
 import { fill, errorText } from '../../core/text.js';
 import { refusalFault } from '../../core/fault.js';
 import { baseName, isPlaceFile, isTestCopyFile, processesShown, sameFile, withLogPlaces } from '../../machines/placeHost.js';
+import { createCopyMemory } from './memory.js';
 import { bannedPlace, hubFolder, isOwnPlaceFile, placeFileMismatch, placeFileName, projectPlaceId, servedPlaceIds } from './project.js';
 import { signedOutMessage } from '../signIn/scan.js';
 import {
@@ -388,6 +389,17 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   }
 
   /**
+   * The hash a copy of the project's place would have now (its snapshot's sha256), or null when that is not known.
+   * @param {string} projectRef @returns {Promise<string|null>}
+   */
+  async function placeHash(projectRef) {
+    const found = deps.projects.find(projectRef);
+    const placeId = 'error' in found ? null : projectPlaceId(found.project);
+    if (!placeId) return null;
+    try { return await hashOf((await snapshot(placeId)).file); } catch { return null; }
+  }
+
+  /**
    * Keeps the newest TEST_COPIES_KEEP_ON_HUB copies on the hub. Never the one
    * just made (keep), and never the file of a copy still open from the hub's
    * folder (its Studio has it open).
@@ -664,15 +676,15 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     return run;
   };
   /**
-   * @typedef {{machine: string, open: number, limit: number, held?: {open: number, starting: number, players: number, other: number, blender: number}, ahead?: boolean}} Full
+   * @typedef {{machine: string, open: number, limit: number, held?: {open: number, starting: number, players: number, other: number, blender: number}, ahead?: boolean, fits?: number}} Full
    *   a machine with no room under testCopies.maxPerMachine: open is everything that takes room there, held what it is;
-   *   ahead: it has room, which someone earlier in the line waits for (keptFor)
+   *   ahead: it has room, which someone earlier in the line waits for (keptFor); fits: the copies its memory has room for, when fewer than limit
    */
   /**
    * A full machine in words for agents: "'<machine>': N of M in use (N open, N starting, N for a multiplayer
    * test's server and players)", so a "full" answer agrees with the Devices card's "N of M" and its rows. @param {Full} f
    */
-  const fullTextOf = (f) => `'${f.machine}': ${f.open} of ${f.limit} in use${f.held && f.open ? inBrackets(inUseText(f.held)) : ''}${f.ahead ? ', and someone ahead in line waits for the rest' : ''}`;
+  const fullTextOf = (f) => `'${f.machine}': ${f.open} of ${f.limit} in use${f.held && f.open ? inBrackets(inUseText(f.held)) : ''}${f.fits ? `, and its memory fits ${f.fits}` : ''}${f.ahead ? ', and someone ahead in line waits for the rest' : ''}`;
   /** @type {Set<() => void>} waiters for room, woken when a slot frees */
   const wakers = new Set();
   const wake = () => { for (const w of [...wakers]) w(); };
@@ -719,6 +731,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         : `no test-copy Studio processes without a copy left on '${machine}'` });
     }
   }
+
+  const memory = createCopyMemory({ now });
+  /** Notes what a listing says about the machine's memory (memory.js). @param {string} machine @param {import('../../machines/placeHost.js').PlaceProcess[]} procs */
+  const noteMemory = (machine, procs) => memory.note(machine, procs, (p) => (isPlayProcess(p) ? 'test' : copyFileOf(machine, p) ? 'copy' : null));
 
   /** What takes a machine's slots: the registry's live copies, those still being made, and Blender. @param {string} machine */
   const openOn = (machine) => list().filter((c) => c.machine === machine && c.state !== 'built').length + startingOn(machine).filter((s) => !s.file).length + blenderOn(machine);
@@ -807,6 +823,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         try {
           const procs = await reach.host.listStudioProcesses();
           if (TEST_COPIES_COUNT_UNTRACKED_PROCESSES) noteUntracked(machine, procs);
+          noteMemory(machine, procs);
           // A test's server and clients name the copy's file too: they are counted as its test (testSlots), never as copies.
           const running = procs.filter((p) => {
             const file = isPlayProcess(p) ? null : copyFileOf(machine, p);
@@ -826,14 +843,18 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
           continue;
         }
         // A test of more Studios than the machine ever allows at once has it to itself: waiting would never end.
-        const roomy = open + Math.min(blender ? blender.weight(machine) : weight, limit) <= limit;
+        // Its memory may fit fewer copies than it allows (memory.js). A Blender job is not a copy: it goes by the slots alone.
+        const fits = blender ? null : memory.fits(machine);
+        const copiesThere = open - (held?.blender ?? 0);
+        const roomy = open + Math.min(blender ? blender.weight(machine) : weight, limit) <= limit
+          && (fits === null || copiesThere + Math.min(weight, limit, fits) <= fits);
         if (roomy && !kept?.has(machine)) {
           // playtests.order: with an order set, each pick says where the machine stands in it and how much room it had.
           const order = /** @type {string[]} */ (rules.get('playtests.order') ?? []);
           if (record && order.length && !asked && !blender) activity.decide({ rule: 'playtests.order', action: 'other', machine, summary: pickedText(machine, order, limit - open, limit), detail: { machine, order, free: limit - open, limit } });
           return { machine, reach };
         }
-        const f = { machine, open, limit, held, ...(roomy ? { ahead: true } : {}) };
+        const f = { machine, open, limit, held, ...(roomy ? { ahead: true } : {}), ...(fits !== null && fits < limit ? { fits } : {}) };
         full.push(f);
         reasons.push(fullTextOf(f));
         if (record && candidates.length > 1) activity.decide({ rule: 'testCopies.maxPerMachine', action: 'skip', machine, summary: `Passed over ${fullTextOf(f).replace(':', ` for ${what}:`)}`, detail: { machine, open, limit, ...held } });
@@ -2033,6 +2054,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       let procs;
       try { procs = await reach.host.listStudioProcesses(); } catch { continue; }
       if (TEST_COPIES_COUNT_UNTRACKED_PROCESSES) noteUntracked(machine, procs);
+      noteMemory(machine, procs);
       const seen = new Set();
       for (const proc of procs) {
         const file = copyFileOf(machine, proc);
@@ -2244,10 +2266,12 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     /** How long a machine's last test copies took from being made to their window connecting, newest first; connected: false: it had not after that long. @param {string} machine */
     recentOpenings: (machine) => (openings.get(machine) ?? []).map((o) => ({ ...o })),
     whileReopening, leaveRun, runOf, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, comingCount, launchingFor, byTarget, openCount, downloadPlace: download,
-    playChildren, stopPlayChildren, playtestMachines, machinesOut, machinesAway, openTrial, reserve, claimBlender,
+    playChildren, stopPlayChildren, playtestMachines, machinesOut, machinesAway, openTrial, reserve, placeHash, claimBlender,
     /** The Blender jobs taking room now, and the slots they take on a machine. */
     blenders: () => [...blenders].map((b) => ({ ...b })),
     blenderSlots: blenderOn,
+    /** The test copies a machine's memory has room for at once, or null when it is not known (memory.js). */
+    fits: memory.fits,
     /** Everyone waiting for room looks again now (an update started: run_playtest's waits may end). */
     wakeWaiters: wake,
     /** Copies waiting for room now, across machines (TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED). */
