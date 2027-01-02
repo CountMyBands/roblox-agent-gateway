@@ -118,8 +118,10 @@ One of these is enough to refuse, and the refusal names the file and the reason,
 1. **Kind.** A tool that takes places, models, pictures, sounds or meshes opens only those (`DEVICES_SHARE_KINDS` and the upload limits).
 2. **Place.** Where programs keep their own data: `AppData`, `ProgramData` and `Windows`, or `Library` and the system folders on a Mac, and
    everything in a home folder whose name starts with a dot. Let through there: the temp folder, checkouts and worktrees of projects
-   registered in the gateway, and **Folders other PCs may read anyway**. A home folder, or `.config` itself, that somebody keeps in git
-   opens nothing. The gateway's own data folder is always closed, but for its saved pictures, clips and reports on the hub.
+   registered in the gateway, and **Folders other PCs may read anyway**. For a project's code also those of the repos that a registered
+   project's own folder links to, as a worktree of them often stands beside the project's. A home folder, or `.config` itself, that
+   somebody keeps in git opens nothing. The gateway's own data folder is always closed, but for its saved pictures, clips and reports on
+   the hub.
 3. **Name,** anywhere: `.env`, key files, `credentials`, `.git`, `.ssh` and the like (`DEVICES_SHARE_CLOSED_NAMES`). Scripts, pictures, sounds and
    models are not judged by their name.
 4. **Content.** The whole file is looked through for known forms of keys and tokens (`DEVICES_SHARE_SIGN_IN_FORMS`), but not place and model
