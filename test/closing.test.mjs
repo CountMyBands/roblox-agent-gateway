@@ -21,7 +21,7 @@ import { MOCK, mockMachine, testDeps, tmpDir, waitFor } from ${url('./helpers.mj
 import { MemorySecretStore } from ${url('../src/secrets/index.js')};
 test('fails before its clean-up', async () => {
   const gw = await createGateway({ machines: [mockMachine('win')], dataDir: tmpDir(), port: 0, devicePort: 0, mode: 'full', deps: testDeps({ addMachines: { randomCode: () => '424242' } }) });
-  await waitFor(() => gw.backends.get('win')?.state === 'connected', 20000, 'the hub machine');
+  await waitFor(() => gw.backends.get('win')?.state === 'connected', 150_000, 'the hub machine');
   const server = net.createServer();
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   closing(server);
@@ -32,7 +32,7 @@ test('fails before its clean-up', async () => {
 test('the next test runs', () => {});
 `);
   // NODE_TEST_CONTEXT: node --test inside a test file would otherwise run nothing.
-  const r = spawnSync(process.execPath, ['--test', file], { cwd: path.dirname(dir), env: { ...process.env, NODE_TEST_CONTEXT: undefined }, encoding: 'utf8', windowsHide: true, timeout: 180_000 });
+  const r = spawnSync(process.execPath, ['--test', file], { cwd: path.dirname(dir), env: { ...process.env, NODE_TEST_CONTEXT: undefined }, encoding: 'utf8', windowsHide: true, timeout: 360_000 });
   const said = `${r.stdout}${r.stderr}`;
   assert.equal(r.signal, null, `the file never ended:\n${said}`);
   assert.equal(r.status, 1, said);

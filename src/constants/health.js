@@ -225,6 +225,10 @@ export const HEALTH_IGNORE_TIMEOUT_WHILE_BUSY = true;
  * Strikes before a Studio is quarantined.
  *
  * Why: After this many timeouts in a row, calls to that Studio fail at once instead of each waiting out the timeout.
+ *   At least one of them must be a call somebody made: the gateway's own place reads and re-checks give up after
+ *   health.probeTimeoutMs, and Studio answers nothing for longer than that while it loads a big place on a slow PC.
+ *   2027-01-01: 16 test copies still loading were quarantined by those reads alone, and the first real call to each
+ *   (its code sync) was refused without being sent, so the copy was closed.
  * v2: lib/target-health.js:19-21, 64, 148-153; server.js:2122-2123, 2175-2185 (synthetic get_studio_state answer)
  * Learned from: 72de798
  * Applies to: list_roblox_studios, get_studio_state
@@ -365,7 +369,7 @@ export const HEALTH_PLACES_MAX_AGE_FOR_UPLOADS_MS = 600_000;
 export const HEALTH_PLACES_FIRST_LIST_WAIT_MS = 9000;
 
 /**
- * Don't probe busy or quarantined Studios.
+ * Don't probe busy Studios or ones that aren't answering.
  *
  * Why: Background reads never pile onto a Studio that is already working or not answering.
  * v2: server.js:1829-1831, 2004

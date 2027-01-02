@@ -8,7 +8,7 @@ Watches two things on every connected, enabled machine, from Roblox Studio's own
 | `logReader.js` | The one Studio-log reader: one timer, one read of each machine per round, handed to both watches |
 | `watch.js` | `SignInWatch`: is Studio signed in there? Launches into a signed-out machine are refused (`problemNow`), the app raises "Sign in needed"; states persist in `<data>/sign-in.json` |
 | `scan.js` | Parses the place host's sign-in scan (`LOG` / `PLACE` / matching lines) and picks the newest event |
-| `studioMcp.js` | `StudioMcpWatch`: Studio's "Studio as MCP server" switch for the signed-in account; turned on on playtest machines (`SIGN_IN_STUDIO_MCP_TURN_ON`), a red alert elsewhere (`SIGN_IN_STUDIO_MCP_OFF`), the Devices Turn on button (`turnOnByHand`); the last account per machine in `<data>/studio-mcp.json` |
+| `studioMcp.js` | `StudioMcpWatch`: Studio's "Studio as MCP server" switch for the signed-in account; turned on on playtest machines (`SIGN_IN_STUDIO_MCP_TURN_ON`), left alone while a Studio is on that machine's Studio MCP list, asked before every write (`SIGN_IN_STUDIO_MCP_WORKING_WINS`; the tool list proves nothing); a red alert where it stays off or can't be read (`SIGN_IN_STUDIO_MCP_OFF`), which also names the cause on a machine out of the playtest pool (`causeOf`); the Devices Turn on button (`turnOnByHand`); the last account per machine in `<data>/studio-mcp.json` |
 
 ## One reader, one timer
 
@@ -29,6 +29,6 @@ The sign-in scan and the account read stay two host calls: they are separate scr
 
 A check outside a round reads a fresh `StudioLogs` of its own: before a launch (`watch.problemNow`), Devices' Recheck (`watch.check`), a failed test copy (`studioMcp.check`), the alert's recheck (`SIGN_IN_STUDIO_MCP_ALERT_RECHECK_MS`) and the Turn on button. Each watch still answers a check younger than `SIGN_IN_REUSE_MS` from what it knows and shares a check already running for that machine.
 
-Decisions and Activity entries are each watch's own and unchanged: sign-in's `sign-in` events on a change of state, the MCP switch's account change (`SIGN_IN_ACCOUNT_CHANGED`), `SIGN_IN_STUDIO_MCP_TURN_ON`, `SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND` and `SIGN_IN_STUDIO_MCP_OFF` decisions.
+Decisions and Activity entries are each watch's own and unchanged: sign-in's `sign-in` events on a change of state, the MCP switch's account change (`SIGN_IN_ACCOUNT_CHANGED`), `SIGN_IN_STUDIO_MCP_TURN_ON`, `SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND` and `SIGN_IN_STUDIO_MCP_OFF` decisions. All of them are also kept in `<data>/logs/studio-link.jsonl` (`src/machines/linkLog.js`).
 
 v2: `lib/studio-signin.js`; `server.js:803-815, 2938-2942`.

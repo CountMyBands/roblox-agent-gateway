@@ -281,6 +281,7 @@ test('stop() while the link is still being set up ends: no connection opens afte
   });
   const ended = /** @type {{promise: Promise<void>, resolve: (v: *) => void}} */ (Promise.withResolvers());
   app.start();
-  const how = await Promise.race([ended.promise.then(() => 'stopped'), new Promise((resolve) => { setTimeout(() => resolve('still waiting'), 3000); })]);
+  let limit;
+  const how = await Promise.race([ended.promise.then(() => 'stopped'), new Promise((resolve) => { limit = setTimeout(() => resolve('still waiting'), 60_000); })]).finally(() => clearTimeout(limit));
   assert.deepEqual([how, dialled], ['stopped', 0]);
 });

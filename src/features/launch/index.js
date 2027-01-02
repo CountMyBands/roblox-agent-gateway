@@ -43,10 +43,12 @@ import { STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAU
  * @property {typeof fetch} [fetch]
  * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]
  * @property {(fullId: string) => {state: string, label?: string}|null} [playtestHolder]  the playtests feature
+ * @property {<T>(fullId: string, work: () => Promise<T>) => Promise<T>} [fromRun]  the scripted feature: work on a copy once its run_playtest run has let go of it
+ * @property {(fullId: string) => Promise<{ok: boolean, error?: string}>} [stopPlay]  the playtests feature: stops Play there and waits for Edit mode
  * @property {(machine: string, since: number, pid: number) => Promise<string|null>} [startPageOf]  the studios feature: that Studio process's window, first listed after `since`, when it sits on the Start Page
  * @property {(machine: string, pid: number) => Promise<string|null>} [startPageWindowOf]  the studios feature: that Studio process's window when it sits on its Start Page
  * @property {(fullId: string) => boolean} [stillOpen]  the studios feature: that window is still open, as far as its machine's list says
- * @property {(machine: string) => string|null} [mcpProblem]  the MCP-setting watch's sentence while Studio's MCP server is off there
+ * @property {(machine: string) => string|null} [mcpCause]  why copies there can't connect, when Studio's MCP switch is the reason (signIn.studioMcp.causeOf)
  * @property {(record: import('./launcher.js').LaunchRecord) => void} [onLaunchSettled]  every launch that settled (copies-not-connecting alert, MCP-setting check)
  * @property {(fullId: string) => string|null} [windowName]  the studios feature's place name for a window (the window buttons' answers)
  * @property {(fullId: string) => {placeId?: number|null, universeId?: number|null}|null} [placeInfo]  the studios feature's place for a window (Publish)
@@ -109,7 +111,7 @@ export function createFeature(ctx) {
   const copyStreaks = createCopyStreaks({
     activity, now,
     label: (machine) => router.enabled?.().find((/** @type {*} */ b) => b.id === machine)?.label || machine,
-    mcpProblem: (machine) => deps.mcpProblem?.(machine) ?? null,
+    mcpCause: (machine) => deps.mcpCause?.(machine) ?? null,
     onRaised: (machine) => deps.onCopiesNotConnecting?.(machine),
   });
   const launcher = createLauncher({
@@ -145,7 +147,8 @@ export function createFeature(ctx) {
   }) : null;
   const userActions = createUserActions({
     activity, studios, launcher, closer, restarter, testCopies: () => testCopies, windowName: deps.windowName, now, sleep,
-    placeInfo: deps.placeInfo, findUniverse, publisher, playtestHolder: deps.playtestHolder, processPlaceOf: deps.processPlaceOf,
+    placeInfo: deps.placeInfo, findUniverse, publisher, processPlaceOf: deps.processPlaceOf,
+    fromRun: deps.fromRun, stopPlay: deps.stopPlay,
     syncsOf: (id) => deps.rojoSyncsOf?.(id) ?? [],
     carryOnReopen: ({ fromId, machine, place, held, targetStudioId }) => {
       if (targetStudioId) carry(fromId, targetStudioId, held);

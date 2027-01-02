@@ -10,7 +10,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import WebSocket from 'ws';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createDeviceLink, defaultAgentAddress } from '../src/machines/deviceLink.js';
 import { resolveAgentMcpPort } from '../src/devices/agentMcp.js';
@@ -23,7 +22,7 @@ import {
   DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_HUB_ONLY_SETTINGS, DEVICES_OWN_MACHINE_SETTINGS,
 } from '../src/constants/devices.js';
 import { closing, createGateway, startDevice } from './closing.mjs';
-import { MOCK, mockMachine, testDeps, patientFetch, tmpDir, waitFor } from './helpers.mjs';
+import { MOCK, mcpClient, mockMachine, testDeps, patientFetch, tmpDir, waitFor } from './helpers.mjs';
 
 const CODE = '424242';
 // No infoTimeoutMs: the hub's system-info request keeps its default (DEVICES_INFO_TIMEOUT_MS); the tests wait for its
@@ -128,7 +127,7 @@ async function device(name = 'imac', { timing = {} } = {}) {
 
 /** An agent on the device: an MCP client of its own endpoint, with no token. @param {string} url @param {string} [name] */
 async function agentOn(url, name = 'claude-code') {
-  const client = new Client({ name, version: '2.1.0' });
+  const client = mcpClient({ name, version: '2.1.0' });
   await client.connect(new StreamableHTTPClientTransport(new URL(url)));
   return client;
 }

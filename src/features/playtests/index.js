@@ -6,7 +6,7 @@
 // v2: lib/playtest-queue.js; server.js playtestCandidates() 2391-2405,
 // callUnified() play parts, toolConsoleCompact(), tools() 2576-2585.
 import { NotConnected, errorText, isTimeout } from '../../machines/backend.js';
-import { fill, textResult } from '../../core/text.js';
+import { fill, textOf, textResult } from '../../core/text.js';
 import { realClock } from '../studios/health.js';
 import { createPlaytestQueue } from './queue.js';
 import { createPlay } from './play.js';
@@ -205,6 +205,16 @@ export function createFeature(ctx) {
       grantOwn: (fullId, label, owner) => queue.grantOwn(fullId, label, owner),
       /** An agent's call named this Studio (testCopies.idleCloseMinutes ends a turn unused that long). @param {string} fullId */
       touch: (fullId) => queue.touch(fullId),
+      /**
+       * Stops Play in a window for the user's own Save or Publish (launch/userActions.js), as start_stop_play does: a
+       * recording is ended first, and the turn held there ends with it. ok once the window is back in Edit mode.
+       * @param {string} fullId @returns {Promise<{ok: boolean, error?: string}>}
+       */
+      async stopPlay(fullId) {
+        const r = await startStopPlay.handler({ target_studio_id: fullId, is_start: false });
+        const state = await studios.studioState(fullId).catch(() => null);
+        return state?.mode === 'Edit' ? { ok: true } : { ok: false, error: r.isError ? textOf(r) : 'Studio is still in Play mode' };
+      },
       /** Call after any rule change: tickets on Studios that lost agent Play end now. */
       rulesChanged: () => queue.refusePlayDisabled(),
       /** Before a restart: every long-poll answers now. */

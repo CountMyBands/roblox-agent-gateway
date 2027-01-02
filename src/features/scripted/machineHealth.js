@@ -28,7 +28,7 @@ const clockTime = (/** @type {number} */ ms) => `${new Date(ms).toISOString().sl
  * @typedef {import('../../core/activity.js').Activity} Activity
  * @typedef {'copy'|'session'} Kind  what a machine was asked to bring up: a test copy, or a multi-client test's server and players
  * @typedef {{ok: true}|{ok: false, why: string}|{notNow: string, started?: boolean}} Trial  notNow: none ran (the machine is away or full, an update waits), which says nothing about the machine; started: a Studio was started for it all the same
- * @typedef {{kind: Kind, why: string, since: number, failedTrials: number, gapMs: number, nextTrialAt: number, checking?: boolean, pending?: string}} Out
+ * @typedef {{kind: Kind, why: string, times?: number, since: number, failedTrials: number, gapMs: number, nextTrialAt: number, checking?: boolean, pending?: string}} Out
  *   a machine out of the pool, as kept on disk. kind: what it failed to bring up, so what every trial asks of it; pending:
  *   why its check's trial could not start at the last try. checking: not out, but held until its first trial says whether it or the
  *   game failed (never kept on disk: after a restart it is in, with nothing counted)
@@ -38,10 +38,10 @@ const clockTime = (/** @type {number} */ ms) => `${new Date(ms).toISOString().sl
 
 /**
  * @param {{rules: Registry, activity: Activity, dataDir?: string, now?: () => number, sleep?: (ms: number, signal?: AbortSignal) => Promise<void>,
- *   label?: (machine: string) => string, known?: (machine: string) => boolean, waited?: () => boolean, trial: (machine: string, kind: Kind) => Promise<Trial>, changed?: () => void}} o
- *   known: the machine is still on the list; waited: runs wait for a machine; changed: a machine left the pool or came back
+ *   label?: (machine: string) => string, known?: (machine: string) => boolean, waited?: () => boolean, copyCause?: (machine: string) => string|null, trial: (machine: string, kind: Kind) => Promise<Trial>, changed?: () => void}} o
+ *   known: the machine is still on the list; waited: runs wait for a machine; copyCause: why copies there can't connect, once it is known; changed: a machine left the pool or came back
  */
-export function createMachineHealth({ rules, activity, dataDir, now = Date.now, sleep = realSleep, label = (m) => m, known = () => true, waited = () => false, trial, changed = () => {} }) {
+export function createMachineHealth({ rules, activity, dataDir, now = Date.now, sleep = realSleep, label = (m) => m, known = () => true, waited = () => false, copyCause = () => null, trial, changed = () => {} }) {
   /** @type {Map<string, Out>} */
   const out = new Map();
   /** @type {Map<string, Record<Kind, number>>} failures in a row */
@@ -61,6 +61,12 @@ export function createMachineHealth({ rules, activity, dataDir, now = Date.now, 
   let kept = false;
   const file = dataDir ? path.join(dataDir, FILE) : null;
   const on = (/** @type {string} */ machine) => rules.get(RULE, { machine }) !== false;
+
+  /** Why a machine is out or checked: the known cause once there is one, else what its failures looked like. @param {string} machine @param {Out} e */
+  function whyOut(machine, e) {
+    const cause = e.kind === 'copy' && e.times ? copyCause(machine) : null;
+    return cause ? fill(PLAYTESTS_MACHINE_OUT_WHY_TEXT.copy, { times: e.times, why: cause }) : e.why;
+  }
 
   function save() {
     if (!file || stopped || kept) return;
@@ -115,7 +121,7 @@ export function createMachineHealth({ rules, activity, dataDir, now = Date.now, 
         Object.assign(entry, { since: now(), failedTrials: 1, nextTrialAt: now() + entry.gapMs });
         save();
         activity.decide({
-          rule: RULE, action: 'hold', machine, summary: `Took ${label(machine)} out of the playtest pool: ${entry.why}, and an empty place failed there too (${r.why}); its next trial is at ${clockTime(entry.nextTrialAt)}`,
+          rule: RULE, action: 'hold', machine, summary: `Took ${label(machine)} out of the playtest pool: ${whyOut(machine, entry)}, and an empty place failed there too (${r.why}); its next trial is at ${clockTime(entry.nextTrialAt)}`,
           detail: { kind, failedTrials: 1 },
         });
         tell(machine, 'failed');
@@ -136,10 +142,11 @@ export function createMachineHealth({ rules, activity, dataDir, now = Date.now, 
         continue;
       }
       entry.failedTrials += 1;
+      const cause = entry.kind === 'copy' ? copyCause(machine) : null;
       entry.gapMs = Math.min(entry.gapMs * PLAYTESTS_MACHINE_TRIAL_GAP_GROWTH, waited() ? PLAYTESTS_MACHINE_TRIAL_WAITED_MAX_GAP_MS : PLAYTESTS_MACHINE_TRIAL_MAX_GAP_MS);
       entry.nextTrialAt = now() + entry.gapMs;
       save();
-      activity.decide({ rule: RULE, action: 'hold', machine, summary: `${label(machine)} stays out of the playtest pool: its trial failed (${r.why}); the next is at ${clockTime(entry.nextTrialAt)}`, detail: { failedTrials: entry.failedTrials } });
+      activity.decide({ rule: RULE, action: 'hold', machine, summary: `${label(machine)} stays out of the playtest pool: its trial failed (${r.why})${cause ? `; known cause: ${cause}` : ''}; the next is at ${clockTime(entry.nextTrialAt)}`, detail: { failedTrials: entry.failedTrials } });
     }
   }
 
@@ -160,7 +167,7 @@ export function createMachineHealth({ rules, activity, dataDir, now = Date.now, 
     counts[kind] = 0;
     /** @type {Out} */
     const entry = {
-      kind, why: fill(PLAYTESTS_MACHINE_OUT_WHY_TEXT[kind], { times, why }), since: now(),
+      kind, times, why: fill(PLAYTESTS_MACHINE_OUT_WHY_TEXT[kind], { times, why }), since: now(),
       failedTrials: 0, gapMs: PLAYTESTS_MACHINE_TRIAL_FIRST_GAP_MS, nextTrialAt: now(), checking: true,
     };
     out.set(machine, entry);
@@ -200,7 +207,7 @@ export function createMachineHealth({ rules, activity, dataDir, now = Date.now, 
       if (!e) return null;
       const trialRunning = trying.has(machine);
       return {
-        why: e.why, since: new Date(e.since).toISOString(), failedTrials: e.failedTrials, nextTrialAt: new Date(e.nextTrialAt).toISOString(), trialRunning, checking: Boolean(e.checking),
+        why: whyOut(machine, e), since: new Date(e.since).toISOString(), failedTrials: e.failedTrials, nextTrialAt: new Date(e.nextTrialAt).toISOString(), trialRunning, checking: Boolean(e.checking),
         when: trialRunning ? 'its trial runs now' : e.checking ? (e.pending ? `its trial is pending: ${e.pending}` : 'its trial starts now') : `its next trial is at ${clockTime(e.nextTrialAt)}`,
       };
     },
@@ -230,7 +237,7 @@ export function createMachineHealth({ rules, activity, dataDir, now = Date.now, 
       for (const [machine, e] of Object.entries(data?.machines ?? {})) {
         if (!on(machine) || out.has(machine) || ![e.since, e.gapMs, e.nextTrialAt].every(Number.isFinite)) continue;
         /** @type {Out} */
-        const entry = { kind: e.kind === 'session' ? 'session' : 'copy', why: String(e.why ?? ''), since: e.since, failedTrials: Number(e.failedTrials) || 0, gapMs: e.gapMs, nextTrialAt: e.nextTrialAt };
+        const entry = { kind: e.kind === 'session' ? 'session' : 'copy', why: String(e.why ?? ''), ...(Number(e.times) > 0 ? { times: Number(e.times) } : {}), since: e.since, failedTrials: Number(e.failedTrials) || 0, gapMs: e.gapMs, nextTrialAt: e.nextTrialAt };
         out.set(machine, entry);
         void watch(machine, entry);
       }

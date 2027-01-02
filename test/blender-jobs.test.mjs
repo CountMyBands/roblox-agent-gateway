@@ -75,6 +75,7 @@ test('an overloaded machine is picked last, and an agent that named it hears who
     const { deviceLoad } = x.gw.features;
     await deviceLoad.readAll();
     assert.ok(deviceLoad.loadOf('win')?.overloaded, 'win is overloaded');
+    assert.equal(deviceLoad.loadOf('laptop')?.overloaded, null, 'laptop is not');
     const picked = await x.call('run_blender', { script: 'x' });
     assert.equal(picked.machine, 'laptop', picked.text);
     assert.equal(picked.advice, undefined);

@@ -330,7 +330,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const playtests = createPlaytests({ ...ctx, deps: { studios: S, forward: (n, a) => router.forward(n, a), ...fd.playtests } });
 
   // 4. Sign-in watch, then 5. open_place / close_studio.
-  const signIn = createSignIn({ ...ctx, deps: { placeHost, ...(deps.fetch ? { fetch: deps.fetch } : {}), ...fd.signIn } });
+  const signIn = createSignIn({ ...ctx, deps: { placeHost, studios: S, ...(deps.fetch ? { fetch: deps.fetch } : {}), ...fd.signIn } });
   launch = createLaunch({
     ...ctx,
     deps: {
@@ -371,6 +371,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
         return accounts.keyFor(account, 'publish');
       },
       playtestHolder: (fullId) => playtests.playtests.holderOf(fullId),
+      // The user's own window buttons work during a playtest: what each needs ended first (launch/userActions.js).
+      fromRun: (fullId, work) => scripted.takeCopy(fullId, work),
+      stopPlay: (fullId) => playtests.playtests.stopPlay(fullId),
       // The Restart button carries a window's Rojo syncs to the reopened window (ROJO_CONNECT_CARRY_ON_RESTART); the Rojo feature starts below.
       rojoSyncsOf: (fullId) => rojo.syncsHeld(fullId),
       carrySyncs: (fromId, toId, held) => rojo.carrySyncs(fromId, toId, held),
@@ -383,7 +386,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
         scripted.machineHealth.launchSettled(record);
         if (record.testCopy && (record.outcome === 'failed' || record.outcome === 'open_without_mcp') && !record.signedOut) void signIn.studioMcp.check(record.machine, { maxAgeMs: 0 });
       },
-      mcpProblem: (machine) => signIn.studioMcp.problem(machine),
+      mcpCause: (machine) => signIn.studioMcp.causeOf(machine),
       // STUDIO_LAUNCH_RECORD_LIMIT: the launch of a window still open is never dropped.
       stillOpen: (fullId) => S.stillOpen(fullId),
       ...fd.launch,
@@ -481,7 +484,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       codeAt: (/** @type {string} */ projectId, /** @type {{ref: string, linkedRefs: Record<string, string>}} */ at) => scripted.codeAt(projectId, at),
       // The checkout of a project on a paired PC, as its app reads it there.
       gitThere: (/** @type {{host?: string|null, projectPath?: string}} */ project) => scripted.gitThere(project),
-      unresponsive: () => S.healthSummary().filter((h) => h.quarantined).map((h) => ({ targetStudioId: h.targetStudioId, since: h.since, quarantined: true })),
+      unresponsive: () => S.stuckStudios(),
       ...fd.testCopies,
     },
   });
@@ -561,6 +564,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       quietWindow: (m, task, label, o) => L.launcher.quietWindow(m, task, label, o),
       // Named in a run's asset warning: "Assets aren't loading on <machine> (Studio signed in as <account>)".
       studioAccount: (m) => signIn.studioMcp.summaryOf(m)?.account ?? null,
+      mcpCause: (m) => signIn.studioMcp.causeOf(m),
       // A run's frozen code, served to its copies by its own Rojo server.
       exports: rojo.exports,
       // Code on a paired PC, frozen by its app.

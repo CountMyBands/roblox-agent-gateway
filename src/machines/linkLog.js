@@ -2,7 +2,8 @@
 // The Studio link log (DATA_LOGS_STUDIO_LINK_FILE): what happened to each machine's Studio MCP server, kept on the hub
 // across restarts, so a freeze can be explained afterwards. It has two kinds of line:
 //   - the Activity lines about it (isLinkEntry): connected, down, restarted and why, how many tools, what the server wrote,
-//     machines taken out of the playtests and put back;
+//     machines taken out of the playtests and put back, and Studio's MCP switch there: the account signed in, turned on,
+//     off and why, could not be read;
 //   - a snapshot of the machine (kind 'snapshot', linkSnapshot.js) when its server crashed, before each restart of its
 //     link, and when its test copies stop connecting, with its processor and memory over the last minutes.
 // Passive: the gateway never reads it back, and nothing here ever fails a caller.
@@ -14,8 +15,8 @@ import { HEALTH_SNAPSHOT_TIMEOUT_MS, HEALTH_SNAPSHOT_WAIT_MS } from '../constant
 /** The device-link method an app answers with its snapshot (one from before this has none). */
 export const SNAPSHOT_METHOD = 'studioMcp.snapshot';
 
-const EVENTS = new Set(['machine', 'stderr', 'health']);
-const DECISIONS = ['health.', 'machines.', 'testCopies.TEST_COPIES_NOT_CONNECTING_AFTER', 'playtests.takeOutFailingMachines'];
+const EVENTS = new Set(['machine', 'stderr', 'health', 'sign-in']);
+const DECISIONS = ['health.', 'machines.', 'testCopies.TEST_COPIES_NOT_CONNECTING_AFTER', 'playtests.takeOutFailingMachines', 'signIn.SIGN_IN_STUDIO_MCP_'];
 
 /** Whether an Activity entry is about a machine's Studio MCP server. @param {Record<string, *>} entry */
 export function isLinkEntry(entry) {

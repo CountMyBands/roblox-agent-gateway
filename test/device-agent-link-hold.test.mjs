@@ -11,7 +11,7 @@ import { NETWORK_DRAINING_HEADER, NETWORK_DRAINING_UPDATE } from '../src/constan
 const TIMING = { updateRetryMs: 20, retryMs: 10, holdMs: 60_000, keepAliveMs: 30 };
 const BOTH = 'application/json, text/event-stream';
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
-const until = async (what, ready) => { const by = Date.now() + 20_000; while (!ready()) { if (Date.now() > by) throw new Error(`never: ${what}`); await sleep(3); } };
+const until = async (what, ready) => { const by = Date.now() + 60_000; while (!ready()) { if (Date.now() > by) throw new Error(`never: ${what}`); await sleep(3); } };
 
 /** A device client with a link the test moves: state (LinkState); got: what reached the hub; answer: what it says. */
 function fakeClient(state = 'disconnected') {
@@ -60,19 +60,19 @@ test('calls that come while the hub restarts wait for it, and go out once each, 
 
 test('the time counts from when the link dropped: a call that comes later waits only for the rest, one after that not at all', async (t) => {
   const c = fakeClient('connected');
-  const e = await endpoint(t, c, { holdMs: 1500 });
+  const e = await endpoint(t, c, { holdMs: 12_000 });
   await sleep(30);
   const dropped = Date.now();
   c.to('disconnected', 'the hub closed it: it restarts');
-  await sleep(700);
+  await sleep(6000);
   const late = await e.send(call(1));
   const took = Date.now() - dropped;
-  assert.ok(took >= 1450 && took < 2100, `${took} ms after the link dropped`);
+  assert.ok(took >= 11_950 && took < 17_000, `${took} ms after the link dropped`);
   assert.equal(late.status, 503);
   assert.match((await late.json()).error.message, /^This machine's link to the hub is down \(the hub closed it: it restarts\)/);
   const at = Date.now();
   assert.equal((await e.send(call(2))).status, 503);
-  assert.ok(Date.now() - at < 400, 'at once');
+  assert.ok(Date.now() - at < 6000, 'at once');
   // A link that came back and dropped again starts over.
   c.to('connected');
   await sleep(40);

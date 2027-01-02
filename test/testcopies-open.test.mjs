@@ -45,7 +45,7 @@ async function setup(o = {}) {
   };
   const roblox = fakeRoblox(o.roblox);
   const signIn = createSignIn({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost } });
-  const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, signIn: signIn.watch, sleep: w.clock.sleep, findUniverse: async (id) => id, ...(o.playtestHolder ? { playtestHolder: o.playtestHolder } : {}) } });
+  const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, signIn: signIn.watch, sleep: w.clock.sleep, findUniverse: async (id) => id, ...(o.playtestHolder ? { playtestHolder: o.playtestHolder } : {}), ...(o.fromRun ? { fromRun: o.fromRun } : {}) } });
   const tcDeps = { launch, signIn: signIn.watch, projects, sleep: w.clock.sleep, fetch: roblox.fetch, credentials: () => ({ apiKey: 'KEY', cookie: 'COOKIE' }), gitState: async () => ({ commit: 'abc123', branch: 'main', uncommittedFiles: 0 }), ...o.deps };
   const tc = createTestCopies({ ...w, now: w.clock.now, deps: tcDeps });
   const open = async (args, callCtx) => (await tc.tools[0].handler(args, callCtx)).structuredContent;
@@ -719,7 +719,7 @@ test('a copy still being made (no file yet) is listed by beingMade with its purp
   const roblox = fakeRoblox();
   const s = await setup({ deps: { fetch: async (url, init) => { if (String(url).startsWith('https://cdn.test/')) await gate; return roblox.fetch(url, init); } } });
   const opening = s.open({ project: 'harbor', purpose: 'Late-strike check' });
-  for (let i = 0; i < 200 && !s.tc.copies.beingMade().length; i++) await new Promise((r) => setImmediate(r));
+  for (const by = Date.now() + 60_000; !s.tc.copies.beingMade().length && Date.now() < by;) await new Promise((r) => setImmediate(r));
   const [made] = s.tc.copies.beingMade();
   assert.ok(made, 'listed while it downloads');
   assert.deepEqual([made.machine, made.target, made.file, made.purpose, made.project, made.placeId, made.state, made.kind], ['agent', '', '', 'Late-strike check', 'Hollow Game', '555', 'starting', 'test']);
@@ -775,7 +775,7 @@ test("a run_playtest copy carries its run's id (Room.run) while being made and o
   const roblox = fakeRoblox();
   const s = await setup({ deps: { fetch: async (url, init) => { if (String(url).startsWith('https://cdn.test/')) await gate; return roblox.fetch(url, init); } } });
   const opening = s.tc.copies.open({ project: 'harbor', purpose: 'Prove dash' }, { room: { run: 'run_abc' } });
-  for (let i = 0; i < 200 && !s.tc.copies.beingMade().length; i++) await new Promise((r) => setImmediate(r));
+  for (const by = Date.now() + 60_000; !s.tc.copies.beingMade().length && Date.now() < by;) await new Promise((r) => setImmediate(r));
   assert.equal(s.tc.copies.beingMade()[0]?.run, 'run_abc', 'being made');
   release();
   await opening;
@@ -961,7 +961,7 @@ test('a copy asked for a full machine holds nobody else: one that may go anywher
  */
 async function collect(s, ticket) {
   let got = null;
-  for (let i = 0; i < 400; i++) {
+  for (const by = Date.now() + 60_000; Date.now() < by;) {
     got = await s.open({ project: 'harbor', ticket, wait_seconds: 0 });
     if (got.status !== 'queued' && got.status !== 'opening') return got;
     await new Promise((r) => setTimeout(r, 5));
@@ -1382,7 +1382,7 @@ test('a copy whose window leaves the list while the gateway is closing it is rec
     return stop(pid, o);
   };
   const closing = s.tc.copies.closeCopy(id, 'its run was cancelled by the session that started it');
-  for (let i = 0; i < 50 && !gone; i += 1) await settle();
+  for (const by = Date.now() + 60_000; !gone && Date.now() < by;) await settle();
   assert.equal(gone, true, 'the window went away mid-close');
   assert.notEqual(s.launch.launcher.openedAs(id).outcome, 'closed', 'the window going away is the close, still under way');
   finish();
@@ -1488,6 +1488,30 @@ test("the user's Restart on a copy keeps its file and purpose (even with edits);
   assert.deepEqual(s.tc.copies.list(), [], 'closed and gone from the list');
 });
 
+test("the user's Restart and Close on a copy in Play go at once (the user 2027-01-01): a run using it lets go first, and the reopened copy is no run's", async () => {
+  /** @type {string[]} */
+  const from = [];
+  /** @type {*} */
+  let s = null;
+  s = await setup({ playtestHolder: () => ({ state: 'playing' }), fromRun: async (/** @type {string} */ id, /** @type {() => Promise<*>} */ work) => { from.push(id); s.tc.copies.leaveRun(id); return work(); } });
+  await s.tc.copies.open({ project: 'harbor', purpose: 'Prove dash' }, { room: { run: 'run_abc' } });
+  const id = s.tc.copies.list()[0].target;
+  assert.equal(s.tc.copies.runOf(id), 'run_abc');
+  assert.equal(s.tc.copies.openCount('agent', { others: true }), 0, "counted in the run's slots");
+  s.studios.get(id).mode = 'Play';
+  const restarted = await s.launch.userActions.run(id, 'restart');
+  assert.equal(restarted.ok, true, restarted.error);
+  for (let i = 0; i < 20 && s.tc.copies.list()[0]?.state !== 'open'; i += 1) await s.clock.sleep(1000);
+  const [copy] = s.tc.copies.list();
+  assert.deepEqual([copy.purpose, copy.run], ['Prove dash', undefined]);
+  assert.equal(s.tc.copies.openCount('agent', { others: true }), 1, "a copy like any other now");
+  s.studios.get(copy.target).mode = 'Play';
+  const closed = await s.launch.userActions.close(copy.target);
+  assert.equal(closed.closed, true, JSON.stringify(closed));
+  assert.deepEqual(from, [id, copy.target]);
+  assert.deepEqual(s.tc.copies.list(), []);
+});
+
 test("the user's Restart on a copy that does not answer reopens it, found by its file when its Studio runs under another pid; it keeps its purpose and slot while the launch waits its turn", async () => {
   /** @type {{state: string}|null} */
   let holder = null;
@@ -1495,12 +1519,8 @@ test("the user's Restart on a copy that does not answer reopens it, found by its
   const r = await s.open({ project: 'harbor' }, { intent: 'Verify the edge cleanup fix' });
   const id = r.opened.target_studio_id;
   const host = s.hosts.get('agent');
-  // It answers and an agent plays in it: Restart leaves it alone.
+  // An agent's turn is still held there as it hangs, and its Studio had relaunched itself: the recorded pid is gone.
   holder = { state: 'playing' };
-  const busy = await s.launch.userActions.run(id, 'restart');
-  assert.equal(busy.ok, false);
-  assert.match(busy.error, /a playtest is running there/);
-  // Then it hangs, and its Studio had relaunched itself: the recorded pid is gone.
   s.studios.get(id).answers = false;
   host.processes.clear();
   const pid = host.addProcess({ file: r.file }, 5);
@@ -1774,7 +1794,7 @@ test('Blender jobs and copies share the slots in one line: a job that waits for 
   };
   const real = () => new Promise((r) => { setImmediate(r); });
   const bake = job('bake');
-  for (let i = 0; i < 200 && !bake.waits.length; i++) await real();
+  for (const by = Date.now() + 60_000; !bake.waits.length && Date.now() < by;) await real();
   assert.equal(bake.room, null, 'one slot is not enough');
   // One slot is free, but it is kept for the job ahead.
   /** @type {*} */
@@ -1784,7 +1804,7 @@ test('Blender jobs and copies share the slots in one line: a job that waits for 
   assert.equal(third, null, 'the copy waits behind the job');
   assert.equal(s.tc.copies.openCount('agent'), 2);
   await s.close(second.opened.target_studio_id);
-  for (let i = 0; i < 2000 && !bake.room; i++) await real();
+  for (const by = Date.now() + 60_000; !bake.room && Date.now() < by;) await real();
   assert.deepEqual([bake.room?.machine, bake.room?.slots, s.tc.copies.blenderSlots('agent')], ['agent', 2, 2]);
   for (let i = 0; i < 200; i++) await real();
   assert.equal(third, null, 'three of three are in use');

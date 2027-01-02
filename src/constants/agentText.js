@@ -566,7 +566,7 @@ export const AGENT_TEXT_NOTES_TARGET_REPLACED = "'{target}' is no longer open on
  * Applies to: list_roblox_studios
  * Was the fixed rule agentText.notes.unresponsiveStudio.
  */
-export const AGENT_TEXT_NOTES_UNRESPONSIVE_STUDIO = 'Connected but not answering (loading, a modal dialog, or a busy main thread). Calls to it fail fast until it answers again; it rejoins by itself. Pick another Studio or ask the user to check this window.';
+export const AGENT_TEXT_NOTES_UNRESPONSIVE_STUDIO = 'Connected but not answering (loading, a modal dialog, or a busy main thread). Once a call to it has timed out too, more calls fail fast until it answers again; it rejoins by itself. Pick another Studio or ask the user to check this window.';
 
 /**
  * List note: Play off for agents.

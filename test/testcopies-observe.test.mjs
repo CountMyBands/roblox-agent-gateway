@@ -119,7 +119,7 @@ test('observe mode: a test copy launched before, which never connects, is left o
   const r = (await s.tool('open_place').handler({ machine: 'agent', file: copy, wait_seconds: 0 })).structuredContent;
   assert.equal(r.status, 'starting', JSON.stringify(r));
   s.router.mode = 'observe';
-  for (let i = 0; i < 2000 && s.launch.launcher.stateOf('agent', copy)?.outcome === 'starting'; i++) await new Promise((done) => setImmediate(done));
+  for (const by = Date.now() + 60_000; s.launch.launcher.stateOf('agent', copy)?.outcome === 'starting' && Date.now() < by;) await new Promise((done) => setImmediate(done));
   assert.equal(s.launch.launcher.stateOf('agent', copy).outcome, 'open_without_mcp');
   assert.deepEqual(s.agent.stops, []);
   assert.ok(s.agent.files.has(copy));

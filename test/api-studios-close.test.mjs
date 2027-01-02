@@ -47,6 +47,18 @@ test("a window the gateway didn't open asks for the dashboard's confirm first, a
   assert.equal(listed.studios.some((s) => s.target_studio_id === 'win:harbor'), false, 'agents are not handed it either');
 });
 
+test('a window in Play: an agent\'s close_studio is refused; the dashboard\'s confirmed Close ends the playtest with it (the user 2027-01-01)', async (t) => {
+  const { m, host, pid } = await gatewayWithUsersWindow(t);
+  const holderOf = m.gw.features.playtests.playtests.holderOf;
+  m.gw.features.playtests.playtests.holderOf = (id) => (id === 'win:harbor' ? { ticket: 'pt_1', state: 'playing', label: 'tester' } : holderOf(id));
+  const agent = JSON.parse(textOf(await m.call('close_studio', { target_studio_id: 'win:harbor', user_studio: true, discard_unsaved: true })));
+  assert.equal(agent.reason, 'playtest_running');
+  assert.equal(host.stops.length, 0);
+  const closed = await m.api('POST', '/studios/close', { target_studio_id: 'win:harbor', confirm: true });
+  assert.equal(closed.status, 200, JSON.stringify(closed.body));
+  assert.equal(closed.body.pid, pid);
+});
+
 test('a bad target is a 400, and a paired device may not close windows', async (t) => {
   const { m, host } = await gatewayWithUsersWindow(t);
   assert.equal((await m.api('POST', '/studios/close', { target_studio_id: 'nocolon' })).status, 400);
