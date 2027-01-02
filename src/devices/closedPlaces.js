@@ -104,6 +104,7 @@ export function createClosedPlaces({ list, dataDir, results = [], writing = fals
   /** Checkouts by folder: a run asks for thousands of files in a few. @type {Map<string, ReturnType<typeof checkoutOf>>} */
   const checkouts = new Map();
   const checkoutAt = (/** @type {string} */ dir) => { if (!checkouts.has(dir)) checkouts.set(dir, checkoutOf(dir)); return checkouts.get(dir) ?? null; };
+  const projects = () => (registered ??= foldersOf(list.projects).map((f) => ({ folder: f, common: checkoutAt(f)?.common ?? null })));
 
   /** The folder of programs' own data a path is in, null: none. @param {string} at */
   function dataFolderOf(at) {
@@ -127,11 +128,14 @@ export function createClosedPlaces({ list, dataDir, results = [], writing = fals
     // Only what lies deeper than that folder: a home folder, or .config itself, that somebody keeps in git opens nothing.
     const below = (/** @type {string} */ top) => within(folder, top) && fold(folder) !== fold(top) && within(top, at);
     if (temp.some(below)) return true;
-    registered ??= foldersOf(list.projects).map((f) => ({ folder: f, common: checkoutAt(f)?.common ?? null }));
-    if (registered.some((r) => r.common === null && below(r.folder))) return true;
+    if (projects().some((r) => r.common === null && below(r.folder))) return true;
     const isFolder = statOf(at)?.isDirectory() === true;
-    const mine = checkoutAt(isFolder ? at : path.dirname(at));
-    return mine !== null && below(mine.top) && registered.some((r) => r.common !== null && fold(r.common) === fold(mine.common));
+    // Every checkout around it, not only the nearest: a package inside a project may have a .git of its own.
+    for (let dir = isFolder ? at : path.dirname(at); within(folder, dir) && fold(dir) !== fold(folder); dir = path.dirname(dir)) {
+      const around = checkoutAt(dir);
+      if (around && below(around.top) && projects().some((r) => r.common !== null && fold(r.common) === fold(around.common))) return true;
+    }
+    return false;
   }
 
   return {
@@ -149,6 +153,10 @@ export function createClosedPlaces({ list, dataDir, results = [], writing = fals
       const folder = dataFolderOf(at);
       return folder !== null && !letThrough(at, folder) ? 'place' : null;
     },
+    /** The registered projects' folders that are checkouts of the same repository as a folder. @param {string} dir a real path @returns {string[]} */
+    registeredWith(dir) { const c = checkoutAt(dir)?.common; return c ? projects().filter((r) => r.common !== null && fold(r.common) === fold(c)).map((r) => r.folder) : []; },
+    /** A checkout that a registered project leads to: its repository's checkouts count as that project's. @param {string} dir a real path */
+    alsoRegistered(dir) { const c = checkoutAt(dir)?.common; if (c) projects().push({ folder: dir, common: c }); },
     /** @param {string} at a real path @param {string} [given] as it was written */
     check(at, given = at) { const why = this.why(at); if (why) throw closedError(why, given); },
   };

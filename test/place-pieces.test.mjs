@@ -72,11 +72,14 @@ test('take: an instance with all inside it, each value as it was, references and
   assert.ok(fs.readFileSync(file).equals(before), 'the place file is only read');
 });
 
-test('take: not a service, not the whole place, and a path that is not there says where it stops', async () => {
+test('refused, each with why: a service, the whole place, a path that is not there, a file that is not a place or is cut off', async () => {
   const file = placeFile();
   await assert.rejects(takeFromPlace(file, ['game.Workspace']), /is a service/);
   await assert.rejects(takeFromPlace(file, ['game']), /the whole place/);
   await assert.rejects(takeFromPlace(file, ['game.Workspace.House.Door']), /'game\.Workspace\.House' has no child 'Door'/);
+  const good = writePlace();
+  await assert.rejects(searchPlace(placeFile(Buffer.from('<roblox version="4"></roblox>'.padEnd(64))), { limit: 1 }), /not a binary Roblox place/);
+  await assert.rejects(searchPlace(placeFile(good.subarray(0, good.length - 60)), { limit: 1 }), /cut off/);
 });
 
 test('a chunk reads the same plain, as LZ4 and as zstd; big ones are read in pieces', async () => {
@@ -127,10 +130,4 @@ test('the start test of a packed build fails one whose zlib cannot unpack zstd',
   assert.match(await zstdProblem({ ...zlib, createZstdDecompress: undefined }), /has no createZstdDecompress/);
   assert.match(await zstdProblem({ ...zlib, zstdDecompressSync: () => Buffer.from('no') }), /something else/);
   assert.match(await zstdProblem({ ...zlib, createZstdDecompress: () => { throw new Error('broken'); } }), /broken/);
-});
-
-test('a file that is not a place, or is cut off, says so', async () => {
-  const good = writePlace();
-  await assert.rejects(searchPlace(placeFile(Buffer.from('<roblox version="4"></roblox>'.padEnd(64))), { limit: 1 }), /not a binary Roblox place/);
-  await assert.rejects(searchPlace(placeFile(good.subarray(0, good.length - 60)), { limit: 1 }), /cut off/);
 });

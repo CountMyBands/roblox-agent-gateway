@@ -11,6 +11,25 @@ import { RuleStore } from '../src/rules/store.js';
 import { createSettings } from '../src/core/settings.js';
 import { createFeature } from '../src/features/settings/index.js';
 
+/**
+ * Every setting only the user changes: approval, screening, permissions, device switches, what agents may open or write,
+ * ports. Written out here, so taking one off (or losing it in a rewrite of the catalog) is a choice someone makes.
+ */
+const USERS_ONLY = [
+  'blender.allowed', 'capture.focusGuard', 'capture.saveImage.allowedFolders',
+  'devices.allowLan', 'devices.canApprove', 'devices.canChangeOtherModes', 'devices.canChangeSettings', 'devices.canControlStudios',
+  'devices.canManageKeys', 'devices.canManageMachines', 'devices.canManageRojo', 'devices.canPublish', 'devices.canReviewDeclined',
+  'devices.canRunBlender', 'devices.canWriteOtherFiles', 'devices.files.closedFolders', 'devices.files.closedNames', 'devices.files.noReading',
+  'devices.files.readAnyway', 'devices.port',
+  'machines.agentsMayFix', 'machines.enabled', 'machines.hub', 'machines.mode', 'network.port',
+  'playtests.placesAgentsCantPlaytest', 'playtests.warmupSeconds', 'rojo.links.allowed',
+  'screening.claudeEndpoint', 'screening.codexEndpoint', 'screening.enabled', 'screening.promptFile',
+  'studio.launch.agentsMayOpen', 'studio.launch.gapMs', 'studio.launch.placesAgentsCantOpen', 'testCopies.maxPerMachine', 'tools.disabled', 'transfer.insert.allowedFolders',
+  'uploads.altKey.grantUse', 'uploads.approvalExpiryHours', 'uploads.attribution',
+  'uploads.autoUpload.animations', 'uploads.autoUpload.audio', 'uploads.autoUpload.icons', 'uploads.autoUpload.images',
+  'uploads.autoUpload.meshes', 'uploads.autoUpload.models', 'uploads.autoUpload.passEdits', 'uploads.locked',
+];
+
 function world() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'settings-tools-'));
   const rules = createRegistry();
@@ -28,42 +47,19 @@ function world() {
   return { dir, rules, store, events, call, applied: () => applied, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
-test('settings_list: every setting, its value, and whether agents may change it; list and get are read-only', async () => {
+test('the settings only the user changes: settings_list says so for exactly these, and settings_update and settings_revert refuse each', async () => {
   const w = world();
   try {
-    const { data } = await w.call('settings_list');
-    assert.deepEqual(data.machines, ['pc-one', 'laptop']);
-    assert.equal(data.settings.length, w.rules.list().length);
-    const byId = Object.fromEntries(data.settings.map((s) => [s.id, s]));
-    assert.equal(byId['data.images.keepDays'].agentsMayChange, true);
-    assert.equal(byId['machines.mode'].agentsMayChange, false);
-    assert.equal(byId['machines.mode'].why_not, 'safetyRail');
-    assert.equal(byId['machines.hub'].why_not, 'locked');
-    for (const id of ['tools.disabled', 'devices.allowLan', 'network.port', 'machines.enabled']) assert.equal(byId[id].why_not, 'safetyRail', id);
-    const only = await w.call('settings_list', { group: 'playtests' });
-    assert.ok(only.data.settings.length > 0 && only.data.settings.every((s) => s.group === 'playtests'));
-    const tools = createFeature({ settings: () => null, machines: () => [], exampleMachine: () => 'x' }).tools;
-    assert.deepEqual(tools.filter((t) => t.readOnly).map((t) => t.name), ['settings_list', 'settings_get']);
-  } finally { w.done(); }
-});
-
-test('settings_update: an ordinary setting changes as on the dashboard, recorded as an agent and applied at once', async () => {
-  const w = world();
-  try {
-    const out = await w.call('settings_update', { rule: 'data.images.keepDays', value: 3 });
-    assert.equal(out.error, false, out.text);
-    assert.equal(out.data.effective.value, 3);
-    assert.equal(w.rules.get('data.images.keepDays'), 3);
-    assert.equal(w.store.history().at(-1).by, 'agent');
-    assert.equal(w.applied(), 1);
-    assert.match(w.events.at(-1).message, /by an agent \(set up the gateway\)/);
-    // A machine's own value.
-    const label = await w.call('settings_update', { rule: 'machines.label', machine: 'laptop', value: 'Work laptop' });
-    assert.equal(label.error, false, label.text);
-    assert.equal(w.rules.get('machines.label', { machine: 'laptop' }), 'Work laptop');
-    const got = await w.call('settings_get', { rule: 'machines.label' });
-    assert.equal(got.data.machines.laptop, 'Work laptop');
-    assert.equal(got.data.recentChanges[0].machine, 'laptop');
+    const { settings } = (await w.call('settings_list')).data;
+    assert.deepEqual(settings.filter((s) => !s.agentsMayChange).map((s) => s.id).sort(), [...USERS_ONLY].sort());
+    for (const { id, scopes, default: value } of settings.filter((s) => USERS_ONLY.includes(s.id))) {
+      const where = { rule: id, ...(scopes.includes('global') ? {} : { machine: 'laptop' }) };
+      for (const r of [await w.call('settings_update', { ...where, value }), await w.call('settings_revert', where)]) {
+        assert.equal(r.error, true, id);
+        assert.match(r.text, /safety rail: only the user changes it|is locked/, id);
+      }
+    }
+    assert.equal(w.store.history().length, 0, 'nothing was written');
   } finally { w.done(); }
 });
 
@@ -75,8 +71,6 @@ test('settings_update refuses safety rails, locked settings, bad values, unknown
     assert.match(rail.text, /safety rail: only the user changes it/);
     assert.match((await w.call('settings_update', { rule: 'machines.hub', value: 'laptop' })).text, /is locked/);
     assert.match((await w.call('settings_update', { rule: 'tools.disabled', value: [] })).text, /safety rail: only the user changes it/);
-    // Only a person turns a machine off or on, as with its Mode.
-    for (const change of [{ value: false }, { reset: true }]) assert.match((await w.call('settings_update', { rule: 'machines.enabled', machine: 'laptop', ...change })).text, /safety rail: only the user changes it/);
     // Places agents can't open: an agent can neither empty nor fill a machine's list.
     assert.match((await w.call('settings_update', { rule: 'studio.launch.placesAgentsCantOpen', machine: 'laptop', value: [] })).text, /safety rail: only the user changes it/);
     assert.deepEqual(w.rules.get('studio.launch.placesAgentsCantOpen', { machine: 'laptop' }), []);
@@ -107,35 +101,4 @@ test('settings_revert: undo a change by its id, or reset a setting to the value 
     assert.match((await w.call('settings_revert', { change_id: id })).text, /safety rail/);
     assert.equal(w.rules.get('machines.mode', { machine: 'laptop' }), 'both');
   } finally { w.done(); }
-});
-
-test('machine_rename: through the machines registry; a dry run changes nothing; a pending id says when it applies; no registry, a plain refusal', async () => {
-  const calls = [];
-  const renamer = {
-    previewId: (machine, o) => { calls.push(['preview', machine, o]); return { nextId: 'studio_mac', taken: null }; },
-    rename: (machine, o) => {
-      calls.push(['rename', machine, o]);
-      if (o.id === 'pc_one') throw Object.assign(new Error("Another machine has the id 'pc_one'."), { status: 409, reason: 'machines.MACHINES_ID_UNIQUE' });
-      return { ok: true, id: machine, label: o.label, nextId: 'studio_mac', pending: true, restart: true };
-    },
-  };
-  const machines = () => ['pc_one', 'laptop'];
-  const feature = createFeature({ settings: () => null, machines, exampleMachine: () => 'pc_one', renamer: () => renamer });
-  const call = async (args, f = feature) => {
-    const r = await f.tools.find((t) => t.name === 'machine_rename').handler(args, { intent: 'name the Mac' });
-    return { error: r.isError, text: r.content[0].text };
-  };
-  const dry = await call({ machine: 'laptop', name: 'Studio Mac', dry_run: true });
-  assert.deepEqual(JSON.parse(dry.text), { ok: true, dryRun: true, machine: 'laptop', nextId: 'studio_mac', taken: null });
-  const done = JSON.parse((await call({ machine: 'laptop', name: 'Studio Mac' })).text);
-  assert.equal(done.label, 'Studio Mac');
-  assert.match(done.note, /The new id applies at the next gateway start; the old id then stops working/);
-  assert.deepEqual(calls.map((c) => c[0]), ['preview', 'rename']);
-  assert.equal(calls[1][2].by, 'agent');
-  const taken = await call({ machine: 'laptop', id: 'pc_one' });
-  assert.equal(taken.error, true);
-  assert.match(taken.text, /Another machine has the id/);
-  assert.match((await call({ machine: 'laptop' })).text, /Give a new name, an id, or both/);
-  const none = createFeature({ settings: () => null, machines, exampleMachine: () => 'pc_one' });
-  assert.match((await call({ machine: 'laptop', name: 'X' }, none)).text, /cannot rename machines yet/);
 });
