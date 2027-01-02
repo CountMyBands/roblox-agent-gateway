@@ -497,7 +497,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         // Whether agents may open Blender there, the test slots each takes, the versions it has (null: it has not said),
         // its MCP add-on, what is newest, and an install under way or failed.
         blender: features.blender?.machineOf(b.id) ?? null,
-        // How busy it is (features/deviceLoad): {cpuPercent, memoryPercent, at, overloaded: {since, what}|null}, or null.
+        // How busy it is (features/deviceLoad): {cpuPercent, memoryPercent, freeBytes, at, overloaded: {since, what}|null}, or null.
         load: features.deviceLoad?.loadOf(b.id) ?? null,
         // Test copies open or being made there (never a copy built with open: false, nor a reference copy).
         // With run_playtest's shares still starting, the slots multi-client tests take for their server and clients,

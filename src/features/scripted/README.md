@@ -166,7 +166,7 @@ const scripted = createScripted({
 - `stop()` closes any copy a run still has open, waiting at most `PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS`. `start()` takes up the trials of the machines a gateway before this one had out.
 - **Per-call time limits:** each execute_luau call passes its own limit as `forward(name, args, {timeoutMs})`. Examples: the unit run's `PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS` is 600 s, and the inject's `PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS` is 60 s. v2 sent these with `callDirect(..., {timeoutMs})`. `router.forward` honours it (capped at `HEALTH_FORWARD_TIMEOUT_MAX_MS`), so the unit run gets its 120 s, not `health.callTimeoutMs`.
 - `scripted.machineHealth`: `launchSettled(record)` is called from the launch feature's `onLaunchSettled`, `outOf(machine)` answers the router's `outOfPool` hook, `trialOn(machine)` names the trial running there.
-- `gateway_status` shows `scripted.summary()` as `runPlaytest`: `{running, maxCopies, runs, inLine, machines}` (see `features/status/README.md`).
+- `gateway_status` shows `scripted.summary()` as `runPlaytest`: `{running, maxCopies, runs, inLine, machines}` (see `features/status/README.md`). A machine's `slots` are what others' copies and Blender jobs leave; `blender` is there while Blender jobs hold some, and how many.
 
 ## Recent runs: `GET /api/playtests` → `testRuns`
 
