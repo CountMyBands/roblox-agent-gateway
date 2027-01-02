@@ -4,6 +4,7 @@
 // that cannot be asked, the call guard (fail fast, synthetic state, strikes),
 // re-checks, the all-stuck restart, Studios leaving the list, and the
 // lookups other features use. Nothing touches a real machine.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
