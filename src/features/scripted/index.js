@@ -3344,6 +3344,13 @@ export function createFeature(ctx) {
   let saveAgain = false;
   /** Why the runs' last write did not reach the disk; null: it did. @type {string|null} */
   let unsavedWhy = null;
+  /** Each kept answer as JSON, made once: an ended run's answer stays as it is, and together they are over 4 MB. @type {WeakMap<object, string>} */
+  const answersAsJson = new WeakMap();
+  const answerJson = (/** @type {*} */ value) => {
+    const json = answersAsJson.get(value) ?? JSON.stringify(value);
+    answersAsJson.set(value, json);
+    return json;
+  };
   const saveRuns = () => {
     if (!runsFile || runsLoadError) return Promise.resolve();
     if (saving) { saveAgain = true; return saving; }
@@ -3351,12 +3358,12 @@ export function createFeature(ctx) {
       do {
         saveAgain = false;
         try {
-          const kept = Object.fromEntries(recent.filter((r) => answers.has(r.id)).map((r) => [r.id, answers.get(r.id)]));
+          const kept = recent.filter((r) => answers.has(r.id)).map((r) => `${JSON.stringify(r.id)}:${answerJson(answers.get(r.id))}`).join(',');
           const waiting = Object.fromEntries(recent.filter((r) => r.state === 'running' && !r.copies.length && asked.has(r.id)).map((r) => {
             const entry = live.get(r.id);
             return [r.id, { ...asked.get(r.id), ...(entry ? { heldSince: entry.heldSince, heldMs: entry.heldMs } : {}) }];
           }));
-          const text = `${JSON.stringify({ runs: recent, answers: kept, waiting })}\n`;
+          const text = `{"runs":${JSON.stringify(recent)},"answers":{${kept}},"waiting":${JSON.stringify(waiting)}}\n`;
           await fs.promises.mkdir(path.dirname(runsFile), { recursive: true });
           await fs.promises.writeFile(`${runsFile}.tmp`, text, 'utf8');
           await fs.promises.rename(`${runsFile}.tmp`, runsFile);
