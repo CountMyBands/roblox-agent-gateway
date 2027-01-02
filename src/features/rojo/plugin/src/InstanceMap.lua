@@ -20,6 +20,25 @@ function InstanceMap.new(onInstanceChanged)
 		-- A map from instances to IDs.
 		fromInstances = {},
 
+		-- IDs made up to show an instance in a list of changes (PatchTree).
+		-- Rojo's server doesn't know them.
+		madeUpIds = {},
+
+		-- The parent each ID has in the project, wherever its instance is
+		-- now, and the same the other way round (setParentId).
+		parentIds = {},
+		childIds = {},
+
+		-- What the project dropped but is still there, for what was made by
+		-- hand in it (removeTracked).
+		left = {},
+
+		-- Scripts made by hand that a copy took the place of (swapForCopy), by
+		-- their ID: {script, copy, properties}, the last being what the project
+		-- changed since. And all such scripts, as a set.
+		swaps = {},
+		swappedScripts = {},
+
 		-- A set of all instances that updates should be paused for. This set
 		-- should generally be empty, and will be filled by pauseInstance
 		-- temporarily.
@@ -82,15 +101,85 @@ function InstanceMap:__fmtDebug(output)
 end
 
 function InstanceMap:insert(id, instance)
+	local parentId = self.parentIds[id]
 	self:removeId(id)
 	self:removeInstance(instance)
 
+	self:setParentId(id, parentId)
 	self.fromIds[id] = instance
 	self.fromInstances[instance] = id
 	self:__connectSignals(instance)
 end
 
+--[[
+	Like insert, for an instance that only has to be found again under an ID.
+]]
+function InstanceMap:insertMadeUp(id, instance)
+	self:insert(id, instance)
+	self.madeUpIds[id] = true
+end
+
+function InstanceMap:setParentId(id, parentId)
+	local before = self.parentIds[id]
+	if before ~= nil then
+		local siblings = self.childIds[before]
+		siblings[id] = nil
+		if next(siblings) == nil then
+			self.childIds[before] = nil
+		end
+	end
+	self.parentIds[id] = parentId
+	if parentId ~= nil then
+		local siblings = self.childIds[parentId]
+		if siblings == nil then
+			siblings = {}
+			self.childIds[parentId] = siblings
+		end
+		siblings[id] = true
+	end
+end
+
+-- An ID and all that are under it in the project, as a set.
+function InstanceMap:idsUnder(id)
+	local ids, open = { [id] = true }, { id }
+	while #open > 0 do
+		for childId in self.childIds[table.remove(open)] or {} do
+			if not ids[childId] then
+				ids[childId] = true
+				table.insert(open, childId)
+			end
+		end
+	end
+	return ids
+end
+
+--[[
+	Undo brings a swapped script back and takes its copy away, and Redo the
+	other way round: the ID goes with the one that is in the place.
+]]
+function InstanceMap:followUndo()
+	for id, swap in self.swaps do
+		local current = self.fromIds[id]
+		if current ~= swap.script and current ~= swap.copy then
+			self.swaps[id] = nil
+			continue
+		end
+		local other = if current == swap.copy then swap.script else swap.copy
+		if current.Parent == nil and other.Parent ~= nil then
+			self:insert(id, other)
+		end
+	end
+end
+
+-- Whether an instance is one of Rojo's: it has an ID the server knows.
+function InstanceMap:tracks(instance)
+	local id = self.fromInstances[instance]
+	return id ~= nil and not self.madeUpIds[id]
+end
+
 function InstanceMap:removeId(id)
+	self.madeUpIds[id] = nil
+	self:setParentId(id, nil)
 	local instance = self.fromIds[id]
 
 	if instance ~= nil then
@@ -105,6 +194,8 @@ function InstanceMap:removeInstance(instance)
 	self:__disconnectSignals(instance)
 
 	if id ~= nil then
+		self.madeUpIds[id] = nil
+		self:setParentId(id, nil)
 		self.fromInstances[instance] = nil
 		self.fromIds[id] = nil
 	end

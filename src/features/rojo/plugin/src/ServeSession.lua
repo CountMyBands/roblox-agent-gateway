@@ -18,6 +18,7 @@ local PatchSet = require(script.Parent.PatchSet)
 local Reconciler = require(script.Parent.Reconciler)
 local strict = require(script.Parent.strict)
 local Settings = require(script.Parent.Settings)
+local heldLinks = require(script.Parent.heldLinks)
 local orderSwaps = require(script.Parent.orderSwaps)
 
 local Status = strict("Session.Status", {
@@ -383,6 +384,11 @@ function ServeSession:__replaceInstances(idList)
 			Log.warn("Instance {} not found in InstanceMap during sync replacement", id)
 			continue
 		end
+		if oldInstance.Parent == game then
+			-- Trying it would take the service's ID away from it.
+			Log.warn("{} is a service and can't be replaced, so it keeps what Rojo can't set there", oldInstance.Name)
+			continue
+		end
 
 		table.insert(swaps, {
 			id = id,
@@ -390,6 +396,8 @@ function ServeSession:__replaceInstances(idList)
 			oldInstance = oldInstance,
 		})
 	end
+
+	local links = heldLinks.of(self.__instanceMap, swaps)
 
 	for _, swap in orderSwaps(swaps) do
 		local id, replacement, oldInstance = swap.id, swap.replacement, swap.oldInstance
@@ -430,6 +438,8 @@ function ServeSession:__replaceInstances(idList)
 			end
 			attemptReparent(oldInstance, oldParent)
 
+			self.__instanceMap:insert(id, oldInstance)
+
 			-- Our replacement should never have existed in the first place, so we can just destroy it.
 			replacement:Destroy()
 			continue
@@ -444,6 +454,8 @@ function ServeSession:__replaceInstances(idList)
 
 	local patchApplySuccess, unappliedPatch = pcall(self.__reconciler.applyPatch, self.__reconciler, refPatch)
 	if patchApplySuccess then
+		-- After the server's links: only what is still empty is set again.
+		heldLinks.restore(self.__instanceMap, links, unappliedPatch)
 		Selection:Set(selection)
 		return true, unappliedPatch
 	else

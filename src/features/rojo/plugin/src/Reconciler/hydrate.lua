@@ -18,6 +18,8 @@ local countMatchingProperties = require(script.Parent.countMatchingProperties)
 -- group regardless of how large the group is.
 local MAX_CANDIDATES_TO_SCORE = 32
 
+local hydrateChildren
+
 local function hydrateInner(stats, instanceMap, virtualInstances, rootId, rootInstance)
 	local virtualInstance = virtualInstances[rootId]
 
@@ -26,8 +28,13 @@ local function hydrateInner(stats, instanceMap, virtualInstances, rootId, rootIn
 	end
 
 	instanceMap:insert(rootId, rootInstance)
+	instanceMap:setParentId(rootId, virtualInstance.Parent)
 	stats.hydrated += 1
 
+	hydrateChildren(stats, instanceMap, virtualInstances, virtualInstance.Children, rootInstance)
+end
+
+function hydrateChildren(stats, instanceMap, virtualInstances, childIds, rootInstance)
 	local existingChildren = rootInstance:GetChildren()
 
 	-- Group existing children by Name then ClassName so each virtual child can
@@ -37,6 +44,11 @@ local function hydrateInner(stats, instanceMap, virtualInstances, rootId, rootIn
 	-- exact, with no way for one to bleed into the other.
 	local buckets = {}
 	for _, childInstance in existingChildren do
+		-- During a live update some are another ID's already.
+		if instanceMap:tracks(childInstance) then
+			continue
+		end
+
 		-- We guard accessing Name and ClassName in order to avoid tripping over
 		-- children of DataModel that Rojo won't have permissions to access at all.
 		local accessSuccess, name, className = pcall(function()
@@ -65,7 +77,7 @@ local function hydrateInner(stats, instanceMap, virtualInstances, rootId, rootIn
 	-- isn't matched to two different virtual instances.
 	local visited = {}
 
-	for _, childId in ipairs(virtualInstance.Children) do
+	for _, childId in ipairs(childIds) do
 		local virtualChild = virtualInstances[childId]
 
 		local bucketsByClassName = buckets[virtualChild.Name]
@@ -166,7 +178,8 @@ local function hydrateInner(stats, instanceMap, virtualInstances, rootId, rootIn
 	end
 end
 
-local function hydrate(instanceMap, virtualInstances, rootId, rootInstance)
+-- With childIds, only those children of rootInstance are paired, and it needs no ID here (takeOver).
+local function hydrate(instanceMap, virtualInstances, rootId, rootInstance, childIds)
 	-- Tallies of the work hydration did, surfaced in a single debug log below so
 	-- the cost of property-based disambiguation is visible without per-node spam.
 	local stats = {
@@ -175,7 +188,11 @@ local function hydrate(instanceMap, virtualInstances, rootId, rootInstance)
 		candidatesScored = 0,
 	}
 
-	hydrateInner(stats, instanceMap, virtualInstances, rootId, rootInstance)
+	if childIds ~= nil then
+		hydrateChildren(stats, instanceMap, virtualInstances, childIds, rootInstance)
+	else
+		hydrateInner(stats, instanceMap, virtualInstances, rootId, rootInstance)
+	end
 
 	Log.debug(
 		"Hydrated {} instances ({} ambiguous name+class groups, {} candidates scored)",

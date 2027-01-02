@@ -40,6 +40,8 @@
     "src/ApiContext.lua, http/init.lua: every request and the WebSocket carry GatewayAuth.headers()",
     "src/ApiContext.lua, src/ServeSession.lua, src/App/init.lua: a test copy's one-time sync (copyOf): Rojo's place check uses the copy's source place, the copy keeps PlaceId 0 (no SetPlaceId or SetUniverseId) and two-way sync is off",
     "src/ServeSession.lua: syncOnce (AutomationApi SyncOnce): Rojo's first sync applied once with the replace fallback always on, then the session stops (no WebSocket, no Connected status); __applyPatch keeps what did not apply for its answer",
+    "src/heldLinks.lua: new; src/ServeSession.lua: an item swapped because Rojo can't set all of it keeps the links it holds to items that stay (a weld's Part0, a model's PrimaryPart), and one that can't be set again counts as not applied",
+    "src/Reconciler/takeOver.lua, swapForCopy.lua, removeTracked.lua, nameList.lua: new; src/Reconciler/applyPatch.lua, hydrate.lua, reify.lua, diff.lua, src/InstanceMap.lua, src/PatchTree.lua, src/ServeSession.lua: a live update takes over an item the place already has instead of adding a second one, and never removes what was made by hand (README.md, \"What a live update does\")",
     "src/init.server.lua: UI mounted as 'Gateway Rojo UI'; the dev-build test runner removed"
   ]
 }
