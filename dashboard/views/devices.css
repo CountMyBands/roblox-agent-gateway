@@ -212,7 +212,7 @@
 .dv-psec h3 { margin: 0; }
 /* A machine's Mode (the user 2026-12-19; Playtests rows 2026-12-15; the design council's look 2026-12-20). The heading
    carries a caption for the marks, and "View only" where the viewer may not change it. The control spans the panel,
-   four even buttons, each its name over its two marks (theme.css .seg-marks). Then the chosen Mode's rows: an icon
+   even buttons. Then the chosen Mode's rows: an icon
    column and labels that line up with the panel's lists below (.dv-open-b), values on the right. */
 .dv-pt-head { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; }
 .dv-pt-cap { font-size: 12px; color: var(--muted); white-space: nowrap; }
@@ -220,7 +220,7 @@
 .dv-pt-ro { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .dv-pt-ro svg { width: 12px; height: 12px; flex: none; }
 .dv-mode { display: flex; width: 100%; margin: 2px 0 0; }
-.dv-mode button { flex: 1; flex-direction: column; justify-content: center; gap: 5px; height: 56px; padding: 0 4px; }
+.dv-mode button { flex: 1; flex-direction: column; justify-content: center; height: 32px; padding: 0 4px; }
 .dv-mode button:disabled { cursor: default; }
 /* A viewer who may not change it sees which Mode is on, in a quiet fill: nothing that looks pressable. */
 .dv-mode.ro button { color: var(--muted); }

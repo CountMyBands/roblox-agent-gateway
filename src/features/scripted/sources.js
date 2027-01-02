@@ -33,7 +33,7 @@ import { codeProblem } from './codeThere.js';
 import { createGitSources } from './gitSources.js';
 import { diskLayer, each, fileReader, isIn, sha256, sourceError, sourceHash } from './layers.js';
 import { gameFileOf } from './placeRows.js';
-import { createReach } from './reach.js';
+import { createReach, withoutSignIns } from './reach.js';
 import { placeScriptsFileOf, readPlaceScripts } from './placeScripts.js';
 import { namesText } from './scriptList.js';
 import { readStaged } from './staged.js';
@@ -255,10 +255,14 @@ function commonFolder(all) {
  *   rules: import('../../rules/registry.js').Registry, activity: import('../../core/activity.js').Activity, dataDir: string,
  *   now?: () => number, sleep?: (ms: number) => Promise<void>, git?: import('./gitSources.js').RunGit, layer?: Layer,
  *   readModelFile?: (file: string, inside?: boolean) => {error: string}|{bytes?: Buffer}, closed?: string|null, there?: import('./codeThere.js').CodeThere|null,
+ *   mayRead?: ((from: string, on: string|null, path: string) => void)|null,
+ *   closedPlaces?: ((from: string) => ReturnType<typeof import('../../devices/closedPlaces.js').createClosedPlaces>)|null,
  * }} o  layer: tests' own disk; readModelFile: a staged model's file, read as insert_instance reads one; closed: a paired PC's app
- *   freezes here, for the hub: it opens only what reach.js allows, and nothing in this folder (its own data); there: code on paired PCs
+ *   freezes here, for the hub: it opens only what reach.js allows, and nothing in this folder (its own data); there: code on paired PCs;
+ *   mayRead: throws when the user turned reading off for the agent's PC and the one the code is on (null: here);
+ *   closedPlaces: what is here that agents on other PCs may not have; throws as mayRead does
  */
-export function createSources({ rules, activity, dataDir, now = Date.now, sleep = realSleep, git, layer = diskLayer(), readModelFile = (file) => ({ bytes: fs.readFileSync(file) }), closed = null, there = null }) {
+export function createSources({ rules, activity, dataDir, now = Date.now, sleep = realSleep, git, layer = diskLayer(), readModelFile = (file) => ({ bytes: fs.readFileSync(file) }), closed = null, closedPlaces = null, mayRead = null, there = null }) {
   const root = path.join(dataDir, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR);
   const dirOf = (/** @type {string} */ id) => path.join(root, id.replace(/[^A-Za-z0-9_-]+/g, '-')); // not-a-rule: file-name characters
   const gitSources = createGitSources({ rules, dataDir, sleep, now, ...(git ? { run: git } : {}) });
@@ -380,10 +384,12 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
    *   stagedAs: stagedDir as its caller wrote it, when it is a copy, and stagedInside whether models may come from there; origin: the remote sourceDir's repo must have
    *   localPlace: the place file here its copies are made from (placeFile.js), copied with the code; localPlaceAs: that file as its caller wrote it, when it is a copy
    *   placeThere: with the place file the project names on the PC it is on, if any (on)
+   *   askedFrom: the PC of the agent, when that is not the one the code is on: files with sign-ins stay there (devices/closedPlaces.js)
    * @returns {Promise<Frozen>}
    */
-  async function freeze({ id, project, change = null, sourceDir = null, stagedDir = null, stagedAs = null, stagedInside, ref = null, linkedRefs = null, localPlace = null, localPlaceAs = null, placeThere = false, halt = () => {}, say = () => {}, line = null, earlier = null, onKept = () => {}, on = null, inRepo = null, origin = null, began = () => {} }) {
-    if (on) return receive({ id, on, ask: { name: project.name, project: project.projectPath, inRepo, change, sourceDir, stagedDir, ref, linkedRefs, place: placeThere || null }, localPlace, localPlaceAs, halt, say, line, onKept, began });
+  async function freeze({ id, project, change = null, sourceDir = null, stagedDir = null, stagedAs = null, stagedInside, ref = null, linkedRefs = null, localPlace = null, localPlaceAs = null, placeThere = false, halt = () => {}, say = () => {}, line = null, earlier = null, onKept = () => {}, on = null, inRepo = null, origin = null, askedFrom = null, began = () => {} }) {
+    if (askedFrom) try { mayRead?.(askedFrom, on, sourceDir ?? project.projectPath); } catch (e) { throw sourceError(errorText(e), 'user'); }
+    if (on) return receive({ id, on, ask: { name: project.name, project: project.projectPath, inRepo, change, sourceDir, stagedDir, ref, linkedRefs, place: placeThere || null, from: askedFrom }, localPlace, localPlaceAs, halt, say, line, onKept, began });
     const started = now();
     const dir = dirOf(id);
     used.add(dir);
@@ -394,12 +400,18 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
       await sweep();
       if (earlier) for (const name of ['files', '.git-work', PLAYTESTS_SCRIPTED_STAGED_MODELS_SUBDIR]) await fs.promises.rm(path.join(dir, name), { recursive: true, force: true });
       halt();
-      const takeStaged = () => (stagedDir ? readStaged(stagedDir, (file) => readModelFile(file, stagedInside)) : Promise.resolve(null));
+      // A staged_dir that came from the agent's own PC (stagedAs) is its own.
+      const brought = askedFrom && stagedAs ? stagedDir : null;
+      const places = askedFrom ? closedPlaces?.(askedFrom) : null;
+      const takeStaged = () => (stagedDir ? readStaged(stagedDir, (file) => { if (!brought) places?.check(file); return readModelFile(file, stagedInside); }) : Promise.resolve(null));
       if (stagedDir) say('reading staged_dir');
       const staged = await takeStaged();
       halt();
       const from = change || sourceDir || staged || ref ? await gitSources.open({ projectFile: project.projectPath, change, sourceDir, staged, ref, linkedRefs, origin, halt, say, scratch: path.join(dir, '.git-work') }) : { layer, info: () => ({}), done: async () => {} };
-      if (closed) from.layer = (await createReach({ closed, projectFile: project.projectPath, sourceDir, stagedDir, asOnDisk: !(change || sourceDir || staged || ref), planOf }))(from.layer);
+      if (closed || places) from.layer = (await createReach({ closed: closed ?? dataDir, projectFile: project.projectPath, sourceDir, stagedDir, copied: brought, asOnDisk: !(change || sourceDir || staged || ref), planOf }))(from.layer);
+      if (places) from.layer = withoutSignIns(from.layer, places, { own: brought && await fs.promises.realpath(brought), dirs: [path.dirname(project.projectPath), ...(sourceDir ? [sourceDir] : [])], planOf });
+      // The copy of a place file was checked on its way here.
+      if (places && localPlace && !localPlaceAs) places.check(await fs.promises.realpath(localPlace));
       const maxBytes = Math.max(1, Number(rules.get('playtests.scripted.exportsMaxMb')) || 1) * MB;
       const settleMs = Math.max(0, Number(rules.get('playtests.scripted.settleSeconds')) || 0) * SECOND;
       const marker = randomInt(PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN, PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN * 2); // not-a-rule: any number in one range

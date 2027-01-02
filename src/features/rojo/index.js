@@ -725,7 +725,8 @@ export function createFeature(ctx) {
     const wait = () => clamp(args.wait_seconds, ROJO_CONNECT_START_WAIT_SECONDS, 0, ROJO_START_WAIT_MAX_SECONDS) * 1000;
     if (action === 'add') {
       if (!args.project_path) return reply({ error: 'add needs project_path: the absolute path of a .project.json on the PC you run on.' });
-      const at = files?.where(args.project_path) ?? { machine: null, path: args.project_path };
+      // On another PC it is as writing there: that PC would serve the folder from then on.
+      const at = files?.where(args.project_path, { write: true }) ?? { machine: null, path: args.project_path };
       const out = at.machine ? await addOn(at.machine, at.path, args.start === true) : projects.add(at.path, { start: args.start === true });
       if ('refusal' in out && out.refusal) throw new RuleRefusal(out.refusal);
       if (!('project' in out) || !out.project) return reply({ error: out.error });
@@ -995,10 +996,10 @@ export function createFeature(ctx) {
     projects: {
       /**
        * host: the machine the project's files are on, null for the hub; placeIds: the places it serves (servePlaceIds), or
-       * null when none are known. A project on another machine has its projectPath there, never on the hub's disk.
-       * @returns {{id: string, name: string, host: string|null, placeIds: number[]|null}[]}
+       * null when none are known. A project on another machine has its folderPath and projectPath there, never on the hub's disk.
+       * @returns {{id: string, name: string, host: string|null, folderPath: string, placeIds: number[]|null}[]}
        */
-      list: () => projects.list().map((/** @type {*} */ p) => ({ id: p.id, name: p.name, host: hostedOn(p.id), placeIds: p.placeIds })),
+      list: () => projects.list().map((/** @type {*} */ p) => ({ id: p.id, name: p.name, host: hostedOn(p.id), folderPath: p.folderPath, placeIds: p.placeIds })),
       /** @param {*} query @param {string|null} [near] the PC its caller runs on (null: the hub) */
       find(query, near) {
         const found = projects.find(query, near);

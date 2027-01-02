@@ -11,6 +11,7 @@ import { HEALTH_LOAD_MAC_PRESSURE_CRITICAL, HEALTH_LOAD_READ_TIMEOUT_MS } from '
  * @property {number|null} memoryPercent  how much of the memory is in use, what the OS can give back at once not counted
  * @property {boolean} memoryCritical     macOS itself calls its memory critical
  * @property {number} memoryBytes         all of its memory
+ * @property {number|null} freeBytes      what a program can still take without the OS compressing or swapping for it
  * @property {number|null} gpuPercent     how busy its busiest graphics card is (null: it can't be read here)
  * @property {number|null} idleSeconds    since someone last used its mouse or keyboard (null: only the app itself knows)
  */
@@ -20,14 +21,20 @@ const percent = (part, whole) => Math.max(0, Math.min(100, Math.round((part / wh
 
 /**
  * macOS's memory: os.freemem() leaves out what it can give back at once, so every Mac reads nearly full; the kernel's own
- * level is the percent it can still give. Null when it can't be read.
- * @returns {Promise<{availablePercent: number, pressure: number}|null>}
+ * level is the percent it can still give. That level counts on compressing what other programs hold, so freeBytes is less: the
+ * free pages, those read ahead, and the files kept in memory (vm_stat's "free", "speculative" and "File-backed").
+ * Null when it can't be read; freeBytes alone is null on a Mac that does not name those.
+ * @param {typeof execFile} [run] @returns {Promise<{availablePercent: number, pressure: number, freeBytes: number|null}|null>}
  */
-function macMemory() {
+export function macMemory(run = execFile) {
   return new Promise((resolve) => {
-    execFile('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_level', 'kern.memorystatus_vm_pressure_level'], { windowsHide: true, timeout: HEALTH_LOAD_READ_TIMEOUT_MS }, (e, out) => {
-      const [availablePercent, pressure] = String(out ?? '').trim().split(/\s+/).map(Number);
-      resolve(!e && Number.isFinite(availablePercent) && Number.isFinite(pressure) ? { availablePercent, pressure } : null);
+    const names = ['kern.memorystatus_level', 'kern.memorystatus_vm_pressure_level', 'hw.pagesize', 'vm.page_free_count', 'vm.page_speculative_count', 'vm.page_pageable_external_count'];
+    // By name: a name this macOS does not know is an error and a missing line, and the others still count.
+    run('/usr/sbin/sysctl', names, { windowsHide: true, timeout: HEALTH_LOAD_READ_TIMEOUT_MS }, (_e, out) => {
+      const said = new Map([...String(out ?? '').matchAll(/^(\S+): (\d+)\s*$/gm)].map((m) => [m[1], Number(m[2])]));
+      const [availablePercent, pressure, page, ...pages] = names.map((n) => said.get(n));
+      const all = pages.every((n) => n !== undefined) ? /** @type {number[]} */ (pages) : null;
+      resolve(availablePercent === undefined || pressure === undefined ? null : { availablePercent, pressure, freeBytes: page && all ? page * all.reduce((a, n) => a + n, 0) : null });
     });
   });
 }
@@ -53,7 +60,7 @@ export function createCardMeter(platform, run = execFile) {
 }
 
 /**
- * @param {{platform?: string, cpus?: () => {times: *}[], totalmem?: () => number, freemem?: () => number, mac?: typeof macMemory, card?: () => Promise<number|null>, idle?: () => number|null}} [o]
+ * @param {{platform?: string, cpus?: () => {times: *}[], totalmem?: () => number, freemem?: () => number, mac?: () => ReturnType<typeof macMemory>, card?: () => Promise<number|null>, idle?: () => number|null}} [o]
  *   idle: seconds since someone last used this machine, from the app (Electron's powerMonitor); tests pass fakes
  */
 export function createLoadMeter({ platform = process.platform, cpus = os.cpus, totalmem = os.totalmem, freemem = os.freemem, mac = macMemory, card = createCardMeter(platform), idle = () => null } = {}) {
@@ -74,9 +81,10 @@ export function createLoadMeter({ platform = process.platform, cpus = os.cpus, t
       const more = { memoryBytes, gpuPercent: await card(), idleSeconds: idle() };
       if (platform === 'darwin') {
         const m = await mac();
-        return { cpuPercent, memoryPercent: m ? percent(100 - m.availablePercent, 100) : null, memoryCritical: (m?.pressure ?? 0) >= HEALTH_LOAD_MAC_PRESSURE_CRITICAL, ...more };
+        return { cpuPercent, memoryPercent: m ? percent(100 - m.availablePercent, 100) : null, memoryCritical: (m?.pressure ?? 0) >= HEALTH_LOAD_MAC_PRESSURE_CRITICAL, freeBytes: m?.freeBytes ?? null, ...more };
       }
-      return { cpuPercent, memoryPercent: memoryBytes > 0 ? percent(memoryBytes - freemem(), memoryBytes) : null, memoryCritical: false, ...more };
+      const freeBytes = freemem();
+      return { cpuPercent, memoryPercent: memoryBytes > 0 ? percent(memoryBytes - freeBytes, memoryBytes) : null, memoryCritical: false, freeBytes, ...more };
     },
   };
 }

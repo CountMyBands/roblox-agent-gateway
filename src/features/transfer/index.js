@@ -38,7 +38,7 @@ import { DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY } from '../../constants/device
 import {
   TRANSFER_CHECK_FORGET_GONE_STUDIOS, TRANSFER_CHECK_KEEP_WORKING, TRANSFER_CHECK_RECHECK_MS, TRANSFER_CHECK_RETRY_MS, TRANSFER_CHECK_SKIP_TEST_COPIES,
   TRANSFER_CHECK_WAIT_FOR_FORWARD, TRANSFER_INLINE_ALLOWED, TRANSFER_INLINE_COPY_CHUNK_CHARS, TRANSFER_INLINE_PASTE_CHUNK_CHARS,
-  TRANSFER_INSERT_ALWAYS_DELETE, TRANSFER_INSERT_EXAMPLE_PATH, TRANSFER_INSERT_MAX_MB, TRANSFER_PLACE_SEARCH_ROWS, TRANSFER_PASTE_DEFAULT_PARENT, TRANSFER_PASTE_DELETE_AFTER, TRANSFER_PASTE_KEEP_ON_FAILURE,
+  TRANSFER_INSERT_ALWAYS_DELETE, TRANSFER_INSERT_EXAMPLE_PATH, TRANSFER_INSERT_EXTENSIONS, TRANSFER_INSERT_MAX_MB, TRANSFER_PLACE_EXTENSIONS, TRANSFER_PLACE_SEARCH_ROWS, TRANSFER_PASTE_DEFAULT_PARENT, TRANSFER_PASTE_DELETE_AFTER, TRANSFER_PASTE_KEEP_ON_FAILURE,
   TRANSFER_PASTE_KEEP_ON_FAILURE_TEXT, TRANSFER_RELAY_METADATA_MAX_CHARS, TRANSFER_RELAY_TOKEN_BYTES, TRANSFER_RELAY_TOKEN_SECRET_NAME, TRANSFER_RELAY_TTL_HOURS, TRANSFER_RELAY_TTL_HOURS_TEXT,
   TRANSFER_RELAY_V3_DEV_PORT, TRANSFER_REPORT_SNIPPET_CHARS, TRANSFER_TAILSCALE_BINARY, TRANSFER_TAILSCALE_CANDIDATES_UNIX,
   TRANSFER_TAILSCALE_CANDIDATES_WINDOWS, TRANSFER_TAILSCALE_TIMEOUT_MS, TRANSFER_TAILSCALE_UNPUBLISH_TIMEOUT_MS, TRANSFER_URL_ORDER,
@@ -616,8 +616,8 @@ export function createFeature(ctx) {
   }
 
   /**
-   * What a call's model or place file is read by: the hub's disk, or the disk of the PC its agent runs on, through that PC's
-   * app (core/callerFiles.js). Only the piece that was asked for, or a whole model file, comes over.
+   * What a call's model or place file is read by: the hub's disk, or another PC's (its agent's own, or the one it names),
+   * through core/callerFiles.js. Only the piece that was asked for, or a whole model file, comes over.
    * @param {string} given @param {{files?: CallFiles}} callCtx
    */
   function diskOf(given, { files }) {
@@ -625,34 +625,22 @@ export function createFeature(ctx) {
     /** @param {{tool?: string, read?: boolean, place?: boolean, studio?: string}} o */
     const hubs = { file: at.path, read: async (/** @type {*} */ o) => readInsertFile(at.path, { rules, activity, ...o }), search: searchPlace, take: takeFromPlace };
     if (!files || at.machine === null) return hubs;
+    const kinds = { kinds: [...TRANSFER_INSERT_EXTENSIONS, ...TRANSFER_PLACE_EXTENSIONS] };
     return {
       file: at.path,
       /** @param {{tool?: string, read?: boolean, place?: boolean, studio?: string}} o */
       read: async (o) => {
-        const from = await files.stat(at.path, { within: /** @type {string[]} */ (rules.get('transfer.insert.allowedFolders')) });
+        const from = await files.stat(at, { within: /** @type {string[]} */ (rules.get('transfer.insert.allowedFolders')) });
         const ok = readInsertFile(at.path, { rules, activity, ...o, from });
         if ('error' in ok || o.read === false || o.place) return ok;
-        const bytes = await files.bytes(from.path, from);
+        const bytes = await files.bytes(at, from, kinds);
         checkModelBytes(bytes, at.path, (init) => { throw new RuleRefusal(activity.decide({ ...init, ...(o.studio ? { studio: o.studio, machine: machineOf(o.studio) } : {}) })); });
         return { ...ok, bytes };
       },
       /** @type {typeof searchPlace} */
-      search: (file, query) => files.ask('files.search', { path: file, query }),
+      search: (_file, query) => files.search(at, query, kinds),
       /** @type {typeof takeFromPlace} */
-      take: async (file, paths) => {
-        const { piece, size, ...about } = await files.ask('files.take', { path: file, paths });
-        try {
-          if (size > insertMaxBytes()) throw new Error(tooBig(size));
-          const all = [];
-          for (let offset = 0; offset < size;) {
-            const bytes = Buffer.from(String((await files.ask('files.piece', { piece, offset })).data ?? ''), 'base64');
-            if (!bytes.length) throw new Error(`the piece ended at ${offset} of ${size} bytes`);
-            offset += bytes.length;
-            all.push(bytes);
-          }
-          return { bytes: Buffer.concat(all), ...about };
-        } finally { await files.ask('files.drop', { piece }).catch(() => {}); } // its app gives it up by itself
-      },
+      take: (_file, paths) => files.take(at, paths, { ...kinds, check: (size) => { if (size > insertMaxBytes()) throw new Error(tooBig(size)); } }),
     };
   }
   const tooBig = (/** @type {number} */ size) => `That piece is ${size} bytes, and one insert takes at most ${TRANSFER_INSERT_MAX_MB} MB. Take it in parts.`;

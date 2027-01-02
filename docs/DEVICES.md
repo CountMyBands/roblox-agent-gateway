@@ -129,8 +129,7 @@ each is off until it does. A refusal is 403 with the switch as its `reason`, and
 | **Can approve uploads** (`devices.canApprove`) | approve, decline and screen again every upload, not only those of its own agents |
 | **Can review declined uploads** (`devices.canReviewDeclined`) | reopen an upload the screening declined; approving it also takes Can approve uploads |
 | **Can control Studio windows** (`devices.canControlStudios`) | save, restart and close Studio windows on every machine. On its own machine it always can |
-| **Can read files on other machines** (`devices.canReadOtherFiles`) | its agents may use files on the hub's disk, by its name before the path. Files on its own need no switch |
-| **Can write files on other machines** (`devices.canWriteOtherFiles`) | its agents may save pictures on the hub's disk the same way |
+| **Can write files on other machines** (`devices.canWriteOtherFiles`) | its agents may save pictures and add a Rojo project on the hub's disk, by its name before the path. Files on its own need no switch |
 | **Can publish games** (`devices.canPublish`) | publish an open window to its live game, with the hub's key |
 | **Can run Blender on other machines** (`devices.canRunBlender`) | its agents' Blender jobs may run on any machine that can open Blender. Off: only on itself |
 | **Can manage Rojo projects** (`devices.canManageRojo`) | add, start, stop, open, sync and remove projects, and install the plugin; its Studio plugin's panel can too |
@@ -142,6 +141,18 @@ each is off until it does. A refusal is 403 with the switch as its `reason`, and
 Only the hub gives a permission or takes it back (`DEVICES_PERMISSIONS_FROM_HUB`): no device, whatever it was given, and
 no agent can turn one on or off. For the same reason a device that manages machines can't pair as the hub, or as a
 machine with a permission it lacks. **Unpair** takes every permission back.
+
+**Reading files on another machine needs no permission** (the user 2027-01-01). Settings > the machine > Files, which only the hub
+changes either (`DEVICES_FILE_SETTINGS`):
+
+| Setting | What it does |
+|---|---|
+| **Can't read files on** (`devices.files.noReading`) | the machines whose files this one's agents may not read. Empty: none. The hub's page has it too, for its own agents |
+| **Folders other PCs may read anyway** (`devices.files.readAnyway`) | folders of this machine that are open although they lie where programs keep their own data |
+| **Folders other PCs may never read** (`devices.files.closedFolders`) | more folders of this machine that are closed |
+| **File names other PCs may never read** (`devices.files.closedNames`) | more names that are closed, `*` for anything; for every machine, or for one |
+
+Files with sign-ins stay closed whatever these say (Files for other PCs, below). Unpairing leaves these settings as they are.
 
 Without any of them a device's dashboard only looks, apart from its own machine; its agents still reach MCP and the relay.
 
@@ -360,6 +371,21 @@ on that PC", never looked up on the hub, and results stay on the hub and say so.
   its own, and the app answers "still waiting" with that reason after `DEVICES_FILES_ANSWER_HOLD_MS`, so the link and every
   other call go on.
 - **In memory** a file is never whole: it crosses in pieces of `DEVICES_LINK_CHUNK_BYTES`. One that changes meanwhile is an error.
+
+### Files for other PCs
+
+An agent names another PC's file by that PC's name before the path. For now that is the hub's disk; an app already answers the same
+requests (`src/devices/shareHost.js`), and the paths of every other PC open with the next step of [EVERY-PC.md](EVERY-PC.md).
+
+- `share.stat`, `.list`, `.open`, `.read`, `.search`, `.take`, `.piece`, `.close`. `share.open` checks a file, looks through it and keeps
+  it open, and the pieces come from that same open file. The hub reads its own disk with the same code.
+- `share.rules`: what the hub says of that machine's files: which PCs may not read there, its settings above, and the folders of the
+  projects registered on it. It goes out when the app connects, when a setting changes, and before an agent on another PC gets a
+  project's code from there, if it isn't what the app heard last. An app keeps it in memory for that link
+  only, and opens nothing before it came: a list that is missing is not an empty one.
+- The hub checks the pair on every request, each piece included, and so does the app. An app that doesn't offer `share.open` has no
+  checks, so the hub asks it for no file.
+- What is closed (`src/devices/closedPlaces.js`): [EVERY-PC.md](EVERY-PC.md), "Files with sign-ins".
 
 ### Code
 

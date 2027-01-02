@@ -12,13 +12,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
+import { createClosedPlaces } from '../src/devices/closedPlaces.js';
 import { createCodeHost } from '../src/devices/codeHost.js';
 import { createFilesHost } from '../src/devices/filesHost.js';
 import { createCodeThere } from '../src/features/scripted/codeThere.js';
 import { placeFileNoteOf } from '../src/features/scripted/placeFile.js';
 import { repoOf } from '../src/features/scripted/gitSources.js';
 import { createSources } from '../src/features/scripted/sources.js';
-import { PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE } from '../src/constants/playtests.js';
+import { PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE, PLAYTESTS_SCRIPTED_STAGED_LIST } from '../src/constants/playtests.js';
+import { createShareHost } from '../src/devices/shareHost.js';
 import { DEVICES_CODE_FORMAT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PIECES_ABANDONED_MS } from '../src/constants/devices.js';
 import { oneProject, setup, tmp as runTmp } from './scripted-fakes.mjs';
 
@@ -41,11 +43,14 @@ const GAME = {
 };
 
 /** The hub and a paired PC. values: the hub's settings. agentCall(args): a call one of that PC's agents makes, going on until what it answers is called. */
-function pcs({ values = {}, holdMs, now } = {}) {
+function pcs({ values = {}, holdMs, now, list = {} } = {}) {
   // A fresh app has kept nothing yet: its data folder is not there.
   const [hubData, appData] = [tmp(), path.join(tmp(), 'app')];
   const files = createFilesHost({ dataDir: appData });
-  const host = createCodeHost({ dataDir: appData, files, ...(holdMs ? { holdMs } : {}), ...(now ? { now } : {}) });
+  // What the hub said about the files there (share.rules), and about its own.
+  const said = { off: [], readAnyway: [], closedFolders: [], closedNames: [], projects: [], ...list };
+  const [hubShare, appShare] = [hubData, appData].map((dataDir) => createShareHost({ dataDir, list: () => said }));
+  const host = createCodeHost({ dataDir: appData, files, share: appShare, ...(holdMs ? { holdMs } : {}), ...(now ? { now } : {}) });
   const rules = createRegistry();
   rules.useValues({ global: values });
   /** @type {{method: string, params: *}[]} */ const calls = [];
@@ -55,10 +60,11 @@ function pcs({ values = {}, holdMs, now } = {}) {
     offers: (_m, method) => ({ ok: !devices.away && method in devices.methods, connected: !devices.away, problem: '' }),
     call: async (_m, method, params) => { if (devices.away) throw new Error("'den_pc' is not connected"); calls.push({ method, params }); return wire(await devices.methods[method](wire(params))); },
   };
-  const there = createCodeThere({ rules, devices });
-  const sources = createSources({ rules, activity: new Activity(rules), dataDir: hubData, there });
+  /** The machines that were told before their code was asked for. @type {string[]} */ const told = [];
+  const there = createCodeThere({ rules, devices, tellFiles: async (m) => { told.push(m); } });
+  const sources = createSources({ rules, activity: new Activity(rules), dataDir: hubData, there, closedPlaces: (from) => hubShare.closed({ from }) });
   const agentCall = (args) => files.calling({ method: 'tools/call', params: { name: 'run_playtest', arguments: args } });
-  return { hubData, appData, devices, calls, sources, there, agentCall, host, close: () => { host.close(); files.close(); } };
+  return { hubData, appData, devices, calls, sources, there, told, said, agentCall, host, close: () => { host.close(); files.close(); hubShare.close(); appShare.close(); } };
 }
 
 /** A remote whose main moved on, the hub's checkout of it, and the paired PC's own clone with a worktree that has unfinished work. */
@@ -182,7 +188,7 @@ test('what its app refuses: a folder no running call names, another repo, no rep
   await until('nothing stays there', () => !left(pc.appData).length);
 });
 
-test("its app hands over the project's folder and its linked repos, and nothing else on that disk, whatever a branch's project file maps", async (t) => {
+test("a PC hands over the project's folder and its linked repos, and nothing else on its disk, whatever a branch's project file maps: an app always, the hub for an agent on another PC", async (t) => {
   const pc = pcs();
   t.after(pc.close);
   const root = tmp();
@@ -199,10 +205,11 @@ test("its app hands over the project's folder and its linked repos, and nothing 
   push('main');
   git(root, 'clone', '--quiet', origin, kim);
   const project = { name: 'Hollow Game', projectPath: path.join(kim, 'default.project.json') };
-  const freeze = (o = {}) => pc.sources.freeze({ id: `r${crypto.randomUUID()}`, project, on: 'den_pc', ...o });
+  const freeze = (o = {}) => pc.sources.freeze({ id: `r${crypto.randomUUID()}`, project, ...o });
+  const THERE = [{ on: 'den_pc' }, { on: null, askedFrom: 'den_pc' }];
   const no = (where) => (e) => e.fault === 'yours' && new RegExp(`${where}.*outside the project's folder`).test(e.message);
 
-  for (const o of [{}, { ref: 'main', linkedRefs: {} }]) {
+  for (const o of THERE.flatMap((w) => [w, { ...w, ref: 'main', linkedRefs: {} }])) {
     const run = await freeze(o);
     assert.equal(read(path.join(run.repoDir, '..', 'framework', 'Knit.lua')), 'return "knit"\n', 'its linked repo, from the disk or its commit');
     await run.drop();
@@ -211,8 +218,18 @@ test("its app hands over the project's folder and its linked repos, and nothing 
   for (const more of ['diary', 'notes']) {
     put(alex, maps('framework', more));
     push(more);
-    await assert.rejects(freeze({ ref: more, linkedRefs: {} }), no(more));
+    for (const w of THERE) await assert.rejects(freeze({ ...w, ref: more, linkedRefs: {} }), no(more));
+    await (await freeze({ ref: more, linkedRefs: {} })).drop(); // the hub's own agents
   }
+  // Or the agent sends it along: a staged_dir from its own PC is a copy on the hub.
+  const staged = path.join(pc.hubData, 'from-machines', 'den_pc', 'c1', 'staged');
+  put(staged, { [PLAYTESTS_SCRIPTED_STAGED_LIST]: '{"code": "code"}', 'code/src/Round.lua': 'return "staged"\n' });
+  const sent = { on: null, askedFrom: 'den_pc', stagedDir: staged, stagedAs: '/Users/kim/staged' };
+  const fine = await freeze(sent);
+  assert.equal(read(path.join(fine.repoDir, 'src', 'Round.lua')), 'return "staged"\n');
+  await fine.drop();
+  put(path.join(staged, 'code'), maps('framework', 'notes'));
+  await assert.rejects(freeze(sent), no('notes'));
   // Or that has a link out of the repo.
   put(alex, maps('framework'));
   const to = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: alex, env: ENV, encoding: 'utf8', windowsHide: true, input: path.join(root, 'notes').replaceAll('\\', '/') }).trim();
@@ -220,14 +237,107 @@ test("its app hands over the project's folder and its linked repos, and nothing 
   git(alex, 'update-index', '--add', '--cacheinfo', `120000,${to},src/Notes`);
   git(alex, 'commit', '--quiet', '-m', 'link');
   git(alex, 'push', '--quiet', 'origin', 'HEAD:refs/heads/link');
-  await assert.rejects(freeze({ ref: 'link', linkedRefs: {} }), no('notes'));
+  for (const w of THERE) await assert.rejects(freeze({ ...w, ref: 'link', linkedRefs: {} }), no('notes'));
+  // Nor does this PC go to another computer because a project file or a link names one.
+  const nas = '\\\\nas.invalid\\art\\src';
+  const asked = [];
+  const realpath = fs.promises.realpath;
+  t.mock.method(fs.promises, 'realpath', (at, ...o) => { asked.push(String(at)); return realpath(at, ...o); });
+  put(alex, { 'default.project.json': JSON.stringify({ name: 'Hollow Game', tree: { $className: 'DataModel', ServerStorage: { Server: { $path: 'src' }, Art: { $path: nas } } } }) });
+  push('nas');
+  if (process.platform === 'win32') {
+    const away = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: alex, env: ENV, encoding: 'utf8', windowsHide: true, input: nas }).trim();
+    put(alex, maps('framework'));
+    git(alex, 'add', '-A');
+    git(alex, 'update-index', '--add', '--cacheinfo', `120000,${away},src/Nas`);
+    git(alex, 'commit', '--quiet', '-m', 'nas-link');
+    git(alex, 'push', '--quiet', 'origin', 'HEAD:refs/heads/nas-link');
+    for (const w of THERE) {
+      await assert.rejects(freeze({ ...w, ref: 'nas', linkedRefs: {} }), (e) => e.fault === 'yours' && /is on another computer/.test(e.message));
+      await assert.rejects(freeze({ ...w, ref: 'nas-link', linkedRefs: {} }), (e) => e.fault === 'yours' && /src\/Nas is a link to another computer/.test(e.message));
+    }
+    assert.deepEqual(asked.filter((at) => at.includes('nas.invalid')), []);
+  }
   // The project on that PC decides which repos it uses; a folder in no repo is never one.
   put(kim, maps('framework', 'diary'));
-  for (const o of [{}, { ref: 'diary', linkedRefs: {} }]) await (await freeze(o)).drop();
+  for (const o of THERE.flatMap((w) => [w, { ...w, ref: 'diary', linkedRefs: {} }])) await (await freeze(o)).drop();
   put(kim, maps('notes'));
-  await assert.rejects(freeze(), no('notes'));
+  for (const w of THERE) await assert.rejects(freeze(w), no('notes'));
   assert.deepEqual(left(pc.hubData), []);
   await until('nothing stays there', () => !left(pc.appData).length);
+});
+
+test('the code for an agent on another PC is without files that hold sign-ins: the run stops and names the file; for its own agents nothing changes', async (t) => {
+  const root = tmp();
+  const pc = pcs({ list: { closedFolders: [path.join(root, 'inner', 'src')] } });
+  t.after(pc.close);
+  const project = (dir) => ({ name: 'Hollow Game', projectPath: path.join(root, dir, 'default.project.json') });
+  put(path.join(root, 'game'), { ...GAME, 'Packages/Signal.lua': 'return 1', 'src/Credentials.lua': 'return {}' });
+  put(path.join(root, 'named'), { ...GAME, 'Packages/Signal.lua': 'return 1', 'src/credentials.json': '{}' });
+  put(path.join(root, 'inner'), { ...GAME, 'Packages/Signal.lua': 'return 1' });
+  const freeze = async (id, dir, o) => { const run = await pc.sources.freeze({ id, project: project(dir), ...o }); await run.whole; await run.drop(); };
+  for (const [on, askedFrom] of [['den_pc', 'win'], [null, 'den_pc']]) {
+    await freeze('fine', 'game', { on, askedFrom });
+    await assert.rejects(freeze('named', 'named', { on, askedFrom }), /credentials\.json' can't be used from another PC: files of that name hold sign-ins/);
+    await assert.rejects(freeze('inner', 'inner', { on, askedFrom }), /the user closed that folder/);
+    for (const dir of ['named', 'inner']) await freeze(`own-${dir}`, dir, { on });
+    pc.said.off = [askedFrom];
+    await assert.rejects(freeze('off', 'game', { on, askedFrom }), (e) => e.fault === 'user' && new RegExp(`'${askedFrom}' may not read`).test(e.message));
+    await freeze('own-off', 'game', { on });
+    pc.said.off = [];
+  }
+  assert.deepEqual([...new Set(pc.told)], ['den_pc'], 'its app has the newest before it is asked');
+
+  // A closed folder answers the same whether or not something is there, and a staged_dir on the hub is looked at like the rest.
+  const shut = path.join(root, 'shut');
+  put(shut, { 'kept/a.lua': 'return 1' });
+  pc.said.closedFolders = [shut];
+  const answers = [];
+  for (const name of ['kept', 'gone']) {
+    put(path.join(root, 'asks'), { ...GAME, 'Packages/Signal.lua': 'return 1', 'default.project.json': JSON.stringify({ name: 'Hollow Game', tree: { $className: 'DataModel', ServerStorage: { A: { $path: `../shut/${name}` } } } }) });
+    for (const [on, askedFrom] of [['den_pc', 'win'], [null, 'den_pc']]) answers.push(await freeze('asks', 'asks', { on, askedFrom }).then(() => 'read', (e) => e.message.replace(name, '')));
+  }
+  assert.match(answers[0], /the user closed that folder/);
+  assert.equal(new Set(answers).size, 1, answers.join('\n'));
+  put(path.join(root, 'staged'), { 'models/Shop.rbxm': 'not a model' });
+  put(path.join(root, 'staged'), { [PLAYTESTS_SCRIPTED_STAGED_LIST]: JSON.stringify({ models: [{ file: 'models/Shop.rbxm', parent: 'ReplicatedStorage', roots: ['Shop'], instances: 1 }] }) });
+  pc.said.closedFolders = [path.join(root, 'staged', 'models')];
+  const withModel = (o) => freeze('model', 'game', { stagedDir: path.join(root, 'staged'), ...o });
+  await assert.rejects(withModel({ on: null, askedFrom: 'den_pc' }), /the user closed that folder/);
+  await assert.rejects(withModel({ on: null }), /could not be read/);
+  assert.deepEqual([...left(pc.hubData), ...left(pc.appData)], []);
+});
+
+test("a project's worktree in a closed place comes with the worktree beside it of a repo the registered project links to, and with no other repo there", async () => {
+  const root = tmp();
+  const top = path.join(root, 'Users', 'alex');
+  const game = path.join(top, 'Games', 'hollow');
+  const frame = path.join(top, 'Games', 'framework');
+  const trees = path.join(top, '.trees');
+  const maps = (...others) => JSON.stringify({ name: 'Hollow Game', tree: { $className: 'DataModel', ServerStorage: { Server: { $path: 'src' }, ...Object.fromEntries(others.map((o) => [o, { $path: `../${o}` }])) } } });
+  put(game, { 'default.project.json': maps('framework'), 'src/Round.lua': 'return 1\n' });
+  put(frame, { 'Knit.lua': 'return "knit"\n' });
+  put(path.join(trees, 'diary'), { 'Day.lua': 'return "private"\n' });
+  for (const dir of [game, frame, path.join(trees, 'diary')]) { git(dir, 'init', '--quiet', '-b', 'main'); git(dir, 'add', '-A'); git(dir, 'commit', '--quiet', '-m', 'first'); }
+  git(root, 'clone', '--quiet', '--bare', game, 'origin.git');
+  git(game, 'remote', 'add', 'origin', path.join(root, 'origin.git'));
+  for (const [dir, name] of [[game, 'hollow'], [frame, 'framework']]) git(dir, 'worktree', 'add', '--quiet', '-b', 'work', path.join(trees, name));
+  put(path.join(trees, 'framework'), { 'Knit.lua': 'return "mine"\n' });
+  // A made-up home folder: the real temp folder, where all this is, is always let through.
+  const dataDir = tmp();
+  const rules = createRegistry();
+  const list = { off: [], readAnyway: [], closedFolders: [], closedNames: [], projects: [game] };
+  const closedPlaces = () => createClosedPlaces({ list, dataDir, system: { platform: process.platform, home: top, temp: [], systemFolders: [] } });
+  const sources = createSources({ rules, activity: new Activity(rules), dataDir, closedPlaces });
+  const project = { name: 'Hollow Game', projectPath: path.join(game, 'default.project.json') };
+  const freeze = () => sources.freeze({ id: 'r1', project, sourceDir: path.join(trees, 'hollow'), askedFrom: 'den_pc' });
+  const run = await freeze();
+  assert.equal(read(path.join(run.repoDir, '..', 'framework', 'Knit.lua')), 'return "mine"\n');
+  await run.drop();
+  // What only the worktree links to is not the registered project's.
+  put(path.join(trees, 'hollow'), { 'default.project.json': maps('framework', 'diary') });
+  await assert.rejects(freeze(), /diary.*can't be used from another PC: programs keep their own data/);
+  assert.deepEqual(left(dataDir), []);
 });
 
 test("change, staged_dir and ref on a paired PC's own project, by the hub's settings", async (t) => {
@@ -237,7 +347,7 @@ test("change, staged_dir and ref on a paired PC's own project, by the hub's sett
   t.after(pc.close);
   put(r.kim, { 'src/Round.lua': 'return "kim here"\n', 'src/Other.lua': 'return "unfinished"\n' });
   const project = r.project(r.kim);
-  const run = await pc.sources.freeze({ id: 'r1', project, on: 'den_pc', change: ['src/Round.lua'] });
+  const run = await pc.sources.freeze({ id: 'r1', project, on: 'den_pc', askedFrom: 'win', change: ['src/Round.lua'] });
   assert.equal(read(path.join(run.repoDir, 'src/Round.lua')), 'return "kim here"\n');
   assert.equal(fs.existsSync(path.join(run.repoDir, 'src/Other.lua')), false);
   assert.equal(run.code.main.branch, 'trunk', "the hub's setting, not that app's");
@@ -252,7 +362,7 @@ test("change, staged_dir and ref on a paired PC's own project, by the hub's sett
   const allowed = pcs({ values: { 'transfer.insert.allowedFolders': [r.root] } });
   t.after(allowed.close);
   const end = allowed.agentCall({ staged_dir: staged });
-  const both = await allowed.sources.freeze({ id: 'r3', project, on: 'den_pc', stagedDir: staged });
+  const both = await allowed.sources.freeze({ id: 'r3', project, on: 'den_pc', askedFrom: 'win', stagedDir: staged });
   over();
   end();
   assert.equal(read(path.join(both.repoDir, 'src/Shop.lua')), 'return "shop"\n');
@@ -263,7 +373,7 @@ test("change, staged_dir and ref on a paired PC's own project, by the hub's sett
   git(r.worktree, 'add', '-A');
   git(r.worktree, 'commit', '--quiet', '-m', 'work');
   git(r.worktree, 'push', '--quiet', 'origin', 'work');
-  const ref = await pc.sources.freeze({ id: 'r4', project, on: 'den_pc', ref: 'work', linkedRefs: {} });
+  const ref = await pc.sources.freeze({ id: 'r4', project, on: 'den_pc', askedFrom: 'win', ref: 'work', linkedRefs: {} });
   assert.equal(read(path.join(ref.repoDir, 'src/Round.lua')), 'return "kim\'s"\n');
   assert.equal(ref.code.source, 'ref');
 });
@@ -448,8 +558,8 @@ function gateway(t, { host = null, caller = null, values = {}, open = undefined 
   const files = {
     device: caller,
     where: (given) => { const m = /^(\w{2,}):(.+)$/.exec(given); return { machine: (m ? m[1] : caller) === 'mia' ? null : m ? m[1] : caller, path: m ? m[2] : given }; },
-    stat: async (at) => ({ path: at, kind: fs.existsSync(at) ? 'folder' : 'none', size: 0, modifiedAt: 0, inside: true }),
-    copy: async (at) => { copied.push(at); const to = path.join(pc.hubData, 'from-machines', 'x'); fs.cpSync(at, to, { recursive: true }); return to; },
+    stat: async ({ path: at }) => ({ path: at, kind: fs.existsSync(at) ? 'folder' : 'none', size: 0, modifiedAt: 0, inside: true }),
+    copy: async ({ path: at }) => { copied.push(at); const to = path.join(pc.hubData, 'from-machines', 'x'); fs.cpSync(at, to, { recursive: true }); return to; },
   };
   return { root, pc, copied, ...one, ...s, ask: async (args) => { const over = pc.agentCall(args); try { return await s.run({ project: 'Game', ...args }, { intent: 'Check the round flow', files }); } finally { over(); } } };
 }

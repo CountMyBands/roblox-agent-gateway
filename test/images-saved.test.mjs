@@ -108,9 +108,8 @@ test('save_image refusals each name their reason: unsaved sources, wrong extensi
   assert.match(r1.content[0].text, /Image saved at/);
   const r2 = await saveImage({ source: mine, destination: path.join(out, 'x.gif') });
   assert.equal(r2.refusal.decision.constant, 'capture.IMAGES_SAVE_IMAGE_EXTENSIONS');
-  const r3 = await saveImage({ source: mine, destination: path.join(out, 'x.jpg') });
-  assert.equal(r3.refusal.decision.constant, 'capture.IMAGES_SAVE_IMAGE_EXTENSIONS');
-  assert.match(r3.content[0].text, /the image is a PNG; name the destination \.png/);
+  const r3 = JSON.parse((await saveImage({ source: mine, destination: path.join(out, 'x.jpg') })).content[0].text);
+  assert.deepEqual([r3.ok, r3.path, fs.existsSync(r3.path), fs.existsSync(path.join(out, 'x.jpg'))], [true, path.join(out, 'x.png'), true, false], 'a PNG asked for as .jpg is saved as .png, and the answer has the path');
   const dest = path.join(out, 'exists.png');
   fs.writeFileSync(dest, 'old');
   const r4 = await saveImage({ source: mine, destination: dest });
@@ -118,7 +117,7 @@ test('save_image refusals each name their reason: unsaved sources, wrong extensi
   assert.match(r4.content[0].text, /pass overwrite: true/);
   assert.equal(body(await saveImage({ source: mine, destination: dest, overwrite: true })).ok, true);
   assert.deepEqual(fs.readFileSync(dest), PNG);
-  assert.equal(activity.list().filter((e) => e.kind === 'decision' && e.action === 'refuse').length, 4);
+  assert.equal(activity.list().filter((e) => e.kind === 'decision' && e.action === 'refuse').length, 3);
 });
 
 /** The refusal's rule, its line for the agent, and that nothing was written. @param {*} r @param {string} file */
@@ -226,8 +225,8 @@ test('only the newest saved images are remembered for from_tool', () => {
 test("a save_image mistake is the caller's: the wrong extension, no source, a relative destination", async () => {
   const { feature, dataDir, saveImage } = fixture();
   feature.save('screen_capture', imageResult(JPEG));
-  const wrong = await saveImage({ from_tool: 'screen_capture', destination: path.join(dataDir, 'out.png') });
-  assert.match(wrong.refusal.message, /the image is a JPEG/);
+  const wrong = await saveImage({ from_tool: 'screen_capture', destination: path.join(dataDir, 'out.gif') });
+  assert.match(wrong.refusal.message, /must end in \.png/);
   assert.equal(refusalFault(wrong.refusal.decision, wrong.refusal.message), 'yours');
   for (const args of [{ destination: path.join(dataDir, 'out.png') }, { from_tool: 'screen_capture', destination: 'out.jpg' }, { from_tool: 'video_capture', destination: path.join(dataDir, 'out.jpg') }]) {
     assert.equal(faultOf(await saveImage(args)), 'yours', JSON.stringify(args));

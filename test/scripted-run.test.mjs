@@ -2299,7 +2299,7 @@ test('units: a short start, then polls read the report under the run id (start a
   const start = s.calls.find((c) => c.tool === 'units');
   const poll = s.calls.find((c) => c.tool === 'unitsPoll');
   assert.equal(start.timeoutMs, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
-  assert.equal(poll.timeoutMs, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS);
+  assert.ok(poll.timeoutMs > PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS - 60_000 && poll.timeoutMs <= PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, `as long as the units still have (${poll.timeoutMs})`);
   assert.deepEqual([start.datamodel, poll.datamodel], ['Edit', 'Edit']);
   const ids = [start, poll].map((c) => /"__RAGUnits_" \.\. "([^"]+)"/.exec(c.args.code)?.[1]);
   assert.ok(ids[0] && ids[0] === ids[1], 'the poll reads the run the start began');
@@ -2396,6 +2396,29 @@ test("units: a Studio that takes the call and never answers is not called a lost
   assert.deepEqual([value.verdict, value.fault], ['untested', 'roblox']);
   assert.match(value.reason, /Studio did not answer while they ran \(.*got no answer from.*\)\. A unit test that never yields freezes Studio like this too/);
   assert.doesNotMatch(value.reason, /connection|link/i);
+});
+
+// 2027-01-02, run_4cbd9be3: a unit held edu's Studio for over 40 s; its answer came 1.5 s after the poll was given up.
+test('units: a Studio one unit holds for longer than a usual poll keeps its copy, and the units pass there', async () => {
+  const { projects } = oneProject(tmp());
+  let clock = 1_000_000;
+  const held = PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS + 15_000;
+  const report = JSON.stringify({ Ok: true, Seconds: 55, Cases: [{ Suite: 'Npc', Case: 'spins', Status: 'pass', Seconds: 55, Side: 'Edit' }] });
+  /** @type {*} */
+  let s;
+  s = setup({
+    projects, now: () => clock, machines: () => ['de', 'agent'],
+    studio: (kind, target) => {
+      if (kind !== 'unitsPoll') return undefined;
+      const limit = s.calls.filter((c) => c.tool === 'unitsPoll').at(-1).timeoutMs;
+      clock += Math.min(held, limit);
+      return limit < held ? timedOut(target) : report;
+    },
+  });
+  const { value } = await s.run({ project: 'Game', suites: [] });
+  assert.equal(value.verdict, 'passed', JSON.stringify(value));
+  assert.equal(value.units.passed, 1);
+  assert.equal(opens(s).length, 1, 'no second copy was needed');
 });
 
 test('a real failing case keeps the run failed when its copy is lost after it', async () => {
@@ -2641,9 +2664,10 @@ test("PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES: a copy whose machine stops answerin
       return target === lostOn && s.sent.get(target)?.names?.includes('Hud') ? timedOut(target) : undefined;
     },
   });
-  const { value } = await s.run({ project: 'Game', suites: ['Round', 'Hud'], unit: true, copies: 1 });
+  const { value } = await s.run({ project: 'Game', suites: ['Round', 'Hud'], unit: true, copies: 1, clip: true });
   assert.equal(value.ok, true, JSON.stringify(value));
   assert.equal(value.error, undefined);
+  assert.equal(value.clip, 'C:/clips/a.mp4', 'the clip asked for is of the copy that took over');
   assert.deepEqual([value.suites.passed, value.suites.failed], [2, 0], 'Round from the lost copy, Hud from the new one');
   assert.equal(value.units.passed, 2, 'the units that ran in the lost copy keep their results');
   const [first, second] = opens(s);
@@ -2927,6 +2951,10 @@ test('overrides: set in the copy before the harness, echoed (key, old, new) in t
   assert.match(d.summary, /ReplicatedStorage\.Common\.Shared\.Settings set in agent:copy2 for this run only: Body\.Machine false -> true, Speed false -> 12$/);
   const record = s.feature.runs.list()[0];
   assert.deepEqual(record.overrides, value.overrides);
+  // Left out in the next run: the same module, and the answer names it (54 refused runs in two days, 2027-01-01).
+  const next = (await s.run({ project: 'Game', overrides: { Speed: 9 } })).value;
+  assert.equal(next.ok, true, JSON.stringify(next));
+  assert.equal(next.overrides_module, 'ReplicatedStorage.Common.Shared.Settings');
 });
 
 test('overrides: a key that does not resolve fails the run before Units and Play; a bad request answers before any copy opens', async () => {
@@ -3014,6 +3042,19 @@ test('2026-12-10 wedge: a copy waiting for room on a full machine frees the laun
   // Each copy gives its slot back once it has closed, just after its run answers.
   await until(() => s.feature.summary().running === 0);
   assert.deepEqual(s.feature.summary().machines.map((m) => [m.machine, m.running, m.slots]), [['edu', 0, 0], ['agent', 0, 2]]);
+});
+
+test('a machine whose memory fits one copy is given one, whatever its number says: the next run goes elsewhere (2027-01-01)', async () => {
+  const { projects } = oneProject(tmp());
+  const went = [];
+  const open = async (args) => { went.push(args.machine); await until(() => went.length === 2); return undefined; };
+  const s = setup({ projects, open, machines: () => ['edu', 'agent'], values: perMachine({ edu: 4, agent: 1 }), fits: (m) => (m === 'edu' ? 1 : null) });
+  const runs = [await startRun(s, { suites: ['Round'] }, 'first'), await startRun(s, { suites: ['Round'] }, 'second')];
+  for (const r of runs) {
+    const a = await s.feature.tools[0].handler({ project: 'Game', result_of: r.run, wait_seconds: 30 }, {}).then((x) => JSON.parse(textOf(x)));
+    assert.equal(a.ok, true, a.error);
+  }
+  assert.deepEqual(went, ['edu', 'agent']);
 });
 
 test('2026-12-10 regression: with every machine\'s slots taken by Studios run_playtest does not hold, runs wait in line (never fail); a copy waiting for room moves only once another machine has room', async () => {

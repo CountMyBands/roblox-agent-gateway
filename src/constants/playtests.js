@@ -476,12 +476,14 @@ export const PLAYTESTS_SCRIPTED_CLIENTS_NEVER_CONNECTED_TEXT = "{connected} of {
 /**
  * How many runs needing one copy slot may go ahead of a multi-client run at the front of the line, into slots that
  * would otherwise sit free while it waits for all the slots it needs (its server and players, clients + 1). After that the
- * line drains for it: nobody else starts until it fits, except on a machine it never goes to (too small for it, or one that failed it).
+ * machine drains for it: nobody else starts there until it fits. Only one machine is kept free like this, the one expected to
+ * have the slots first; the others take the runs behind it as before.
  *
  * Why: strictly first come, first served, a two-player run at the front kept two of the three slots empty for 20+
  *   minutes behind one long copy while nineteen runs waited (another game, 2026-12-07). Letting a bounded number go
  *   ahead fills those slots now and delays the multi-client run by at most about one copy's run; with no bound,
- *   runs going ahead could keep it waiting for good.
+ *   runs going ahead could keep it waiting for good. Until 2027-01-02 every machine big enough was kept free, though the
+ *   run starts on one: about a sixth of all slots sat empty while 14 runs waited.
  * Applies to: run_playtest
  */
 export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS = 2;
@@ -830,11 +832,19 @@ export const PLAYTESTS_SCRIPTED_UNITS_ONLY_WHEN_ASKED_TEXT = 'The unit tests did
  *   2026-12-20 to 12-24 no unfiltered unit run of one large game answered in time (53 ended at the limit with no
  *   results), and one module alone took 86 s. The report is read only once every unit is done, so a set that runs
  *   over loses all of its results.
+ *   Each poll may wait as long as is left of it, never less than PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS: a Studio answers
+ *   nothing while a unit works without a pause, and with 40 s per poll 25 copies were closed as lost in the middle of
+ *   their units from 2027-01-01 to 01-02, on slower machines; one had answered 1.5 s after its poll was given up.
+ *   A Studio that closes still ends the poll at once (health.HEALTH_END_CALLS_ON_STUDIO_DISCONNECT), and no single
+ *   poll waits longer than health.HEALTH_FORWARD_TIMEOUT_MAX_MS.
+ *   It was 600 s until 2027-01-02: on the slowest machine two whole sets of 4,800 cases took about 570 s, and of 11
+ *   that were cut off there about 4 would have needed 604 to 628 s. A set that runs over is a failed run, not one that
+ *   goes to another machine.
  * v2: lib/scripted-playtests.js:33
  * Applies to: run_playtest
  * Was the fixed rule playtests.scripted.unitTimeoutMs.
  */
-export const PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS = 600_000;
+export const PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS = 900_000;
 
 /**
  * Longest unit report sent back whole (characters); a longer one keeps every case that did not pass and only counts the passing ones (PassedOmitted).
@@ -921,7 +931,8 @@ export const PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS = 30_000;
 /**
  * One result poll, time limit (ms).
  *
- * Why: Bounds each execute_luau call that reads suite results.
+ * Why: Bounds each execute_luau call that reads suite results. A poll of the unit tests may wait longer
+ *   (PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS).
  * v2: lib/scripted-playtests.js:376
  * Applies to: run_playtest
  * Was the fixed rule playtests.scripted.pollTimeoutMs.
