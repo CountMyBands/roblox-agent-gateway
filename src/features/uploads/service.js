@@ -214,16 +214,23 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   // ------------------------------------------------------------ the gate
 
   // When locked, an approval still records the decision but nothing is sent
-  // to Roblox. Checked at the last possible moment, inside the queue.
-  queue.beforeRun = (request) => {
+  // to Roblox. Checked at the last possible moment, inside the queue, and by
+  // what goes up without the queue (animations that need no approval).
+  /** Why nothing may be sent now, or null. @param {string} what @param {object} detail */
+  const lockedWhy = (what, detail) => {
     if (forcedLock) {
-      const d = activity.decide({ constant: 'uploads.UPLOADS_LOCKED_BY_LAUNCH_FLAG', action: 'refuse', summary: `Did not upload request #${request.id}: uploads are locked by the launch flag`, detail: { id: request.id, flag: UPLOADS_LOCKED_BY_LAUNCH_FLAG } });
-      throw new Error(d.forAgent());
+      const d = activity.decide({ constant: 'uploads.UPLOADS_LOCKED_BY_LAUNCH_FLAG', action: 'refuse', summary: `Did not upload ${what}: uploads are locked by the launch flag`, detail: { ...detail, flag: UPLOADS_LOCKED_BY_LAUNCH_FLAG } });
+      return d.forAgent();
     }
     if (rules.get('uploads.locked')) {
-      const d = activity.decide({ rule: 'uploads.locked', action: 'refuse', summary: `Did not upload request #${request.id}: uploads are locked`, detail: { id: request.id } });
-      throw new Error(d.forAgent());
+      const d = activity.decide({ rule: 'uploads.locked', action: 'refuse', summary: `Did not upload ${what}: uploads are locked`, detail });
+      return d.forAgent();
     }
+    return null;
+  };
+  queue.beforeRun = (request) => {
+    const why = lockedWhy(`request #${request.id}`, { id: request.id });
+    if (why) throw new Error(why);
   };
 
   const willScreen = (/** @type {*} */ request) => Boolean(rules.get('screening.enabled')) && worthScreening(request);
@@ -1323,6 +1330,8 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     const asWho = groupId ? `group ${groupId}${account?.group ? ` (as user ${account.userId}, ${account.group.role ?? 'member'}, rank ${account.group.rank ?? '?'})` : ''}` : "the Studio's signed-in user";
     const animation = { description, groupId, asWho };
     if (rules.get('uploads.autoUpload.animations')) {
+      const locked = lockedWhy('animations', { target: target.fullId });
+      if (locked) return fail(locked);
       const outcome = await uploadStudioAnimations(target, paths, animation);
       if (outcome.error) return result({ ok: false, stage: 'upload', error: outcome.error }, true);
       const report = outcome.report;
@@ -1384,6 +1393,8 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     }
     const animation = { description, creator, creatorType, keyLabel, asWho };
     if (rules.get('uploads.autoUpload.animations')) {
+      const locked = lockedWhy('animations', { target: target.fullId });
+      if (locked) return fail(locked);
       const report = await uploadKeyAnimations(target, paths, animation);
       const ok = report.failed === 0;
       return result({ ok, ...report, note: ok ? UPLOADS_TEXT_ANIMATIONS_OK : UPLOADS_TEXT_ANIMATIONS_FAILED }, !ok && report.uploaded === 0);
