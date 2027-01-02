@@ -111,8 +111,10 @@ function notifyPerApp(f) {
 
 /**
  * open_place no longer follows the Mode but "Agents may open places here" (studio.launch.agentsMayOpen, the user
- * 2027-01-01). Off on the hub where there are other machines to open on: it is the PC someone works on. A machine whose
- * Mode kept agents' places out takes them now, so it starts with every place that is closed to agents on any machine.
+ * 2027-01-01). With several machines it starts on where playtests go (Playtest, Both) and off on the PCs people work on:
+ * the hub and the machines in Developer. Where no other machine takes playtests, those in Developer keep taking agents'
+ * places, and with every other machine Off the hub does, so agents always have a machine. A machine whose Mode kept
+ * agents' places out takes them now, so it starts with every place that is closed to agents on any machine.
  * @param {any} f
  */
 function agentsMayOpenPerMachine(f) {
@@ -122,7 +124,11 @@ function agentsMayOpenPerMachine(f) {
   const CLOSED = 'studio.launch.placesAgentsCantOpen';
   const closed = [...new Set(Object.values(machines).flatMap((own) => own?.[CLOSED] ?? []))];
   for (const own of Object.values(machines)) if (own?.['machines.mode'] === 'playtest' && closed.length) own[CLOSED] = [...closed];
-  if (hub && Object.keys(machines).some((id) => id !== hub)) machines[hub] = { ...machines[hub], 'studio.launch.agentsMayOpen': false };
+  const others = Object.keys(machines).filter((id) => id !== hub);
+  const inMode = (/** @type {string[]} */ ...modes) => others.filter((id) => modes.includes(machines[id]?.['machines.mode'] ?? 'developer'));
+  const tests = inMode('playtest', 'both');
+  const takes = tests.length ? tests : inMode('developer');
+  if (hub && takes.length) for (const id of [hub, ...inMode('developer')]) if (!takes.includes(id)) machines[id] = { ...machines[id], 'studio.launch.agentsMayOpen': false };
   return { ...f, values: { ...values, ...(Object.keys(machines).length ? { machines } : {}) }, schemaVersion: 16 };
 }
 

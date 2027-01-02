@@ -8,6 +8,7 @@ import { defineRule, t } from '../src/rules/define.js';
 import { Registry } from '../src/rules/registry.js';
 import { OLDEST_MIGRATED_SCHEMA, RuleLocked, RuleStore, SCHEMA_VERSION } from '../src/rules/store.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
+import { openPlaceHere } from '../src/core/machineMode.js';
 import { Decision, RuleRefusal } from '../src/rules/decision.js';
 
 const gap = defineRule({
@@ -198,18 +199,22 @@ test('14 -> 15: testCopies.keepStudioOpen values are dropped at every scope (pre
   assert.deepEqual(file.migrations.map((m) => [m.from, m.to, m.backup]), [[14, 15, backup], [15, 16, backup]]);
 });
 
-test("15 -> 16: agents open places on any machine but the hub, where others are there to open on; a place closed to agents somewhere stays closed on the machines that newly take places (the user 2027-01-01)", () => {
+test("15 -> 16: agents open places where playtests go, not on the PCs people work on (the hub, Developer), and always have a machine left; a place closed to agents somewhere stays closed on the machines that newly take places (the user 2027-01-01)", () => {
   const load = (/** @type {*} */ values) => {
     const dir = tmp();
     fs.writeFileSync(path.join(dir, 'rules.json'), JSON.stringify({ schemaVersion: 15, migrations: [], values }));
     return new RuleStore(dir, createRegistry()).registry;
   };
   const r = load({ global: { 'machines.hub': 'pc' }, machines: {
-    pc: { 'machines.mode': 'developer', 'studio.launch.placesAgentsCantOpen': ['7'] }, mac: { 'machines.mode': 'playtest' }, lap: { 'machines.mode': 'developer' },
+    pc: { 'machines.mode': 'developer', 'studio.launch.placesAgentsCantOpen': ['7'] }, mac: { 'machines.mode': 'playtest' }, lap: { 'machines.mode': 'developer' }, duo: { 'machines.mode': 'both' }, off: { 'machines.mode': 'off' },
   } });
-  assert.deepEqual(['pc', 'mac', 'lap'].map((machine) => r.get('studio.launch.agentsMayOpen', { machine })), [false, true, true]);
-  assert.deepEqual(['pc', 'mac', 'lap'].map((machine) => r.get('studio.launch.placesAgentsCantOpen', { machine })), [['7'], ['7'], []], 'lap opened it before, and still does');
+  const takers = (/** @type {*} */ reg, /** @type {string[]} */ ids) => ids.filter((machine) => openPlaceHere(reg, machine));
+  assert.deepEqual(takers(r, ['pc', 'mac', 'lap', 'duo', 'off']), ['mac', 'duo']);
+  assert.deepEqual(['pc', 'mac', 'lap'].map((machine) => r.get('studio.launch.placesAgentsCantOpen', { machine })), [['7'], ['7'], []], 'only a machine that newly takes places gets the list');
   assert.equal(load({ global: { 'machines.hub': 'pc' }, machines: { pc: {} } }).get('studio.launch.agentsMayOpen', { machine: 'pc' }), true, 'one PC: agents still have a place to work');
+  const hubIs = (/** @type {*} */ machines) => takers(load({ global: { 'machines.hub': 'pc' }, machines }), Object.keys(machines));
+  assert.deepEqual(hubIs({ pc: { 'machines.mode': 'developer' }, lap: { 'machines.mode': 'developer' }, new: {} }), ['lap', 'new'], 'every machine in Developer: the others take them, the hub does not');
+  assert.deepEqual(hubIs({ pc: { 'machines.mode': 'both' }, lap: { 'machines.mode': 'off' } }), ['pc'], 'every other machine Off: the hub');
 });
 
 test('a rules.json at the current schema loads as it is: no backup, no record', () => {
