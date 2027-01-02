@@ -3969,7 +3969,7 @@ export function createFeature(ctx) {
     // overrides (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY): checked and found now, so a bad one answers before any copy opens.
     // No module named: the game file's settings, else the one this project's newest tested run with overrides named.
     if (args.overrides != null && args.overrides_module == null && projects.length === 1) {
-      const module = game?.settings ?? runsOf(projects[0].id).filter((r) => r.overridesModule && (r.state === 'passed' || r.state === 'failed')).sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0]?.overridesModule;
+      const module = game?.settings ?? runsOf(projects[0].id, callCtx).filter((r) => r.overridesModule && (r.state === 'passed' || r.state === 'failed')).sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0]?.overridesModule;
       if (module) args = { ...args, overrides_module: module };
     }
     const asked = parseOverrides(args.overrides, args.overrides_module);

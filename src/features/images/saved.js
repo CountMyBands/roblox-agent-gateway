@@ -234,19 +234,22 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
     }
     const to = files.where(args.destination, { write: true });
     const overwrite = args.overwrite === true;
-    const { destination: at, note } = endingFor(to.path, formatIn(bytes));
+    // The app on that PC writes only the file the call named, so a wrong ending is said, not changed.
+    const { destination: right } = endingFor(to.path, formatIn(bytes));
+    if (right !== to.path) return json({ ok: false, fault: 'yours', error: `the image is a ${formatIn(bytes) === 'png' ? 'PNG' : 'JPEG'}; name the destination ${path.extname(right)}.` }, true);
+    const at = to.path;
     if (to.machine === null) {
       if (!path.isAbsolute(at)) return json({ ok: false, fault: 'yours', error: 'destination must be a full path, ending in .png or .jpg.' }, true);
       const { destination, target } = checkPlace(path.resolve(at), overwrite);
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, bytes);
-      return json({ ok: true, path: destination, source, bytes: bytes.length, ...note });
+      return json({ ok: true, path: destination, source, bytes: bytes.length });
     }
     const listed = /** @type {string[]} */ (rules.get('capture.saveImage.allowedFolders'));
     const s = await files.stat(at, { missing: true, ...(listed.length ? { within: listed } : {}) });
     if (s.inside === false) refuse({ rule: 'capture.saveImage.allowedFolders', action: 'refuse', summary: `Refused save_image: ${at} on '${files.device}' is outside the folders it may write into`, detail: { path: at, folders: `${listed.join(', ')} (on '${files.device}')` } });
     if (s.kind !== 'none' && IMAGES_SAVE_IMAGE_OVERWRITE_NEEDS_FLAG && !overwrite) refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_OVERWRITE_NEEDS_FLAG', action: 'refuse', summary: `Refused save_image: ${at} already exists on '${files.device}'`, detail: { destination: at } });
-    return json({ ok: true, path: await files.write(bytes, { path: at, overwrite, folders: true }), source, bytes: bytes.length, ...note });
+    return json({ ok: true, path: await files.write(bytes, { path: at, overwrite, folders: true }), source, bytes: bytes.length });
   }
 
   /** save_image. @param {Record<string, *>} args @returns {ToolResult} */
