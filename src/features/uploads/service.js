@@ -2148,7 +2148,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         : state === 'running' ? 'it is being screened right now'
           : state === 'done' ? 'the screening already answered'
             : request.partRunning ? 'part of it is uploading right now'
-              : !rules.get('screening.enabled') ? 'screening is off (Settings > Uploads & screening)'
+              : !rules.get('screening.enabled') ? 'screening is off (Settings > Uploads)'
                 : !willScreen(request) ? 'it has nothing the screening looks at'
                   : null;
       if (problem) throw Object.assign(new Error(`Request ${id} can't be screened again: ${problem}.`), { status: 409 }); // not-a-rule: HTTP conflict

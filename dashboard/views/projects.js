@@ -269,7 +269,7 @@ export function stateWord(p) {
     return sd.retrying ? { word: s.word, tone: '', ...of(s.key), tip: s.tip } : { word: s.word, state: 'notSyncing', tone: '', key: null, level: 'fine', tip: s.tip };
   }
   if (p.connecting && p.state === 'running') return { word: 'Connecting…', state: 'connecting', tone: '', key: null, level: 'fine', tip: 'Waiting for the window to confirm the sync' };
-  const WORDS = { syncing: 'Syncing', starting: 'Starting', running: 'Not syncing', stopped: 'Stopped' };
+  const WORDS = { syncing: 'Syncing', starting: 'Starting', running: 'Running', stopped: 'Stopped' };
   return { word: /** @type {*} */ (WORDS)[p.state] ?? 'Stopped', state: /** @type {*} */ (WORDS)[p.state] ? p.state : 'stopped', tone: '', key: null, level: 'fine', tip: null };
 }
 

@@ -232,25 +232,11 @@
 .dv-pt-row > svg { width: 14px; height: 14px; color: var(--muted); flex: none; }
 .dv-pt-l { flex: 1 1 auto; min-width: 0; }
 /* A row about the one above it (Blender's Install): its words start under that one's. */
-.dv-pt-sub { padding-left: 26px; }
-.dv-pt-sub .btn { flex: none; height: 28px; }
 .dv-pt-v { flex: none; font-size: 12.5px; color: var(--muted); }
 .dv-pt-v.mono { min-width: 52px; text-align: center; font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .dv-pt-n { flex: none; width: 52px; height: 28px; padding: 0 8px; text-align: center; font-weight: 600; }
-.dv-pt-row + .dv-pt-places { border-top: 1px solid var(--hair); }
 /* Places agents can't open: each place id a chip with its remove button always showing, then the add box and its
    button, all under the row's label (past the icon column). */
-.dv-pt-chips { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 0 4px 8px 26px; padding: 0; }
-.dv-pt-chip { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 3px 0 10px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--page); font-size: 12.5px; color: var(--ink-2); }
-.dv-pt-chip.ro { height: 26px; padding-right: 10px; }
-.dv-pt-x { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: var(--raised); color: var(--ink-2); cursor: pointer; }
-.dv-pt-x:hover { background: var(--surface-3); color: var(--ink); }
-.dv-pt-x:disabled { cursor: default; }
-.dv-pt-x svg { width: 14px; height: 14px; }
-.dv-pt-none { margin: -4px 4px 6px 26px; font-size: 12.5px; color: var(--muted); }
-.dv-pt-add { display: flex; align-items: center; gap: 6px; margin: 0 4px 4px 26px; }
-.dv-pt-add .field { flex: 1 1 auto; min-width: 0; height: 28px; padding: 0 8px; font-size: 12.5px; }
-.dv-pt-add .btn { flex: none; height: 28px; }
 .dv-pt-err { display: flex; align-items: center; gap: 6px; padding: 6px 4px 0; font-size: 12px; color: var(--critical); }
 .dv-divider { border: 0; border-top: 1px solid var(--hair); margin: 2px 0; }
 

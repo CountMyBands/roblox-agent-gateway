@@ -633,7 +633,7 @@ export async function mount(ctx) {
     /** @type {HTMLInputElement|null} */ (dialogEl.querySelector('input[type=password]'))?.focus();
   }
 
-  /** The keys for the screening engines' custom endpoints (Settings › Uploads & screening › Codex / Claude Code endpoint): set or not, never the value. */
+  /** The keys for the screening engines' custom endpoints (Settings, by Search: Codex / Claude Code endpoint): set or not, never the value. */
   function endpointSection() {
     const all = data.screeningEndpoints ?? {};
     const call = (/** @type {() => Promise<*>} */ fn, /** @type {string} */ done, /** @type {string} */ failed) => async () => {

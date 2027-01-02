@@ -403,7 +403,7 @@ export const AGENT_TEXT_REFUSALS_PLAY_DISABLED = "Play is turned off for agents 
  * v2: server.js:2378
  * Was the fixed rule agentText.refusals.playDisabledFixEverywhere.
  */
-export const AGENT_TEXT_REFUSALS_PLAY_DISABLED_FIX_EVERYWHERE = "Ask the user to turn start_stop_play back on (Settings › All machines › Tools).";
+export const AGENT_TEXT_REFUSALS_PLAY_DISABLED_FIX_EVERYWHERE = "Ask the user to turn start_stop_play back on (Settings, search for tools).";
 
 /**
  * Fix when Play is off on one machine.
@@ -412,7 +412,7 @@ export const AGENT_TEXT_REFUSALS_PLAY_DISABLED_FIX_EVERYWHERE = "Ask the user to
  * v2: server.js:2378
  * Was the fixed rule agentText.refusals.playDisabledFixMachine.
  */
-export const AGENT_TEXT_REFUSALS_PLAY_DISABLED_FIX_MACHINE = "Pick another Studio whose agentPlay is true in list_roblox_studios, or ask the user to turn start_stop_play back on for '{machine}' (Settings › '{machine}' › Tools).";
+export const AGENT_TEXT_REFUSALS_PLAY_DISABLED_FIX_MACHINE = "Pick another Studio whose agentPlay is true in list_roblox_studios, or ask the user to turn start_stop_play back on for '{machine}' (Settings, search for tools).";
 
 /**
  * Refusal: tool turned off.
@@ -457,7 +457,7 @@ export const AGENT_TEXT_REFUSALS_INVALID_TARGET = "Tool '{tool}' needs a target_
  *   says to wait. {where}: the machines; {settings}: the tool switches that turned Play off.
  * Applies to: open_test_copy, run_playtest
  */
-export const AGENT_TEXT_REFUSALS_COPY_PLAY_DISABLED = "Agents may not press Play on {where} (setting: {settings}), so no test copy was opened: nothing could be playtested in it. This is final - do not wait or retry. Ask the user to turn start_stop_play back on (Settings › Tools), or report the test as untested.";
+export const AGENT_TEXT_REFUSALS_COPY_PLAY_DISABLED = "Agents may not press Play on {where} (setting: {settings}), so no test copy was opened: nothing could be playtested in it. This is final - do not wait or retry. Ask the user to turn start_stop_play back on (Settings, search for tools), or report the test as untested.";
 
 /**
  * Refusal: no machine that allows playtests can take a copy.

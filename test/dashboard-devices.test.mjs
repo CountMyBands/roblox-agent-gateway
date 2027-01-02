@@ -269,7 +269,7 @@ test('the side panel: "Host a Rojo project here" only on the hub\'s dashboard; a
   assert.deepEqual(D.hostAction(col('win'), { hub: true }), { enabled: true, href: '#/host-rojo/win' });
   const igloo = D.hostAction(col('igloo'), { hub: true });
   assert.equal(igloo.enabled, false);
-  assert.match(igloo.tip, /^Allow it in Settings › Kim's PC › /);
+  assert.match(igloo.tip, /Settings/);
   for (const id of ['agent', 'win', 'igloo']) assert.equal(D.hostAction(col(id), { hub: false }), null, 'a paired device never sees it');
 });
 
@@ -1423,13 +1423,11 @@ test('a machine panel\'s Playtests section (the user 2026-12-15: "have a playtes
   const src = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf-8');
   assert.match(src, /playtestSection\(c, m, hub\),\s*panelSection\('Studio windows'/, 'above Studio windows');
   assert.match(src, /post\('\/settings', \{ rule, scope: 'machine', target: machineId, value \}\)/, 'the Settings page\'s write, nothing of its own');
-  assert.deepEqual(D.PLAYTEST_RULES, { 'machines.mode': 'Mode', 'studio.launch.agentsMayOpen': 'Agents may open places here', 'testCopies.maxPerMachine': 'Test copies at once', 'studio.launch.placesAgentsCantOpen': "Places agents can't open", 'blender.allowed': 'Can open Blender' });
+  assert.deepEqual(D.PLAYTEST_RULES, { 'machines.mode': 'Mode', 'studio.launch.agentsMayOpen': 'Agents may open places here', 'testCopies.maxPerMachine': 'Test copies at once', 'blender.allowed': 'Can open Blender' });
   // The Mode section (the user 2026-12-19): Off, Developer, Playtest, Both; copies in Playtest/Both, places in all but Off.
-  assert.deepEqual(D.MODES.map((x) => x.label), ['Off', 'Developer', 'Playtest', 'Both']);
+  assert.deepEqual(D.MODES.map((x) => x.label), ['Off', 'Editing', 'Playtests', 'Both']);
   assert.deepEqual(['off', 'developer', 'playtest', 'both'].map((x) => D.modeRows(x)), [
     { copies: false, places: false, blender: false }, { copies: false, places: true, blender: true }, { copies: true, places: true, blender: true }, { copies: true, places: true, blender: true }]);
-  assert.equal(D.panelPlaceId(' https://www.roblox.com/games/123456/Hollow-Game '), '123456');
-  assert.equal(D.panelPlaceId('987'), '987');
   const m = await startGateway([mockMachine('win'), mockMachine('agent')], { mode: 'full' });
   t.after(() => m.close());
   const machineOf = async (id) => (await m.api('GET', '/devices-map')).body.machines.find((x) => x.id === id);
@@ -1447,9 +1445,9 @@ test('a machine panel\'s Playtests section (the user 2026-12-15: "have a playtes
   assert.equal((await machineOf('agent')).roles.includes('playtests'), true);
 });
 
-test("the open machine panel redraws when its Mode, Test copies at once or Places agents can't open change, and when a save finishes (QA 2026-12-20: a Mode click said Saved but the panel kept the old mode)", () => {
+test("the open machine panel redraws when its Mode or Test copies at once change, and when a save finishes (QA 2026-12-20: a Mode click said Saved but the panel kept the old mode)", () => {
   const js = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf8');
   const extra = js.match(/const panelExtra = sel\?\.kind === 'machine'\s*\?\s*\[([\s\S]*?)\]\s*:/)?.[1] ?? '';
-  for (const field of ['mode', 'agentsMayOpen', 'testCopiesMax', 'placesAgentsCantOpen']) assert.match(extra, new RegExp(`selMachine\\?\\.${field}\\b`), `panelExtra watches ${field}`);
+  for (const field of ['mode', 'agentsMayOpen', 'testCopiesMax']) assert.match(extra, new RegExp(`selMachine\\?\\.${field}\\b`), `panelExtra watches ${field}`);
   assert.match(extra, /playtestSaid\.entries\(\)/, 'panelExtra watches the Mode section\'s save state');
 });

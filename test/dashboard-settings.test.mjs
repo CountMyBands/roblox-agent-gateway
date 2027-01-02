@@ -35,14 +35,14 @@ test('notifications are each app\'s own: under General for the app Settings is o
   for (const id of ownRows) { assert.equal(placed.global.get(id), 'general'); assert.ok(!placed.machine.has(id), `${id} not on a machine's page`); }
 });
 
-test('every rule has a place: global ones on a page, machine-only ones on each machine page', () => {
+test('every setting is in exactly one place: on a page, or handled by the gateway and found by Search; a merged row names real settings', () => {
   const placed = S.placeRules(defs.map((d) => ({ id: d.id, scopes: [...d.scopes] })));
-  assert.deepEqual(placed.otherGlobal, [], 'global rules no page shows (they would fall under General · Other)');
-  assert.deepEqual(placed.otherMachine, [], 'machine rules no machine section shows');
-  for (const d of defs) {
-    if (d.scopes.includes('global')) assert.ok(placed.global.has(d.id), `${d.id} on a global page`);
-    if (d.scopes.includes('machine') && !S.NOT_SHOWN_YET.has(d.id) && !ownRows.includes(d.id)) assert.ok(placed.machine.has(d.id), `${d.id} on the machine page`);
-  }
+  assert.deepEqual([placed.otherGlobal, placed.otherMachine], [[], []], 'nothing falls under Other');
+  for (const id of S.HANDLED) assert.ok(ids.has(id), `${id} is a rule`);
+  for (const g of Object.values(S.GROUPS)) for (const id of g.rules) assert.ok(ids.has(id) && !S.HANDLED.has(id), `${id} is set by "${g.title}" alone`);
+  const rows = [...Object.values(S.PAGES).flatMap((p) => p.sections), ...S.MACHINE_SECTIONS].flatMap((s) => s.rows).filter((r) => !r.startsWith('@'));
+  assert.equal(new Set(rows).size, rows.length, 'no setting is on two pages');
+  for (const id of rows) assert.ok(!S.HANDLED.has(id), `${id} is on a page`);
 });
 
 test('G13: Start at login (app.launchAtLogin) is on the machine page now that the app shell reads it', () => {
@@ -71,7 +71,7 @@ test('the layout names only real rules, and each in a scope it has', () => {
   }
 });
 
-test('Playtest order (Alex 2026-12-07): All machines > Playtests lists the saved order, then every other machine with Playtests here on; a machine turned off since stays, marked off; Recent changes say "spread evenly" for none', () => {
+test('Playtest order (Alex 2026-12-07): the list is the saved order, then every other machine with Playtests here on; a machine turned off since stays, marked off; Recent changes say "spread evenly" for none', () => {
   const all = [{ id: 'win', enabled: true }, { id: 'agent', enabled: true }, { id: 'home', enabled: true }, { id: 'edu', enabled: true }, { id: 'old', enabled: false }];
   const on = new Set(['agent', 'home', 'edu']);
   const allowed = (id) => on.has(id);
@@ -83,10 +83,9 @@ test('Playtest order (Alex 2026-12-07): All machines > Playtests lists the saved
   assert.deepEqual([...rule.scopes], ['global']);
   assert.equal(S.changeWords(rule, [], 'global'), 'spread evenly');
   assert.equal(S.changeWords(rule, ['home', 'agent'], 'global'), 'home, agent');
-  assert.equal(S.PAGES.all.sections[0].rows[0], 'playtests.order');
 });
 
-test('Sync order (rojo.syncOrder, a setting so no machine is named in code): Rules > Rojo lists it; empty is "hub first", the hub leads the list In order starts from', () => {
+test('Sync order (rojo.syncOrder, a setting so no machine is named in code): empty is "hub first", the hub leads the list In order starts from', () => {
   const all = [{ id: 'agent', enabled: true }, { id: 'win', enabled: true }, { id: 'den', enabled: true }, { id: 'edu', enabled: true }];
   const allowed = (id) => id !== 'edu';
   assert.deepEqual(S.playtestOrderList([], all, allowed, 'win').map((x) => x.id), ['win', 'agent', 'den'], 'the hub first, then machine order; a machine whose Studios may not sync is left out');
@@ -96,40 +95,18 @@ test('Sync order (rojo.syncOrder, a setting so no machine is named in code): Rul
   assert.equal(rule.default.length, 0, 'empty by default: the hub first, so nothing changes for a machine set up before it');
   assert.equal(S.changeWords(rule, [], 'global'), 'hub first');
   assert.equal(S.changeWords(rule, ['den', 'win'], 'global'), 'den, win');
-  assert.deepEqual(S.PAGES.rojo.sections.map((x) => x.rows[0]), ['rojo.syncOrder', 'rojo.links.allowed']);
 });
 
-test("Alex's annotation (2026-12-04): All machines holds Tools and the timings, machine pages go Permissions, Playtests, Rojo, Tools, Studio timings; Screening above an Approval table by asset type", () => {
-  assert.deepEqual(Object.keys(S.PAGES), ['general', 'agents', 'access', 'uploads', 'rojo', 'network', 'storage', 'updates', 'all'], 'no Studio page: its timings are on All machines');
-  assert.deepEqual(S.PAGES.all.sections.map((s) => s.title), ['Playtests', 'Blender', 'Overload', 'Tools', 'Studio timings', 'Studio windows', 'Studio updates', 'App'], 'Agents may start Play is the start_stop_play switch under Tools (Alex, Q1: remove it)');
-  assert.ok(!S.PAGES.agents.sections.some((s) => s.rows.includes('@tools') || s.rows.includes('playtests.agentPlay')), 'Agents no longer holds Tools or Agents may start Play');
-  assert.deepEqual(S.MACHINE_SECTIONS.map((s) => s.title), ['Connection', 'Routes', 'Mode', 'Blender', 'Permissions', 'Playtests', 'Rojo', 'Tools', 'Studio timings', 'Overload', 'Studio updates', 'App']);
-  assert.deepEqual(S.PAGES.uploads.sections.map((s) => s.title), ['Screening', 'Approval', 'New on Roblox']);
-  assert.deepEqual(S.PAGES.uploads.sections[1].rows, ['uploads.locked', '@approval', 'uploads.approvalExpiryHours']);
+test('each upload type has its own approval switch on Uploads', () => {
   assert.deepEqual(S.APPROVAL_TYPES.map((t) => [t.title, t.screened]), [
     ['Images', true], ['Badge, pass & product icons', true], ['Audio', false],
     ['Meshes', false], ['Models', false], ['Animations', false], ['Pass & product edits', false],
   ]);
-  for (const t of S.APPROVAL_TYPES) assert.ok(defs.some((d) => d.id === t.rule && d.type.kind === 'switch'), `${t.rule} is a switch in the catalog`);
   const placed = S.placeRules(defs.map((d) => ({ id: d.id, scopes: [...d.scopes] })));
-  for (const t of S.APPROVAL_TYPES) assert.equal(placed.global.get(t.rule), 'uploads');
-  assert.equal(placed.global.get('tools.disabled'), 'all');
-});
-
-test('the settings made visible 2026-12-08 sit where a user would look: uploads on Uploads, launches and copies under All machines and each machine, the app under App', () => {
-  const placed = S.placeRules(defs.map((d) => ({ id: d.id, scopes: [...d.scopes] })));
-  const section = (/** @type {*[]} */ sections, /** @type {string} */ id) => sections.find((s) => s.rows.includes(id))?.title;
-  assert.deepEqual(['uploads.approvalExpiryHours', 'uploads.monetization.createOnSale', 'uploads.badges.createActive', 'uploads.attribution', 'uploads.altKey.grantUse'].map((id) => [placed.global.get(id), section(S.PAGES.uploads.sections, id)]),
-    [['uploads', 'Approval'], ['uploads', 'New on Roblox'], ['uploads', 'New on Roblox'], ['uploads', 'New on Roblox'], ['uploads', 'New on Roblox']]);
-  assert.deepEqual([placed.global.get('playtests.scripted.collectWaitSeconds'), section(S.PAGES.agents.sections, 'playtests.scripted.collectWaitSeconds')], ['agents', 'Release checks']);
-  for (const [id, title] of [['testCopies.idleCloseMinutes', 'Playtests'], ['studio.launch.relaunchCooldownMinutes', 'Studio timings'], ['app.window.quitWhenClosed', 'App'], ['devices.updates.autoInstall', 'App']]) {
-    assert.equal(placed.global.get(id), 'all', `${id} under All machines`);
-    assert.equal(section(S.PAGES.all.sections, id), title);
-    assert.equal(section(S.MACHINE_SECTIONS, id), title, `${id} on each machine's page too`);
-    assert.deepEqual([...defs.find((d) => d.id === id).scopes], ['global', 'machine']);
+  for (const t of S.APPROVAL_TYPES) {
+    assert.ok(defs.some((d) => d.id === t.rule && d.type.kind === 'switch'), `${t.rule} is a switch in the catalog`);
+    assert.equal(placed.global.get(t.rule), 'uploads');
   }
-  assert.equal(section(S.PAGES.all.sections, 'studio.launch.closeStartPage'), 'Studio windows');
-  for (const id of ['uploads.attribution', 'uploads.altKey.grantUse']) assert.equal(defs.find((d) => d.id === id).safetyRail, true, `${id}: agents can't change it`);
 });
 
 test("Approval's two lists (Alex, 2026-12-05): where a type sits is its switch; flagged images pinned on Waits while any screened type goes up", () => {
@@ -152,9 +129,7 @@ test("Approval's two lists (Alex, 2026-12-05): where a type sits is its switch; 
   assert.equal(S.approvalLists({ get: () => null }), null, 'no rules known yet: nothing drawn');
 });
 
-test('Screening: engine and model for the screening and its fallback, all under Advanced; each model box greys its engine\'s default', () => {
-  const screening = S.PAGES.uploads.sections.find((s) => s.title === 'Screening');
-  assert.deepEqual(screening.rows, ['screening.enabled', 'screening.promptFile', 'screening.engine', 'screening.model', 'screening.codexEndpoint', 'screening.claudeEndpoint', 'screening.fallbackEngine', 'screening.fallbackModel', 'screening.effort']);
+test('Screening: engine and model for the screening and its fallback; each model box greys its engine\'s default', () => {
   const def = (id) => defs.find((d) => d.id === id);
   assert.deepEqual([def('screening.promptFile').type.kind, def('screening.promptFile').default, def('screening.promptFile').level, def('screening.promptFile').safetyRail], ['text', 'default', 'advanced', true], 'Screening prompt: built-in default on by default, safety rail');
   assert.deepEqual([def('screening.codexEndpoint').type.kind, def('screening.codexEndpoint').default, def('screening.codexEndpoint').level], ['text', '', 'advanced'], "Codex endpoint: empty is Codex's own sign-in");
@@ -258,11 +233,11 @@ test('Connect copies the real MCP URL for every agent', () => {
   assert.deepEqual(JSON.parse(C.CLIENTS.find((c) => c.id === 'cursor').line(url)), { mcpServers: { 'agent-gateway': { url } } });
 });
 
-test('Jump to finds Settings pages by name or by a setting on them ("port" finds Network; QA 2026-12-06: it found none)', async () => {
+test('Jump to finds Settings pages by name or by a setting on them', async () => {
   const J = await import('../dashboard/jump.js');
   assert.deepEqual(J.SETTINGS_JUMP.map((p) => p.id).filter((id) => id !== 'changes'), Object.keys(S.PAGES), 'every Settings page, in its order');
   for (const p of J.SETTINGS_JUMP.filter((x) => x.id !== 'changes')) assert.equal(p.title, S.PAGES[p.id].title, p.id);
-  assert.deepEqual(J.settingsJumpRows('port'), [{ label: 'Network', sub: 'Settings', hash: '#/settings/network', ic: 'settings' }]);
+  assert.deepEqual(J.settingsJumpRows('keep'), [{ label: 'General', sub: 'Settings', hash: '#/settings/general', ic: 'settings' }]);
   assert.deepEqual(J.settingsJumpRows('screening').map((r) => r.hash), ['#/settings/uploads']);
   assert.deepEqual(J.settingsJumpRows('undo').map((r) => r.hash), ['#/settings/changes']);
   assert.deepEqual(J.settingsJumpRows(''), [], 'an empty query keeps the list short');
@@ -338,7 +313,7 @@ test('G5: a tool off globally is off on every machine: the machine grid shows it
     // Without the API's list (an older hub) the global value still locks it.
     assert.ok(S.toolsOffFor('machine', [], null, 'win', ['execute_luau']).locked.has('execute_luau'));
     assert.equal(S.toolsOffFor('global', ['execute_luau'], tools.off).locked.size, 0, 'the global grid edits it');
-    assert.match(S.TOOL_OFF_EVERYWHERE_TIP, /^Off for every machine \(Settings › All machines\)$/);
+    assert.match(S.TOOL_OFF_EVERYWHERE_TIP, /^Off for every machine$/);
 
     const call = await g.call('execute_luau', { target_studio_id: 'win:alpha', datamodel_type: 'Edit', code: 'return 1', intent: 'Try' });
     assert.equal(call.isError, true);
@@ -386,15 +361,11 @@ test('machine ids (MACHINES_ID_FROM_NAME): the dashboard makes the same id as th
   assert.equal(S.idLine(S.machineIdState(m, ids, { savedLabel: 'MIA', id: 'Den Box' })).text, 'Id win → den_box after a restart', 'a typed id wins over the name');
   assert.deepEqual(S.idLine(S.machineIdState({ id: 'agent' }, ids, { savedLabel: 'agent' })).parts, ['Id ', { id: 'agent' }], 'no old ids shown: they no longer work');
   assert.equal(S.idLine(S.machineIdState({ id: 'win', configLabel: 'Windows PC' }, ids, {})).text, 'Id win → windows_pc after a restart', 'no name of its own: the machines file label');
-  const connection = S.MACHINE_SECTIONS.find((s) => s.title === 'Connection');
-  assert.deepEqual(connection.rows.slice(0, 2), ['machines.label', 'machines.id'], 'Name, then Id, at the top of the machine page');
 });
 
 test("Places agents can't open: a pasted roblox.com/games link keeps its place id; the dashboard saves it per machine and the API refuses anything but place ids", async () => {
   assert.equal(S.placeIdOf(' https://www.roblox.com/games/1234/Some-Game '), '1234');
   assert.equal(S.placeIdOf(' 5678 '), '5678');
-  // The Mode section (the user 2026-12-19): the Mode, then what Playtest and Developer each show.
-  assert.deepEqual(S.MACHINE_SECTIONS.find((x) => x.title === 'Mode').rows, ['machines.mode', 'studio.launch.agentsMayOpen', 'testCopies.maxPerMachine', 'studio.launch.placesAgentsCantOpen', 'machines.agentsMayFix']);
   const g = await startGateway([mockMachine('win')]);
   try {
     for (const value of [['place'], [1234], ['0'], ['12a']]) {
@@ -408,8 +379,7 @@ test("Places agents can't open: a pasted roblox.com/games link keeps its place i
   } finally { await g.close(); }
 });
 
-test("Places agents can't playtest: one list for every machine, next to the playtest order; it takes place ids only", async () => {
-  assert.deepEqual(S.PAGES.all.sections[0].rows.slice(0, 2), ['playtests.order', 'playtests.placesAgentsCantPlaytest']);
+test("Places agents can't playtest: one list for every machine; it takes place ids only", async () => {
   const rule = 'playtests.placesAgentsCantPlaytest';
   const g = await startGateway([mockMachine('win')]);
   try {

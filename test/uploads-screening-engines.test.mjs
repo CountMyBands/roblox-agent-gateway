@@ -235,7 +235,7 @@ test('a missing program holds the request: a local failure naming the setting th
   await assert.rejects(runScreening(request, { ...base, provider: missing, model: '', engine: 'claude', setting: 'screening.engine', fallback: { provider: codex, model: '', engine: 'codex' } }), (e) => {
     assert.ok(e instanceof EngineMissing);
     assert.equal(e.setting, 'screening.engine');
-    assert.match(e.message, /Could not run 'claude': not found on PATH\. Claude Code is the screening engine chosen in Settings > Uploads & screening \(screening\.engine\)/);
+    assert.match(e.message, /Could not run 'claude': not found on PATH\. Claude Code is the screening engine chosen in Settings \(search for screening\) \(screening\.engine\)/);
     assert.equal(shouldFallBack(e.message), false);
     return true;
   });
@@ -338,7 +338,7 @@ test('G1: hostile file names reach the cmd.exe line only as their position (0.pn
 
 test('G1: a hostile model setting is refused with a clear reason and never run; a shim argument cmd.exe would act on is refused', async () => {
   const { starts, provider } = codexShim();
-  await assert.rejects(provider.judge(call([], { model: 'gpt&calc' })), /'gpt&calc' is not a plain model name .*Settings > Uploads & screening/);
+  await assert.rejects(provider.judge(call([], { model: 'gpt&calc' })), /'gpt&calc' is not a plain model name .*Settings \(search for screening\)/);
   await assert.rejects(provider.judge(call([], { model: '%COMSPEC%' })), /not a plain model name/);
   assert.equal(starts.length, 0, 'nothing started');
   const u = await makeUploads({ deps: { screeningProviders: { codex: provider, claude: provider } }, values: { global: { 'screening.model': 'x" & calc', 'uploads.autoUpload.images': false } } });

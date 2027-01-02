@@ -26,12 +26,11 @@ const PANEL_W = 408; // 384px floating overlay + 24px clearance
 /** @param {number} n @param {string} one @param {string} [many] */
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** The machine panel's Mode rows, by the settings they write, named as the Settings page names them. */
-export const PLAYTEST_RULES = /** @type {Record<string, string>} */ ({ 'machines.mode': 'Mode', 'studio.launch.agentsMayOpen': 'Agents may open places here', 'testCopies.maxPerMachine': 'Test copies at once', 'studio.launch.placesAgentsCantOpen': "Places agents can't open", 'blender.allowed': 'Can open Blender' });
+export const PLAYTEST_RULES = /** @type {Record<string, string>} */ ({ 'machines.mode': 'Mode', 'studio.launch.agentsMayOpen': 'Agents may open places here', 'testCopies.maxPerMachine': 'Test copies at once', 'blender.allowed': 'Can open Blender' });
 export { MODES };
 /**
  * Which of a Mode's rows the machine panel shows under its control: Test copies at once where agents playtest
- * (Playtest, Both) or open Blender (a job takes test slots); the rest in every Mode but Off. Places agents can't open
- * shows only while agents may open places there (playtestSection).
+ * (Playtest, Both) or open Blender (a job takes test slots); the rest in every Mode but Off.
  * @param {string|null|undefined} mode @param {boolean} [blender] whether agents may open Blender there
  * @returns {{copies: boolean, places: boolean, blender: boolean}}
  */
@@ -75,17 +74,6 @@ export function openBlenderRow(machine, b) {
     from: b.blend ? `Blender${b.version ? ` ${b.version}` : ''}` : b.version ?? '', fromWhere: null,
   };
 }
-/**
- * A typed place id as the list keeps it: the digits alone, also from a pasted roblox.com/games/<id> link (as the
- * Settings page reads it, placeIdOf there).
- * @param {string} text @returns {string}
- */
-export function panelPlaceId(text) {
-  const t = String(text).trim();
-  const link = /\/games\/(\d+)/.exec(t);
-  return link ? link[1] : t;
-}
-
 
 /**
  * How a machine is reached, the map line's label and its panel's fact: only the route, "This PC", "LAN", "Tailscale"
@@ -1041,7 +1029,7 @@ export function closeErrorText(e) {
 export function hostAction(column, { hub }) {
   if (!hub || !column) return null;
   if (column.machine?.roles?.includes('rojoHost')) return { enabled: true, href: `#/host-rojo/${encodeURIComponent(column.id)}` };
-  return { enabled: false, tip: `Allow it in Settings › ${column.label} › Machine may host Rojo projects` };
+  return { enabled: false, tip: 'Search Settings for "host Rojo" to allow it' };
 }
 
 /** Whether a non-holding window is compatible with this project (same game's place or unpublished copy). */
@@ -1785,7 +1773,7 @@ export async function mount(ctx) {
       ? [
         selMachine?.studioAccount, selMachine?.reach, selMachine?.signIn,
         selMachine?.load?.cpuPercent, selMachine?.load?.memoryPercent, selMachine?.blender,
-        selMachine?.mode, selMachine?.agentsMayOpen, selMachine?.testCopiesMax, selMachine?.placesAgentsCantOpen, data?.you?.mayChange, data?.you?.mayChangeOthers, data?.you?.permissions,
+        selMachine?.mode, selMachine?.agentsMayOpen, selMachine?.testCopiesMax, data?.you?.mayChange, data?.you?.mayChangeOthers, data?.you?.permissions,
         [...fixSaid.entries()].filter(([k]) => k.startsWith(`${sel.id}:`)),
         [...playtestSaid.entries()].filter(([k]) => k.startsWith(`${sel.id}|`)),
       ]
@@ -2176,22 +2164,19 @@ export async function mount(ctx) {
    * The machine panel's Mode section, above its Studio windows (the user 2026-12-19: "actual like modes for each
    * device"; it replaced 2026-12-15's Playtests here switch; this look is the design council's, 2026-12-20): Off,
    * Developer or Playtest (machines.mode; Both only where it is set already, modeChoices). Off adds its one line. Then
-   * Agents may open places here, and Can open Blender (with the versions the machine has, or that it has none, and an
-   * Install or Update row under it while something is missing there) in every Mode but Off, Test copies at once in Playtest and Both and where Blender is on, and Places agents can't open
-   * while agents may open places here: each place id a chip with its remove button always showing, then a form with the add box and
-   * its Add button (Enter and Add are the same submit). Grey and quiet; a refusal is one line under the rows. A click
+   * Agents may open places here, and Can open Blender (with the versions the machine has, or an Install or Update button
+   * while something is missing there) in every Mode but Off, and Test copies at once in Playtest and Both and where
+   * Blender is on. The places agents stay out of are one list, in Settings. Grey and quiet; a refusal is one line under the rows. A click
    * shows as chosen at once and falls back if the save is refused, so nothing dims while it saves.
    * The hub's own dashboard changes them on every machine; a paired device changes its own Mode and Test copies at
    * once (deviceMayChange, DEVICES_OWN_MACHINE_SETTINGS), and more with devices.canChangeOtherModes or devices.canChangeSettings, as in Settings. What the viewer may not change shows as
-   * plain values, never dimmed controls: "View only" on the heading and the chosen Mode in a quiet fill, the number as
-   * text, the places without their remove buttons or the add box (on a device's own panel, "Edited on hub" there).
+   * plain values, never dimmed controls: "View only" on the heading and the chosen Mode in a quiet fill, the number as text.
    * @param {*} c a model column @param {*} m its map machine @param {boolean} hub
    */
   function playtestSection(c, m, hub) {
     const may = (/** @type {string} */ rule) => hub || deviceMayChange(data?.you, rule, c.id);
     const said = (/** @type {string} */ rule) => playtestSaid.get(`${c.id}|${rule}`) ?? null;
     const busy = (/** @type {string} */ rule) => Boolean(said(rule)?.busy);
-    const placesRule = 'studio.launch.placesAgentsCantOpen';
     const copiesRule = 'testCopies.maxPerMachine';
     /** A row's value: the one on its way while its save runs, else the map's. @param {string} rule @param {*} mapValue */
     const held = (rule, mapValue) => { const e = said(rule); return e?.busy && 'value' in e ? e.value : mapValue; };
@@ -2201,7 +2186,6 @@ export async function mount(ctx) {
     const blenderRule = 'blender.allowed';
     const blender = held(blenderRule, m.blender?.allowed === true) === true;
     const show = modeRows(mode, blender);
-    const showPlaces = show.places && opens;
     const offer = blenderOffer(m.blender);
     // "Not installed" is said once: by the row with the Install button, where there is one.
     const blenderNote = offer?.text === 'Not installed' ? '' : blenderSays(m.blender);
@@ -2209,26 +2193,10 @@ export async function mount(ctx) {
     const installError = installSaid?.error ?? offer?.error ?? null;
     const mayInstall = can('devices.canManageMachines') || c.id === data?.you?.device;
     const max = /** @type {number|null} */ (held(copiesRule, typeof m.testCopiesMax === 'number' ? m.testCopiesMax : null));
-    const places = /** @type {string[]} */ (held(placesRule, Array.isArray(m.placesAgentsCantOpen) ? m.placesAgentsCantOpen.map(String) : []));
     const error = Object.keys(PLAYTEST_RULES).map((rule) => said(rule)?.error).find(Boolean) || null;
     const mayMode = may('machines.mode');
-    const mayPlaces = may(placesRule);
     // While a Mode save is in flight its rows can redraw away, so they wait for it (a draft typed into them would be lost).
     const modeBusy = busy('machines.mode');
-    // The places are the hub's to edit: a device that changes its own Mode here is told where they change.
-    const placesOnHub = !mayPlaces && mayMode;
-    const addBox = mayPlaces ? /** @type {HTMLInputElement} */ (h('input', {
-      class: 'field mono', type: 'text', placeholder: 'Place id or game link', 'aria-label': `Add to ${PLAYTEST_RULES[placesRule]}`,
-      disabled: modeBusy || busy(placesRule),
-    })) : null;
-    const addPlace = (/** @type {Event} */ e) => {
-      e.preventDefault();
-      if (!addBox) return;
-      const id = panelPlaceId(addBox.value);
-      if (!id) return;
-      addBox.value = '';
-      if (!places.includes(id)) void savePlaytestSetting(c.id, placesRule, [...places, id]);
-    };
     return h('div', { class: 'dv-psec-group dv-pt', 'data-section': 'mode' },
       h('div', { class: 'dv-psec' },
         h('span', { class: 'dv-pt-head' }, h('h3', null, PLAYTEST_RULES['machines.mode']), h('span', { class: 'dv-pt-cap' }, 'What it is for')),

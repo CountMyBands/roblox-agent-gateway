@@ -20,7 +20,7 @@ name, the same prefix as its target Studio IDs. The Devices page shows each one'
 | **Tailscale** | The app dials `ws://<hub>.ts.net:4760/devices` from anywhere; the hub publishes its device port with `tailscale serve --http=4760` (tailnet only; WireGuard encrypts it). |
 | **Manual** | A hub address added by hand to the machine's route list (below). |
 
-**Each machine's route list** (`devices.routes`, Settings › the machine › Connection; the
+**Each machine's route list** (`devices.routes`, search Settings for "routes"; the
 user, 2026-12-09, like T3's Environments) is the order its app tries the hub in: `lan`,
 `tailscale` (both found by the hub) and any address added by hand (`host`, `host:port`, or
 with a `ws`/`wss`/`http`/`https` scheme; the device port when no port is given). The
@@ -70,8 +70,8 @@ dialled Tailscale first again until the next route check (2026-12-14). Now each 
 tries the list from the top. Only a route the route check has just found answering above
 the one in use goes first, so the move up lands on it. A machine whose first route
 never answers where it is (a machine in another place, with LAN first) waits on it at
-each connect: put Tailscale first in that machine's list (Settings › the machine ›
-Connection). A `lastRoute` left in an older pairing is ignored.
+each connect: put Tailscale first in that machine's list (search Settings for
+"routes"). A `lastRoute` left in an older pairing is ignored.
 
 **Add a machine › Code lists every address** (the user 2026-12-12, "2. A"): the Tailscale
 name and the home-network (LAN) address, each as the hub has it open now (so the LAN one
@@ -147,7 +147,7 @@ Without any of them a device's dashboard only looks, apart from its own machine;
 can approve uploads, a device's dashboard may change these settings for its own machine:
 its **Mode** (`machines.mode`: Off, Developer, Playtest or Both; it replaced **Playtests here**
 2026-12-19), **Test copies at once** (`testCopies.maxPerMachine`), **Can open Blender** (`blender.allowed`), on its
-Settings page **Test slots per Blender job** (`blender.slots`) and, under **Settings › General**, its **Notifications**
+Settings search finds **Test slots per Blender job** (`blender.slots`) and, under **Settings › General**, its **Notifications**
 (`app.notify.*`: upload needs approval, Studio signed out, app is updating, serious failure, a machine is overloaded).
 Notifications are each app's own: there is no value for every machine, and every dashboard, the hub's too, shows only
 its own app's. It sees its

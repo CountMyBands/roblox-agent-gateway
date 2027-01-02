@@ -23,7 +23,7 @@ const INSTALL_POLL_MS = 1500;
 export const PAGES = {
   general: { title: 'General', icon: 'sliders', sections: [
     { title: 'Gateway', rows: ['@hub', '@setup', '@updates', '@keep'] },
-    { title: 'This machine', own: true, rows: ['@notify'] },
+    { title: 'Notifications', own: true, note: 'Only on this device', rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.failure', 'app.notify.overload', 'app.notify.updating'] },
   ] },
   agents: { title: 'Agents', icon: 'chat', sections: [
     { title: 'Playtests', rows: ['playtests.order'] },
@@ -42,16 +42,36 @@ export const PAGES = {
 /**
  * Settings that are one choice for a person: one row that sets them all (groupRow). Each keeps its own saved value, so
  * nothing changes until someone uses the row.
- * @type {Record<string, {title: string, line: string, rules: string[], own?: boolean}>}
+ * @type {Record<string, {title: string, line: string, rules: string[]}>}
  */
 export const GROUPS = {
   '@updates': { title: 'Update by itself', line: 'Every machine gets new versions from here and installs them when nothing runs.', rules: ['updates.enabled', 'devices.updates.autoInstall'] },
   '@keep': { title: 'Keep recordings, images and Blender files', line: 'Older ones are deleted. 0 keeps them forever.', rules: ['data.recordings.keepDays', 'data.images.keepDays', 'data.blender.keepDays'] },
-  '@notify': { title: 'Notifications', line: 'When an upload waits, Studio is signed out, the app updates or something breaks.', rules: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating', 'app.notify.failure'], own: true },
 };
 
-/** Settings no page shows: the gateway handles them with the value they have. Agents and the saved file still have them. */
-const HANDLED = /^(?:health|network|rojo|screening|tools|blender|capture|data|updates|uploads|playtests|testCopies|studio|devices|app|transfer|machines)\./;
+/**
+ * Settings no page shows: the gateway handles them, with the value they have. Search still finds each one, so a person can
+ * look one up or change it. A new setting goes on a page or in here; one in neither shows under Other.
+ */
+export const HANDLED = new Set([
+  'machines.id', 'machines.enabled', 'machines.agentsMayFix', 'machines.formFactor', 'machines.staleLinkRestart',
+  'studio.launch.gapMs', 'studio.launch.relaunchCooldownMinutes', 'studio.launch.closeStartPage',
+  'playtests.warmupSeconds', 'playtests.takeOutFailingMachines', 'playtests.scripted.maxCopiesPerRun', 'playtests.scripted.maxClients', 'playtests.scripted.reportDir', 'playtests.scripted.settleSeconds', 'playtests.scripted.exportsMaxMb', 'playtests.scripted.baseBranch', 'playtests.transitionWaitSeconds', 'playtests.scripted.answerChars', 'playtests.scripted.collectWaitSeconds',
+  'testCopies.saveSyncHolder', 'testCopies.hubSaveTimeoutSeconds', 'testCopies.idleCloseMinutes',
+  'blender.slots', 'blender.cpuPercent',
+  'uploads.approvalExpiryHours', 'uploads.monetization.createOnSale', 'uploads.badges.createActive', 'uploads.attribution', 'uploads.altKey.grantUse',
+  'screening.promptFile', 'screening.engine', 'screening.model', 'screening.codexEndpoint', 'screening.claudeEndpoint', 'screening.fallbackEngine', 'screening.fallbackModel', 'screening.effort',
+  'rojo.mayHost', 'rojo.maySync', 'rojo.picker.folders', 'rojo.syncOrder', 'rojo.links.allowed',
+  'capture.focusGuard',
+  'health.callTimeoutMs', 'health.probeTimeoutMs', 'health.overload.cpuPercent', 'health.overload.memoryPercent', 'health.overload.seconds', 'health.inUse.minutes', 'health.inUse.gpuPercent',
+  'network.port',
+  'devices.port', 'devices.allowLan', 'devices.tailscalePublish', 'devices.routes',
+  'updates.repo',
+  'app.window.quitWhenClosed',
+  'tools.disabled',
+]);
+/** What a handled setting's rows are called when Search finds them. */
+const HANDLED_TITLE = 'Handled by the gateway';
 
 /**
  * An order setting's list (playtests.order, rojo.syncOrder): the saved order (machines still known), then every other
@@ -367,9 +387,9 @@ const customOpen = new Set();
 /** How many changes Recent changes lists. */
 export const RECENT_CHANGES = 12;
 
-/** Choice labels as shown. */
 /** A machine's Mode rows and what each needs of the chosen Mode (ui.js MODES) to be in use there. */
-const MODE_ROW_NEEDS = /** @type {Record<string, 'studios'|'playtests'>} */ ({ 'testCopies.maxPerMachine': 'playtests', 'studio.launch.agentsMayOpen': 'studios', 'studio.launch.placesAgentsCantOpen': 'studios' });
+const MODE_ROW_NEEDS = /** @type {Record<string, 'studios'|'playtests'>} */ ({ 'testCopies.maxPerMachine': 'playtests', 'studio.launch.agentsMayOpen': 'studios' });
+/** Choice labels as shown. */
 const CHOICE_LABEL = { off: 'Off', developer: 'Editing', playtest: 'Playtests', both: 'Both', auto: 'Auto', windows: 'Windows', mac: 'Mac', laptop: 'Laptop', desktop: 'Desktop', yes: 'Yes', dashboard: 'When I pick', no: 'No', none: 'None', claude: 'Claude Code', codex: 'Codex', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'X-high', max: 'Max' };
 
 /** Tool groups by purpose, in order; the first that matches a name wins. Unmatched tools go to "Other". */
@@ -401,25 +421,26 @@ export function placeRules(rules) {
   onPages.set('studio.launch.placesAgentsCantOpen', 'agents'); onPages.set('playtests.placesAgentsCantPlaytest', 'agents');
   for (const t of APPROVAL_TYPES) onPages.set(t.rule, 'uploads');
   const onMachine = new Set(MACHINE_SECTIONS.flatMap((s) => s.rows).filter((r) => !r.startsWith('@')));
-  onMachine.add('tools.disabled');
   const otherGlobal = []; const otherMachine = [];
   for (const r of rules) {
-    if (r.scopes.includes('global') && !onPages.has(r.id) && !HANDLED.test(r.id)) otherGlobal.push(r.id);
-    if (r.scopes.includes('machine') && !r.scopes.includes('global') && !onMachine.has(r.id) && !onPages.has(r.id) && !NOT_SHOWN_YET.has(r.id) && !HANDLED.test(r.id)) otherMachine.push(r.id);
+    if (r.scopes.includes('global') && !onPages.has(r.id) && !HANDLED.has(r.id)) otherGlobal.push(r.id);
+    if (r.scopes.includes('machine') && !r.scopes.includes('global') && !onMachine.has(r.id) && !onPages.has(r.id) && !NOT_SHOWN_YET.has(r.id) && !HANDLED.has(r.id)) otherMachine.push(r.id);
   }
   return { global: onPages, machine: onMachine, otherGlobal, otherMachine };
 }
 
 /**
  * Where a setting's own row is, as the pages above place it (Activity's "Open setting"): on the machine's page when it
- * is about a machine that has its own value for it, else on its page for every machine; Settings itself for an unknown one.
+ * is about a machine that has its own value for it, else on its page for every machine; Search's answer for one the
+ * gateway handles; Settings itself for an unknown one.
  * @param {string|null|undefined} ruleId @param {{rules?: *[], machine?: string|null}} [o] rules: GET /api/settings' rules
  */
 export function settingRoute(ruleId, { rules = [], machine = null } = {}) {
   const page = machine ? `#/settings/machine/${encodeURIComponent(machine)}` : '#/settings';
   if (!ruleId) return page;
   const at = placeRules(rules);
-  const mark = `?highlight=${encodeURIComponent(ruleId)}`;
+  const mark = `?highlight=${encodeURIComponent(Object.entries(GROUPS).find(([, g]) => g.rules.includes(ruleId))?.[0] ?? ruleId)}`;
+  if (HANDLED.has(ruleId)) return `#/settings/general?find=${encodeURIComponent(rules.find((r) => r.id === ruleId)?.title ?? ruleId)}`;
   if (machine && (at.machine.has(ruleId) || at.otherMachine.includes(ruleId))) return `${page}${mark}`;
   const global = at.global.get(ruleId) ?? (at.otherGlobal.includes(ruleId) ? 'general' : null);
   return global ? `#/settings/${global}${mark}` : page;
@@ -463,7 +484,7 @@ export function overrideLine(rule, nameOf) {
 }
 
 /** The tip on a machine's switch for a tool turned off for every machine. */
-export const TOOL_OFF_EVERYWHERE_TIP = 'Off for every machine (Settings › All machines)';
+export const TOOL_OFF_EVERYWHERE_TIP = 'Off for every machine';
 
 /**
  * What a tools grid shows, as the router refuses (router.toolsOff, sent by GET
@@ -629,7 +650,7 @@ export async function mount(ctx) {
   // First open (the user 2026-12-06: "how come for the first time going to the settings page it flickered"): the window
   // waits for its data instead of drawing a half-empty frame (no machines, "Loading…") that fills in a moment later.
   const firstOpen = !cache.settings;
-  const st = { waiting: firstOpen, focusSearch: firstOpen, route: parseRoute(ctx.rest), highlight: ctx.query?.get('highlight') || '', didScrollHl: false, query: '', toolFilter: '', errors: new Map(), loadError: null, hubDialog: null, lockDialog: null, offDialog: null, adding: false, focusAdd: false, promptCustom: false, promptDraft: '', promptPicking: false };
+  const st = { waiting: firstOpen, focusSearch: firstOpen, route: parseRoute(ctx.rest), highlight: ctx.query?.get('highlight') || '', didScrollHl: false, query: ctx.query?.get('find') || '', toolFilter: '', errors: new Map(), loadError: null, hubDialog: null, lockDialog: null, offDialog: null, adding: false, focusAdd: false, promptCustom: false, promptDraft: '', promptPicking: false };
   const hub = isHub();
   /** Every setting but the permissions: the hub, or a device with devices.canChangeSettings. */
   const mayAll = can('devices.canChangeSettings');
@@ -769,7 +790,8 @@ export async function mount(ctx) {
     bumpDataRev();
   }
 
-  /** A new value, or with reset: back to the layer below (POST /settings/revert, a gateway decision). @param {string} rule @param {{scope?: string, target?: string, value?: *, reset?: boolean, unlock?: boolean, confirmed?: boolean}} body */
+  /** A new value, or with reset: back to the layer below (POST /settings/revert, a gateway decision). @param {string} rule @param {{scope?: string, target?: string, value?: *, reset?: boolean, unlock?: boolean, confirmed?: boolean, quiet?: boolean}} body quiet: writeAll says it
+   * @returns {Promise<*>} the change it made, when it made one */
   async function write(rule, body) {
     pageCache.clear();
     const key = `${rule}|${body.target ?? ''}`;
@@ -779,7 +801,7 @@ export async function mount(ctx) {
       const freshMap = await get('/devices-map').catch(() => null);
       if (freshMap) cache.map = freshMap;
       const working = agentWindowsOn(cache.map, body.target);
-      if (working.length) { st.offDialog = { body, working, busy: false }; draw(); return; }
+      if (working.length) { st.offDialog = { body, working, busy: false }; draw(); return null; }
     }
     /** @type {*} */
     let saved = null;
@@ -789,7 +811,7 @@ export async function mount(ctx) {
     } catch (e) {
       st.errors.set(key, humanError(e, 'Could not save setting.').replace(/^rule [\w.]+: /, ''));
       if (alive) draw();
-      return;
+      return null;
     }
     // Saved. Nothing from here on may say otherwise: a read that fails leaves the saved value showing.
     st.errors.delete(key);
@@ -798,9 +820,17 @@ export async function mount(ctx) {
     const change = saved?.change; // the change this save made, so Undo never touches another one
     const def = rules().get(rule);
     const said = body.reset ? 'Reset to default' : change?.id ? `Saved ${def?.title ?? rule}` : 'Saved';
-    if (!change?.id || (body.reset && change.from === undefined)) showToast(said); // nothing to go back to
+    if (body.quiet) { /* writeAll says it */ } else if (!change?.id || (body.reset && change.from === undefined)) showToast(said); // nothing to go back to
     else showToast(said, { undo: () => { if (def?.lockedBy && alive) openLock(change, def); else void undo(change); } });
     if (alive) draw();
+    return change ?? null;
+  }
+
+  /** One choice that is several settings: saves each, then says it once, with an Undo that puts all of them back. @param {string} title @param {[string, *][]} list each rule and its body */
+  async function writeAll(title, list) {
+    const changes = [];
+    for (const [rule, body] of list) { const change = await write(rule, { ...body, quiet: true }); if (change?.id) changes.push(change); }
+    if (changes.length) showToast(`Saved ${title}`, { undo: async () => { for (const c of changes.reverse()) await undo(c); } });
   }
 
   /** Undo one recorded change. A locked rule asks first, like editing it. @param {*} c @param {{unlock?: boolean}} [o] */
@@ -900,7 +930,8 @@ export async function mount(ctx) {
   const resetBtn = (onclick, fk, off = ro) => h('button', { type: 'button', class: 'set-reset', 'data-fk': fk, disabled: off, onclick }, 'Reset');
   const errLine = (key) => (st.errors.has(key) ? h('div', { class: 'set-err', role: 'alert' }, problemIcon('actionFailed'), st.errors.get(key)) : null);
   const titleBits = (rule, { perMachine = false } = {}) => [
-    rule.title,
+    // Under the heading Notifications, "Notify:" says nothing.
+    rule.title.replace(/^Notify: (.)/, (_all, first) => first.toUpperCase()),
     perMachine ? h('span', { class: 'set-mark' }, icon('monitor')) : null,
     rule.safetyRail ? h('span', { class: 'set-mark' }, sicon('shield')) : null,
   ];
@@ -1256,7 +1287,7 @@ export async function mount(ctx) {
                 : sw(!off.has(n), (v) => set(n, v), toolName(n, plain), `${fk}:${n}`))))));
     return h('section', { class: 'set-sec' },
       h('div', { class: 'set-sec-h' },
-        h('h3', null, 'Tools',
+        h('h3', null, scope === 'machine' ? `Tools · ${m.name}` : 'Tools',
           rule.safetyRail ? h('span', { class: 'set-mark' }, sicon('shield')) : null,
           scope === 'global' ? h('span', { class: 'set-mark' }, icon('monitor')) : null),
         h('div', { class: 'set-sec-r' },
@@ -1448,6 +1479,8 @@ export async function mount(ctx) {
         // Blender jobs count toward the same number as test copies.
         && !(id === 'testCopies.maxPerMachine' && modeOf(m).studios && rules().get('blender.allowed')?.machines?.[m.id]?.value === true);
       const rows = s.rows.filter((id) => !unused(id) && !(m.hub && NOT_ON_HUB.has(id)) && !wrongOs(m, id) && !(id === 'devices.routes' && m.reach !== 'device')).map((id) => (id === '@reach' ? reachRow(m) : id === '@blender' ? blenderInstallRow(m) : R.get(id) ? ruleRow(R.get(id), 'machine', m) : null));
+      // A machine switched off altogether says so here, where it can be switched on again.
+      if (s.title === 'Connection' && !m.enabled && R.get('machines.enabled')) rows.push(ruleRow(R.get('machines.enabled'), 'machine', m));
       out.push(section(s.title, s.note, rows, s.title === 'Connection' ? { right: h('div', { class: 'set-sec-r' }, state) } : {}));
     }
     if (placed.otherMachine.length) out.push(section('Other', null, placed.otherMachine.map((id) => ruleRow(R.get(id), 'machine', m))));
@@ -1457,16 +1490,19 @@ export async function mount(ctx) {
 
   /** One row for the settings of GROUPS: a switch on while any of them is, or the days they share. @param {string} key */
   function groupRow(key) {
-    const g = GROUPS[key]; const R = rules(); const m = g.own ? ownMachine() : null;
-    const all = g.rules.map((id) => ({ rule: R.get(id), eff: g.own ? R.get(id)?.machines?.[m?.id] : R.get(id)?.global })).filter((x) => x.rule && x.eff);
-    if (!all.length || (g.own && !m)) return null;
-    const at = g.own ? { scope: 'machine', target: m.id } : { scope: 'global' };
-    const set = async (value) => { for (const x of all) if (x.eff.value !== value) await write(x.rule.id, { ...at, value }); };
+    const g = GROUPS[key]; const R = rules();
+    const all = g.rules.map((id) => ({ rule: R.get(id), eff: R.get(id)?.global })).filter((x) => x.rule && x.eff);
+    if (!all.length) return null;
+    // Off means off everywhere: a machine's own value goes along.
+    const set = (value) => writeAll(g.title, all.flatMap((x) => [
+      ...(x.eff.value !== value ? [[x.rule.id, { scope: 'global', value }]] : []),
+      ...Object.entries(x.rule.machines ?? {}).filter(([, own]) => own.from === 'machine' && own.value !== value).map(([target]) => [x.rule.id, { scope: 'machine', target, value }]),
+    ]));
     const first = all[0].rule;
     const value = first.type.kind === 'switch' ? all.some((x) => x.eff.value === true) : all.some((x) => x.eff.value === 0) ? 0 : Math.max(...all.map((x) => x.eff.value));
-    const editable = all.every((x) => mayEdit(x.rule.id, at.scope, m));
-    return h('div', { class: 'set-row', 'data-rule': key },
-      h('div', { class: 'set-txt' }, h('div', { class: 'set-name' }, g.title), h('div', { class: 'set-desc' }, g.line), all.map((x) => errLine(`${x.rule.id}|${m?.id ?? ''}`))),
+    const editable = all.every((x) => mayEdit(x.rule.id, 'global', null));
+    return h('div', { class: `set-row${st.highlight === key ? ' set-hl' : ''}`, 'data-rule': key },
+      h('div', { class: 'set-txt' }, h('div', { class: 'set-name' }, g.title), h('div', { class: 'set-desc' }, g.line), all.map((x) => errLine(`${x.rule.id}|`))),
       h('div', { class: 'set-ctl' }, control({ ...first, title: g.title }, { value, from: 'user' }, set, { fk: key, editable })));
   }
 
@@ -1481,8 +1517,10 @@ export async function mount(ctx) {
     // Places playtests stay out of too are in the same list, and say so.
     const noTests = rules().get('playtests.placesAgentsCantPlaytest')?.global?.value ?? [];
     const places = [...new Set([...ms.flatMap(at), ...noTests])];
-    const put = async (/** @type {string} */ id, /** @type {boolean} */ on) => { for (const m of ms) { const has = at(m).includes(id); if (has !== on) await write(rule.id, { scope: 'machine', target: m.id, value: on ? [...at(m), id] : at(m).filter((x) => x !== id) }); }
-      if (!on && noTests.includes(id)) await write('playtests.placesAgentsCantPlaytest', { scope: 'global', value: noTests.filter((x) => x !== id) }); };
+    const put = (/** @type {string} */ id, /** @type {boolean} */ on) => writeAll(names.get(id) ?? id, [
+      ...ms.filter((m) => at(m).includes(id) !== on).map((m) => [rule.id, { scope: 'machine', target: m.id, value: on ? [...at(m), id] : at(m).filter((x) => x !== id) }]),
+      ...(!on && noTests.includes(id) ? [['playtests.placesAgentsCantPlaytest', { scope: 'global', value: noTests.filter((x) => x !== id) }]] : []),
+    ]);
     const names = new Map((cache.map?.studios ?? []).filter((x) => x.place?.id ?? x.placeId).map((x) => [String(x.place?.id ?? x.placeId), x.place?.name ?? x.name]));
     return [
       h('div', { class: 'set-row', 'data-rule': rule.id },
@@ -1574,13 +1612,20 @@ export async function mount(ctx) {
     return [section('Recent changes', null, rows.length ? rows : [h('div', { class: 'empty sm' }, 'No changes yet.')])];
   }
 
+  /** What a search finds by the words on the rows; when there is none, by each setting's id and its whole explanation. */
   function searchPage(q) {
+    const any = searchRows(q, false) ?? searchRows(q, true);
+    return any ?? [h('div', { class: 'empty' }, `Nothing matches "${q.trim()}".`)];
+  }
+
+  /** @param {string} q @param {boolean} wide */
+  function searchRows(q, wide) {
     const R = rules(); const out = [];
-    const hit = (id) => { const r = R.get(id); return r && matches(q, r.title, r.why, typeof LINE[id] === 'string' ? LINE[id] : '', r.id); };
+    const hit = (id) => { const r = R.get(id); const line = typeof LINE[id] === 'string' ? LINE[id] : id in LINE ? '' : r?.why; return r && (wide ? matches(q, r.title, r.why, line, r.id) : matches(q, r.title, line)); };
     for (const [pageId, p] of Object.entries(PAGES)) {
       const rows = [];
       for (const s of p.sections) for (const id of s.rows) {
-        if (id === '@approval') { if (APPROVAL_TYPES.some((t) => hit(t.rule) || matches(q, t.title)) || matches(q, 'approval') || matches(q, 'goes up') || matches(q, 'waits')) rows.push(approvalTable()); } else if (id === '@hub') { if (hit('machines.hub') || matches(q, 'hub')) rows.push(hubRow()); } else if (id === '@tools') { if (hit('tools.disabled') || matches(q, 'tools')) rows.push(h('a', { class: 'set-row set-link', href: `#/settings/${pageId}` }, h('div', { class: 'set-txt' }, h('div', { class: 'set-name' }, 'Tools'), h('div', { class: 'set-desc' }, 'Every tool with its own switch')))); } else if (hit(id)) rows.push(pageRow(R.get(id), s));
+        if (id === '@approval') { if (APPROVAL_TYPES.some((t) => hit(t.rule) || matches(q, t.title)) || matches(q, 'approval') || matches(q, 'goes up') || matches(q, 'waits')) rows.push(approvalTable()); } else if (id === '@hub') { if (hit('machines.hub') || matches(q, 'hub')) rows.push(hubRow()); } else if (GROUPS[id]) { if (matches(q, GROUPS[id].title, GROUPS[id].line) || GROUPS[id].rules.some(hit)) rows.push(groupRow(id)); } else if (id === '@places') { if (hit('studio.launch.placesAgentsCantOpen') || hit('playtests.placesAgentsCantPlaytest')) rows.push(placesRows()); } else if (hit(id)) rows.push(pageRow(R.get(id), s));
       }
       out.push(section(p.title, null, rows));
     }
@@ -1588,8 +1633,18 @@ export async function mount(ctx) {
       const rows = MACHINE_SECTIONS.flatMap((s) => s.rows).filter((id) => !id.startsWith('@') && !(m.hub && NOT_ON_HUB.has(id)) && !wrongOs(m, id) && !R.get(id)?.scopes.includes('global') && hit(id)).map((id) => ruleRow(R.get(id), 'machine', m));
       out.push(section(`Machines · ${m.name}`, null, rows));
     }
+    // What no page shows: the value every machine has, or each machine's own where there is no such value.
+    const found = [...HANDLED].filter((id) => id !== 'tools.disabled' && hit(id)).map((id) => R.get(id));
+    out.push(section(HANDLED_TITLE, null, found.filter((r) => r.scopes.includes('global')).map((r) => ruleRow(r, 'global'))));
+    for (const m of machines()) {
+      const own = found.filter((r) => !r.scopes.includes('global') && !(m.hub && NOT_ON_HUB.has(r.id)) && !wrongOs(m, r.id) && !(r.id === 'devices.routes' && m.reach !== 'device'));
+      out.push(section(`${HANDLED_TITLE} · ${m.name}`, null, own.map((r) => ruleRow(r, 'machine', m))));
+    }
+    if (hit('tools.disabled') || matches(q, 'tools')) {
+      out.push(toolsSection('global'), ...machines().filter((m) => R.get('tools.disabled')?.machines?.[m.id]?.from === 'machine').map((m) => toolsSection('machine', m)));
+    }
     const any = out.filter(Boolean);
-    return any.length ? any : [h('div', { class: 'empty' }, `Nothing matches "${q.trim()}".`)];
+    return any.length ? any : null;
   }
 
   // -------------------------------------------------------------- the change-hub dialog
@@ -1761,7 +1816,7 @@ export async function mount(ctx) {
     }
     if (st.query.trim() || st.route.machine || !cache.settings || st.route.page === 'changes') return null;
     const R = rules();
-    const per = PAGES[st.route.page].sections.some((s) => !s.own && s.rows.some((id) => (id === '@tools' ? R.get('tools.disabled') : R.get(id))?.scopes?.includes('machine')));
+    const per = PAGES[st.route.page].sections.some((s) => !s.own && s.rows.some((id) => R.get(id)?.scopes?.includes('machine')));
     return per ? h('span', { class: 'set-note' }, icon('monitor'), 'A machine can set its own') : null;
   }
 
@@ -1903,7 +1958,8 @@ export async function mount(ctx) {
     st.route = parseRoute(detail.rest);
     st.highlight = detail.query?.get('highlight') || '';
     st.didScrollHl = false;
-    st.query = '';
+    st.query = detail.query?.get('find') || '';
+    if (searchInputEl) searchInputEl.value = st.query;
     st.adding = false;
     st.promptCustom = false;
     st.hubDialog = null;

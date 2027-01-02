@@ -188,21 +188,16 @@ test('Problems: one row per problem with its count, machine names, and what the 
   assert.deepEqual([rows[1].who, rows[1].machineLabel, rows[1].facts, rows[3].facts], ['Gateway', 'Igloo', 'RangeError: Failed to allocate memory', '']);
 });
 
-test("Open setting goes to the page Settings itself shows the setting on", async () => {
+test('Open setting goes to where Settings shows it: its page, its merged row, its machine, or a search for one the gateway handles', async () => {
   const S = await import('../dashboard/views/settings.js');
   const g = await startGateway([mockMachine('win')]);
   try {
     const { rules } = (await g.api('GET', '/settings')).body;
-    const placed = S.placeRules(rules);
-    for (const r of rules) {
-      const hash = S.settingRoute(r.id, { rules });
-      if (r.scopes.includes('global')) assert.equal(hash, `#/settings/${placed.global.get(r.id) ?? 'general'}?highlight=${encodeURIComponent(r.id)}`, r.id);
-      if (placed.machine.has(r.id)) assert.equal(S.settingRoute(r.id, { rules, machine: 'win' }), `#/settings/machine/win?highlight=${encodeURIComponent(r.id)}`, r.id);
-    }
-    const has = (/** @type {string} */ id, /** @type {string} */ page, machine = null) => assert.equal(S.settingRoute(id, { rules, machine }).split('?')[0], `#/settings/${page}`, id);
-    has('data.images.keepDays', 'storage'); has('network.port', 'network'); has('playtests.scripted.maxClients', 'agents');
-    has('transfer.insert.allowedFolders', 'agents'); has('rojo.maySync', 'machine/win', 'win'); has('uploads.locked', 'uploads', 'win');
-    has('app.notify.overload', 'general', 'win'); // each app's own, on no machine's page
-    assert.equal(S.settingRoute('gone.setting', { rules }), '#/settings');
+    const route = (/** @type {string} */ id, machine = null) => S.settingRoute(id, { rules, machine });
+    assert.equal(route('uploads.locked', 'win'), '#/settings/uploads?highlight=uploads.locked');
+    assert.equal(route('data.images.keepDays'), '#/settings/general?highlight=%40keep');
+    assert.equal(route('machines.mode', 'win'), '#/settings/machine/win?highlight=machines.mode');
+    assert.equal(route('network.port'), `#/settings/general?find=${encodeURIComponent(rules.find((/** @type {*} */ r) => r.id === 'network.port').title)}`);
+    assert.equal(route('gone.setting'), '#/settings');
   } finally { await g.close(); }
 });
