@@ -13,7 +13,7 @@ import { get, getShared, signedIn, reachable, isHub, can, loadPermissions } from
 import { settingsJumpRows } from './jump.js';
 import { studioName, copyTitle } from './names.js';
 
-/** A page's code that hasn't arrived after this long counts as not answering (the gateway is restarting). */
+/** A page's code that hasn't arrived after this long: the gateway is asked whether it still answers. It does: keep waiting, the PC is only busy. */
 const VIEW_LOAD_TIMEOUT_MS = 8000;
 /** Reconnect checks while the gateway is down: 1 s, 2 s, 4 s, then every 8 s. */
 const RECONNECT_BACKOFF_MS = [1000, 2000, 4000, 8000];
@@ -557,23 +557,24 @@ async function gatewayGone(e) {
   return !(await reachable());
 }
 
-/** Loads a view module: cached once loaded for instant revisits, with a time limit and fresh fetch on retry. */
+/** Loads a view module: cached once loaded for instant revisits, a fresh fetch on retry. It waits for as long as the gateway answers. */
 async function loadModule(key, load) {
   const cacheKey = `${key}@${attempts}`;
   const cached = moduleCache.get(cacheKey);
   if (cached) return cached;
-  let timer = 0;
   try {
-    const mod = await Promise.race([
-      load(attempts),
-      new Promise((_, reject) => { timer = window.setTimeout(() => reject(Object.assign(new Error('The page did not arrive in time'), { timeout: true })), VIEW_LOAD_TIMEOUT_MS); }),
-    ]);
-    moduleCache.set(cacheKey, mod);
-    return mod;
+    const loading = load(attempts);
+    for (;;) {
+      let timer = 0;
+      const late = new Promise((resolve) => { timer = window.setTimeout(() => resolve(null), VIEW_LOAD_TIMEOUT_MS); });
+      const mod = await Promise.race([loading, late]).finally(() => clearTimeout(timer));
+      if (mod) { moduleCache.set(cacheKey, mod); return mod; }
+      if (!(await reachable())) throw new Error('The page did not arrive in time');
+    }
   } catch (e) {
     attempts += 1;
     throw e;
-  } finally { clearTimeout(timer); }
+  }
 }
 
 /** Mounts or resumes the current tab; any failure leaves a quiet state in its place, never an empty page. */

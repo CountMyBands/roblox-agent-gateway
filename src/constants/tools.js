@@ -321,7 +321,7 @@ export const TOOLS_INTENT_REQUIRED = true;
  * What agents are told when TOOLS_INTENT_REQUIRED acts; {placeholders} are filled in at runtime.
  * Was the agentText of the rule tools.intent.required.
  */
-export const TOOLS_INTENT_REQUIRED_TEXT = "One specific sentence on why you make this call, shown to the user in History, e.g. 'Check the door opens'.";
+export const TOOLS_INTENT_REQUIRED_TEXT = "One specific sentence on why you make this call, shown to the user in Activity, e.g. 'Check the door opens'.";
 
 /**
  * Gateway tools that name their machine in a `machine` argument rather than a target_studio_id.

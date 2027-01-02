@@ -43,6 +43,8 @@ import {
   APP_UPDATE_DRAIN_WAIT_MAX_MS, APP_UPDATE_HELD_CALL_SEEN_MS, APP_UPDATE_HELD_CALL_STATE_TEXT, APP_UPDATE_LISTS_HELD_CALLS, APP_UPDATE_WAIT_MAX_MS,
 } from '../constants/app.js';
 
+/** What Studio's MCP server answers for a window it no longer has. */
+const STUDIO_SAYS_GONE = /No Roblox Studio instances are connected|requested `studio_id` is not connected/;
 /** HH:MMZ of a time (ISO string or ms), as the update refusal names it. @param {string|number} t */
 const clock = (t) => `${new Date(t).toISOString().slice(11, 16)}Z`; // not-a-rule: the time part of an ISO string
 import {
@@ -860,7 +862,8 @@ export class Router {
         this.#noteFailed(machine, fullId, name, textOf(result));
         // HEALTH_LIST_FROM_MAP: a call to a window no longer open says which one replaced it, or what is open there now.
         const gone = await this.#targetGone(fullId);
-        if (gone) result.content = [...(result.content ?? []), { type: 'text', text: gone.text }];
+        // Studio's own words for it ("No Roblox Studio instances are connected. Ask the user to confirm…") are wrong here, so they go.
+        if (gone) result.content = [...(result.content ?? []).filter((c) => !STUDIO_SAYS_GONE.test(c.text ?? '')), { type: 'text', text: gone.text }];
         // TOOLS_FAULT_PATTERNS: Studio's own error answer is the caller's (its code, its arguments) unless it says Studio's.
         const said = faultFromText(textOf(result));
         markFault(result, gone ? 'yours' : said === 'roblox' || said === 'user' ? said : 'yours');
