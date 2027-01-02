@@ -234,6 +234,9 @@ test('guardCall: a Play transition, or a timeout while another call runs, adds n
   assert.equal(s.studios.status('pc:a'), 'busy');
   await assert.rejects(s.studios.guardCall(t, 'echo', 1000, async () => { throw timeout(); }));
   assert.equal(s.studios.isUnresponsive('pc:a'), false, 'busy is not stuck');
+  // A crashed window that several agents keep calling: nothing answers at all, so the next call does not wait too.
+  await assert.rejects(s.studios.guardCall(t, 'echo', 300000, async () => { throw timeout(); }));
+  assert.equal((await s.studios.guardCall(t, 'echo', 300000, async () => text('sent'))).isError, true);
   release(text('done'));
   await running;
   assert.ok(s.studios.lastCallAt('pc:a'));

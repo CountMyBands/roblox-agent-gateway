@@ -18,7 +18,7 @@ async function setup(o = {}) {
   if (o.launches) fs.writeFileSync(path.join(w.dataDir, 'launches.json'), JSON.stringify({ version: 1, records: o.launches(w.clock.now()) }));
   w.router.mode = o.mode ?? 'full'; // these tests are about what the gateway does in full mode; observe mode: test/testcopies-observe.test.mjs
   const holders = new Map();
-  const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, sleep: w.clock.sleep, findUniverse: async (id) => id, playtestHolder: (id) => holders.get(id) ?? null, ...(o.stillOpen ? { stillOpen: o.stillOpen } : {}) } });
+  const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, sleep: w.clock.sleep, findUniverse: async (id) => id, playtestHolder: (id) => holders.get(id) ?? null, ...(o.stillOpen ? { stillOpen: o.stillOpen } : {}), ...(o.processOf ? { processOf: o.processOf } : {}) } });
   const tool = (name) => launch.tools.find((t) => t.name === name);
   const close = async (args) => (await tool('close_studio').handler(args)).structuredContent;
   const open = async (args) => (await tool('open_place').handler(args)).structuredContent;
@@ -214,6 +214,27 @@ test('a window that stopped answering cannot be judged; a gone window is reporte
   assert.equal(g.ok, true);
   assert.equal(g.closed, false);
   assert.match(g.message, /already closed/);
+});
+
+test('a window that still answers is never called closed, whatever process it runs in now', async () => {
+  let pid = 0;
+  const s = await setup({ processOf: async () => (pid ? { pid } : { problem: 'unknown' }) });
+  const a = await s.open({ machine: 'win', place_id: 5 });
+  const { processes } = s.hosts.get('win');
+  processes.clear();
+  const other = s.hosts.get('win').addProcess({ placeId: 9 }, 100);
+  const own = s.hosts.get('win').addProcess({}, 100);
+
+  const r = await s.close({ target_studio_id: a.target_studio_id });
+  assert.equal(r.status, 'failed', JSON.stringify(r));
+  assert.equal((await s.open({ machine: 'win', place_id: 5 })).target_studio_id, a.target_studio_id, 'still its own open window');
+
+  pid = other; // a process that shows another place is never ended for it
+  assert.equal((await s.close({ target_studio_id: a.target_studio_id })).status, 'failed');
+  pid = own;
+  const done = await s.close({ target_studio_id: a.target_studio_id });
+  assert.equal(done.closed, true, JSON.stringify(done));
+  assert.deepEqual(s.hosts.get('win').stops.map((x) => x.pid), [own]);
 });
 
 test('two processes showing the same place are never guessed between', async () => {

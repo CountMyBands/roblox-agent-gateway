@@ -87,12 +87,12 @@ export const AGENT_TEXT_MACHINE_RENAMED = "Machine '{old}' is now '{id}'. The ol
 /**
  * Every call says why.
  *
- * Why: The user follows what agents do on the History page.
+ * Why: The user follows what agents do on the Activity page.
  * v2: server.js:2700-2717 (instructions())
  * Applies to: MCP instructions
  * Was the fixed rule agentText.instructions.intent.
  */
-export const AGENT_TEXT_INSTRUCTIONS_INTENT = 'Every call also takes an intent: one specific sentence on why, which the user reads in History.';
+export const AGENT_TEXT_INSTRUCTIONS_INTENT = 'Every call also takes an intent: one specific sentence on why, which the user reads in Activity.';
 
 /**
  * Heading before the rule lines.
@@ -275,7 +275,7 @@ export const AGENT_TEXT_INSTRUCTIONS_BLENDER = 'Run Blender scripts (exports, re
  * Applies to: MCP instructions
  * Was the fixed rule agentText.instructions.uploadsWaitForApproval.
  */
-export const AGENT_TEXT_INSTRUCTIONS_UPLOADS_WAIT_FOR_APPROVAL = "Every upload to Roblox goes through the gateway's upload tools and waits for the user's approval; never use another path or resend a request that is still pending.";
+export const AGENT_TEXT_INSTRUCTIONS_UPLOADS_WAIT_FOR_APPROVAL = "Every upload to Roblox goes through the gateway's upload tools, and some wait for the user's approval; never use another path or resend a request that is still pending.";
 
 /**
  * Cancel your own requests.
@@ -440,6 +440,13 @@ export const AGENT_TEXT_REFUSALS_TOOL_DISABLED_ON_MACHINE = "Tool '{tool}' is di
  * Was the fixed rule agentText.refusals.toolNotOnMachine.
  */
 export const AGENT_TEXT_REFUSALS_TOOL_NOT_ON_MACHINE = "Tool '{tool}' is not provided by machine '{machine}' ({label}). Choose a target_studio_id on a machine that provides it.";
+
+/**
+ * Refusal: no machine and no part of the gateway has the tool.
+ *
+ * Why: it was answered with "needs a target_studio_id", so the agent looked for a Studio (machine_check, 16 times by 2027-01-01).
+ */
+export const AGENT_TEXT_REFUSALS_NO_SUCH_TOOL = "There is no tool '{tool}' here. Use one from this session's tool list.";
 
 /**
  * Refusal: no usable target_studio_id.

@@ -165,17 +165,19 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
   };
 
   const ONE_OF = 'save_image needs exactly one of source (a path an image result gave) or from_tool (the tool whose newest image to copy).';
-  /** Refuses a destination whose ending is no image's, or another format's than the image. @param {string} destination @param {() => string|null} format */
-  function checkEnding(destination, format) {
+  /**
+   * Refuses a destination whose ending is no image's. The name's ending follows the picture: a JPEG asked for as .png is
+   * written as .jpg, and the answer says so. @param {string} destination @param {string|null} is the image's format @returns {{destination: string, note: {note?: string}}}
+   */
+  function endingFor(destination, is) {
     const ext = path.extname(destination).toLowerCase();
     const wanted = IMAGES_SAVE_IMAGE_EXTENSIONS.includes(ext) ? /** @type {Record<string, string>} */ (FORMAT_OF_EXT)[ext] : undefined;
     if (!wanted) {
       refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_EXTENSIONS', action: 'refuse', summary: `Refused save_image: ${destination} is not an image file name`, agentText: `destination must end in ${IMAGES_SAVE_IMAGE_EXTENSIONS.join(', ')}.`, detail: { destination } });
     }
-    const is = format();
-    if (is && is !== wanted) {
-      refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_EXTENSIONS', action: 'refuse', summary: `Refused save_image: ${destination} does not match the image's format`, agentText: `the image is a ${is === 'png' ? 'PNG' : 'JPEG'}; name the destination ${is === 'png' ? '.png' : '.jpg'}.`, detail: { destination, format: is } });
-    }
+    if (!is || is === wanted) return { destination, note: {} };
+    const right = is === 'png' ? '.png' : '.jpg';
+    return { destination: `${destination.slice(0, -ext.length)}${right}`, note: { note: `The image is a ${is === 'png' ? 'PNG' : 'JPEG'}, so the file ends in ${right}.` } };
   }
   /**
    * Refuses a file on the hub that save_image may not write; answers where writing to it really lands, so a link can't send it elsewhere.
@@ -232,19 +234,22 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
     }
     const to = files.where(args.destination, { write: true });
     const overwrite = args.overwrite === true;
-    checkEnding(to.path, () => formatIn(bytes));
+    // The app on that PC writes only the file the call named, so a wrong ending is said, not changed.
+    const { destination: right } = endingFor(to.path, formatIn(bytes));
+    if (right !== to.path) return json({ ok: false, fault: 'yours', error: `the image is a ${formatIn(bytes) === 'png' ? 'PNG' : 'JPEG'}; name the destination ${path.extname(right)}.` }, true);
+    const at = to.path;
     if (to.machine === null) {
-      if (!path.isAbsolute(to.path)) return json({ ok: false, fault: 'yours', error: 'destination must be a full path, ending in .png or .jpg.' }, true);
-      const { destination, target } = checkPlace(path.resolve(to.path), overwrite);
+      if (!path.isAbsolute(at)) return json({ ok: false, fault: 'yours', error: 'destination must be a full path, ending in .png or .jpg.' }, true);
+      const { destination, target } = checkPlace(path.resolve(at), overwrite);
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, bytes);
       return json({ ok: true, path: destination, source, bytes: bytes.length });
     }
     const listed = /** @type {string[]} */ (rules.get('capture.saveImage.allowedFolders'));
     const s = await files.stat(to, { missing: true, ...(listed.length ? { within: listed } : {}) });
-    if (s.inside === false) refuse({ rule: 'capture.saveImage.allowedFolders', action: 'refuse', summary: `Refused save_image: ${to.path} on '${files.device}' is outside the folders it may write into`, detail: { path: to.path, folders: `${listed.join(', ')} (on '${files.device}')` } });
-    if (s.kind !== 'none' && IMAGES_SAVE_IMAGE_OVERWRITE_NEEDS_FLAG && !overwrite) refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_OVERWRITE_NEEDS_FLAG', action: 'refuse', summary: `Refused save_image: ${to.path} already exists on '${files.device}'`, detail: { destination: to.path } });
-    return json({ ok: true, path: await files.write(bytes, { path: to.path, overwrite, folders: true }), source, bytes: bytes.length });
+    if (s.inside === false) refuse({ rule: 'capture.saveImage.allowedFolders', action: 'refuse', summary: `Refused save_image: ${at} on '${files.device}' is outside the folders it may write into`, detail: { path: at, folders: `${listed.join(', ')} (on '${files.device}')` } });
+    if (s.kind !== 'none' && IMAGES_SAVE_IMAGE_OVERWRITE_NEEDS_FLAG && !overwrite) refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_OVERWRITE_NEEDS_FLAG', action: 'refuse', summary: `Refused save_image: ${at} already exists on '${files.device}'`, detail: { destination: at } });
+    return json({ ok: true, path: await files.write(bytes, { path: at, overwrite, folders: true }), source, bytes: bytes.length });
   }
 
   /** save_image. @param {Record<string, *>} args @returns {ToolResult} */
@@ -272,9 +277,8 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
 
     const dest = typeof args.destination === 'string' ? args.destination.trim() : '';
     if (!dest || !path.isAbsolute(dest)) return json({ ok: false, fault: 'yours', error: 'destination must be an absolute path on the hub PC, ending in .png or .jpg.' }, true);
-    const destination = path.resolve(dest);
-    checkEnding(destination, () => formatOf(source));
-    if (destination === source) { checkPlace(destination, true); return json({ ok: true, path: destination, source, bytes: stat.size }); }
+    const { destination, note } = endingFor(path.resolve(dest), formatOf(source));
+    if (destination === source) { checkPlace(destination, true); return json({ ok: true, path: destination, source, bytes: stat.size, ...note }); }
     const { target } = checkPlace(destination, args.overwrite === true);
     try {
       fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -282,7 +286,7 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
     } catch (e) {
       return json({ ok: false, error: `could not write ${destination}: ${errorText(e)}` }, true);
     }
-    return json({ ok: true, path: destination, source, bytes: stat.size });
+    return json({ ok: true, path: destination, source, bytes: stat.size, ...note });
   }
 
   return { dir, save, saveImage, saveImageFor, prune, folders, recent: () => [...recent] };

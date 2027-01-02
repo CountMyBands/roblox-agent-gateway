@@ -95,7 +95,7 @@ import { causeOf } from '../launch/copyStreaks.js';
 import { createNetwork, parseNetwork } from './network.js';
 import { pickedText, playtestOrder } from '../../core/playtestPick.js';
 import { agentPlay } from '../playtests/agentPlay.js';
-import { inUseText, purposeFrom } from '../../core/testCopy.js';
+import { inBrackets, inUseText, purposeFrom } from '../../core/testCopy.js';
 import playtestRules from '../../rules/catalog/playtests.js';
 import { parseStopResult } from '../images/recordings.js';
 import { sleep as realSleep } from '../../core/sleep.js';
@@ -181,6 +181,7 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {RunGame[]} games
  * @property {{markdown: string, json: string}|null} report
  * @property {{key: string, old?: *, new: *}[]} [overrides]  run_playtest overrides, set in its copies only (old once a copy applied them)
+ * @property {string} [overridesModule]  the settings module those overrides change, for a next run that names none
  * @property {{incomingReplicationLag: number}} [network]  run_playtest network: the delay its copies played under
  *
  * @typedef {object} Group  one copy's share of a running run, as result_of shows it
@@ -672,9 +673,10 @@ export function createFeature(ctx) {
    * The machines a scripted copy may go to now, with their slots: "Playtests here" on, enabled, connected, signed in,
    * open_test_copy on (testCopies' playtestMachines). A machine's slots are its "Test copies at once"
    * (testCopies.maxPerMachine, the one cap for every copy there) less the copies agents opened there with open_test_copy
-   * (with their server and players), so the two never add up past it. Without that list (a gateway without the test
+   * (with their server and players), so the two never add up past it. One whose memory fits fewer copies than that
+   * (testCopies' fits) counts as that much smaller. Without that list (a gateway without the test
    * copies feature's machine list), one pool of maxCopies() slots, machine ''.
-   * @returns {{id: string, slots: number, cap?: number, others?: number, blender?: number}[]}  blender: the slots of others Blender jobs take
+   * @returns {{id: string, slots: number, cap?: number, others?: number, blender?: number, most?: number}[]}  blender: the slots of others Blender jobs take; most: what the user set, when its memory fits fewer
    */
   function machinesNow() {
     const copies = deps.testCopies?.copies;
@@ -682,9 +684,12 @@ export function createFeature(ctx) {
     if (!listed) return [{ id: '', slots: maxCopies() }];
     return listed.map((id) => {
       const set = Number(ctx.rules.get('testCopies.maxPerMachine', { machine: id }));
-      const cap = Number.isInteger(set) && set > 0 ? set : maxCopies();
+      const most = Number.isInteger(set) && set > 0 ? set : maxCopies();
+      const blender = Number(copies?.blenderSlots?.(id) ?? 0) || 0;
+      const fits = copies?.fits?.(id) ?? null;
+      const cap = fits === null ? most : Math.min(most, fits + blender);
       const others = Number(copies?.openCount?.(id, { others: true }) ?? 0) || 0;
-      return { id, slots: Math.max(0, cap - others), cap, others, blender: Number(copies?.blenderSlots?.(id) ?? 0) || 0 };
+      return { id, slots: Math.max(0, cap - others), cap, others, blender, ...(cap < most ? { most } : {}) };
     });
   }
   /** Why no machine takes a copy now, when they are only out until their trial passes (playtests.takeOutFailingMachines). @returns {string} */
@@ -755,6 +760,31 @@ export function createFeature(ctx) {
    * @param {Pick<SlotWaiter, 'weight'|'avoid'>} w @param {{id: string, slots: number, cap?: number}} m @param {{id: string, slots: number, cap?: number}[]} machines
    */
   const waitsFor = (w, m, machines) => sizeOf(m) >= needOf(w.weight, machines) && allows(w.avoid, m.id, machines, w.weight);
+  /**
+   * The one machine kept free for the first in line, as it starts on one only: where the slots it needs are expected
+   * first, its copies taken to end in the order they took theirs. It stays that one, or the line would fill each in turn
+   * and it never started, until agents' own copies there leave too few: nothing says when those close.
+   * @param {SlotWaiter} head @param {{id: string, slots: number, cap?: number}[]} machines @returns {string|null}
+   */
+  function keptFor(head, machines) {
+    const need = needOf(head.weight, machines);
+    const able = machines.filter((m) => waitsFor(head, m, machines));
+    const could = able.filter((m) => m.slots >= need);
+    const among = could.length ? could : able;
+    if (!among.some((m) => m.id === head.kept)) {
+      /** When the last of the copies that must end there took its slots. @param {{id: string, slots: number}} m */
+      const since = (m) => {
+        let free = m.slots - busyOn(m.id);
+        for (const h of [...holdsNow].filter((o) => o.machine === m.id).sort((a, b) => Date.parse(a.since) - Date.parse(b.since))) {
+          free += h.weight;
+          if (free >= need) return Date.parse(h.since);
+        }
+        return Infinity;
+      };
+      head.kept = among.map((m) => ({ id: m.id, at: since(m) })).sort((a, b) => (a.at === b.at ? 0 : a.at - b.at))[0]?.id;
+    }
+    return head.kept ?? null;
+  }
 
   // ------------------------------------------------------------ assets a copy failed to load
   // PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN: what a copy's Play logged failing to load is reported on the run, never held
@@ -847,7 +877,7 @@ export function createFeature(ctx) {
   const slotsText = () => machinesNow().map((m) => {
     const of = m.cap ?? m.slots;
     const used = busyOn(m.id) + (m.others ?? 0);
-    return `${m.id ? `${m.id} ` : ''}${used} of ${of} in use${used ? ` (${inUseText({ ...heldOn(m.id, (m.others ?? 0) - (m.blender ?? 0)), blender: m.blender })})` : ''}`;
+    return `${m.id ? `${m.id} ` : ''}${used} of ${of} in use${m.most ? ` (its memory fits ${of}, not ${m.most})` : ''}${used ? inBrackets(inUseText({ ...heldOn(m.id, (m.others ?? 0) - (m.blender ?? 0)), blender: m.blender })) : ''}`;
   }).join(', ');
   /**
    * What holds a machine's slots: open copies (run_playtest's and others'), copies still starting,
@@ -899,6 +929,7 @@ export function createFeature(ctx) {
    * @property {string} label
    * @property {number} weight    slots it needs at once (a multi-client copy: its server and players, clients + 1; else 1)
    * @property {number} backfilled  runs let ahead of it into free slots while it waits for its weight (PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS)
+   * @property {string} [kept]    the machine kept free for it while it is the first in line (keptFor)
    * @property {Set<string>} [avoid]  machines that could not run it before (runShare, PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES)
    * @property {() => boolean} ready  its hub save has settled: it may take a slot
    * @property {() => boolean} stays  it takes no slot while an update waits (RunCallCtx)
@@ -1219,8 +1250,8 @@ export function createFeature(ctx) {
   /**
    * Lets the first ready one in line in while its weight fits on some machine (the one with the most slots free); while
    * it fits nowhere, a bounded number of ready runs behind it needing one slot take slots that would sit free
-   * (backfill). A machine the first in line never goes to (its slots could never hold it, or it failed it) takes runs
-   * behind it freely, whatever their size: that takes nothing from it. One needing several slots passes no older run that
+   * (backfill) on the one machine kept free for it (keptFor). Every other machine takes the runs needing one slot behind
+   * it freely, and one it never goes to (its slots could never hold it, or it failed it) runs of any size. One needing several slots passes no older run that
    * waits for that machine, the first in line or not: it would take the slots that one is waiting for. Runs whose hub save is still going keep their place and are passed over until it settles.
    * @returns {boolean} anyone was let in
    */
@@ -1280,14 +1311,15 @@ export function createFeature(ctx) {
       const m = machines.find((o) => o.id === id);
       return m ? { m, never: m } : null;
     };
-    // Only slots that would sit free: on a machine the first in line never goes to (too small for it, or one that failed it),
-    // any run behind it; on one it waits for, PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS runs.
+    // Only slots that would sit free: on the machine kept free for the first in line, PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS
+    // runs; on any other, every run behind it.
+    const kept = keptFor(head, machines);
     /** Where a run behind the first in line may go now. @param {SlotWaiter} x */
     const spareFor = (x) => {
       if (x === head || !goes(x)) return null;
       if (x.weight !== 1) return largeFor(x);
       const open = machines.filter((m) => busyOn(m.id) < m.slots && allows(x.avoid, m.id, machines, 1));
-      const never = open.find((m) => !waitsFor(head, m, machines));
+      const never = open.find((m) => !waitsFor(head, m, machines)) ?? open.find((m) => m.id !== kept);
       const m = never ?? (head.backfilled < PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS ? open.find((o) => busyOn(o.id) + w > o.slots) : undefined);
       return m ? { m, never } : null;
     };
@@ -1916,15 +1948,16 @@ export function createFeature(ctx) {
   /**
    * Stops the clip a Studio is recording in its Play client and reads where it went. Through the router, so the
    * recordings hook copies the clip to <data>/recordings/<id>/ on the hub as it does for video_capture.
-   * @param {string} studio @returns {Promise<{clip: string, clipWarning?: string}>}
+   * @param {string} studio @returns {Promise<{clip?: string, clipWarning?: string, clipError?: string}>}
    */
   async function stopClip(studio) {
     const stopped = await call('video_capture', { target_studio_id: studio, is_start: false, datamodel_type: 'Client' });
     const parsed = stopped.isError ? null : parseStopResult(stopped.result);
     const video = typeof parsed?.artifacts?.video === 'string' ? parsed.artifacts.video : null;
-    const clip = video || stopped.text.slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS);
-    if (video && !parsed?.machine_artifacts) return { clip, clipWarning: `the clip was not copied to the hub; it is on '${machineOf(studio)}' at ${video}, and Studio clears that folder later` };
-    if (video && parsed?.machine_artifacts?.video === video) return { clip, clipWarning: `the clip stayed on '${machineOf(studio)}': ${(parsed.gateway_warnings ?? []).join(' ').slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}` };
+    if (!video) return { clipError: `Studio gave no clip: ${stopped.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}` };
+    const clip = video;
+    if (!parsed?.machine_artifacts) return { clip, clipWarning: `the clip was not copied to the hub; it is on '${machineOf(studio)}' at ${video}, and Studio clears that folder later` };
+    if (parsed.machine_artifacts.video === video) return { clip, clipWarning: `the clip stayed on '${machineOf(studio)}': ${(parsed.gateway_warnings ?? []).join(' ').slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}` };
     return { clip };
   }
 
@@ -2016,7 +2049,7 @@ export function createFeature(ctx) {
     let neverJoined = null;
     /** @type {string|null} whose fault it is that the copy's last answer was no report (callFault) */
     let unread = null;
-    /** @type {{studio: string|null, error?: string, clip?: string, clipWarning?: string}|null} the clip of the test's first player */
+    /** @type {{studio: string|null, error?: string, clip?: string, clipWarning?: string, clipError?: string}|null} the clip of the test's first player */
     let filming = null;
     /** Whether its machine got the test's server and every player up (playtests.takeOutFailingMachines). @param {boolean} ok @param {string} [why] */
     const broughtUp = (ok, why = '') => {
@@ -2110,7 +2143,7 @@ export function createFeature(ctx) {
     }
     const metered = metering ? await metering : null;
     /** What the clip of the test's first player gave (a clip asked for that never started says why). */
-    const film = !clip ? {} : filming?.clip ? { clip: filming.clip, ...(filming.clipWarning ? { clipWarning: filming.clipWarning } : {}) } : { clipError: filming?.error ?? 'the test ended before its first player could be recorded' };
+    const film = !clip ? {} : filming?.clip ? { clip: filming.clip, ...(filming.clipWarning ? { clipWarning: filming.clipWarning } : {}) } : { clipError: filming?.error ?? filming?.clipError ?? 'the test ended before its first player could be recorded' };
     const wireLines = metered ? [...metered.lines, ...(metered.note ? [`${session.join(', ')}: ${metered.note}`] : [])] : [];
     if (neverJoined) return { report: { Ok: false, Cases: [notRunCase('(harness)', '(join)', neverJoined, 'roblox', { Side: 'Server', Clients: clients })] }, errors: [], wire: wireLines, notes: [], ...film };
     /** @type {Record<string, *>|null} */
@@ -2764,6 +2797,7 @@ export function createFeature(ctx) {
       return {
         ...r,
         ...(c.r.unitReport ? { unitReport: c.r.unitReport } : {}),
+        ...(c.r.clip && !r.clip ? { clip: c.r.clip } : {}),
         ...(c.partial || r.suiteReport ? { suiteReport: mergeReports([c.partial, r.suiteReport].filter(Boolean)) } : {}),
         ...(errors.length ? { errors: errors.slice(-PLAYTESTS_SCRIPTED_MAX_ERRORS) } : {}),
         notes: [...(c.r.notes ?? []), ...(r.notes ?? []), ...(again ? [fill(c.text, { suites: what, to: r.target_studio_id ? machineOf(r.target_studio_id) : '?', from: c.from, why: c.why })] : [])],
@@ -2800,7 +2834,7 @@ export function createFeature(ctx) {
      */
     const carry = (broken, partial, r, text) => {
       carried = { from: broken.machine, why: broken.why, suites: broken.suites, units: broken.units, partial: carried ? mergeReports([carried.partial, partial].filter(Boolean)) : partial, r: carried ? merged(r, false) : r, text };
-      share = { ...share, unit: broken.units, suites: broken.suites, sessions: share.sessions.map((/** @type {string[]} */ x) => x.filter((name) => broken.suites.includes(name))).filter((/** @type {string[]} */ x) => x.length), clip: false };
+      share = { ...share, unit: broken.units, suites: broken.suites, sessions: share.sessions.map((/** @type {string[]} */ x) => x.filter((name) => broken.suites.includes(name))).filter((/** @type {string[]} */ x) => x.length), clip: share.clip && !r.clip };
     };
     for (let tries = 0; ; ) {
       const { machineFault, playCrash, copyLost, delivery, partial, notUp, notUpOn, notUpAt, landed, wrapped, held, copyTaken, ...r } = await runInCopy(project, tests, label, callCtx, { ...share, again: back || tries + crashes + losses + deliveries > 0, avoid });
@@ -2841,9 +2875,7 @@ export function createFeature(ctx) {
         });
         // What the copy answered while it held the run's code stands.
         if (partial || r.unitReport) {
-          const { clip } = share;
           carry(delivery, partial, r, PLAYTESTS_SCRIPTED_DELIVERY_TEXT);
-          share = { ...share, clip: clip && !r.clip };
         }
         continue;
       }
@@ -3244,7 +3276,7 @@ export function createFeature(ctx) {
       ...(runs.some((r) => r.account_warning) ? { account_warning: runs.filter((r) => r.account_warning).map((r) => r.account_warning).join('; ') } : {}),
       // TEST_COPIES_STALE_SOURCE_TEXT: a copy built while the project's sync was down: its results may test old code.
       ...(runs.some((r) => r.stale_source) ? { stale_source: true } : {}),
-      ...(runs.some((r) => r.overrides) ? { overrides: /** @type {*} */ (runs.find((r) => r.overrides)).overrides } : {}),
+      ...(runs.some((r) => r.overrides) ? { overrides: /** @type {*} */ (runs.find((r) => r.overrides)).overrides, ...(args.overridePlan ? { overrides_module: args.overridePlan.module } : {}) } : {}),
       // run_playtest network: the delay, and per copy where it played and what its machine's Studio settings held after.
       ...(args.networkLag ? { network: { incomingReplicationLag: args.networkLag } } : {}),
       ...(runs.some((r) => r.audio_warning) ? { audio_warning: /** @type {*} */ (runs.find((r) => r.audio_warning)).audio_warning } : {}),
@@ -3365,6 +3397,13 @@ export function createFeature(ctx) {
   let saveAgain = false;
   /** Why the runs' last write did not reach the disk; null: it did. @type {string|null} */
   let unsavedWhy = null;
+  /** Each kept answer as JSON, made once: an ended run's answer stays as it is. @type {WeakMap<object, string>} */
+  const answersAsJson = new WeakMap();
+  const answerJson = (/** @type {*} */ value) => {
+    const json = answersAsJson.get(value) ?? JSON.stringify(value);
+    answersAsJson.set(value, json);
+    return json;
+  };
   const saveRuns = () => {
     if (!runsFile || runsLoadError) return Promise.resolve();
     if (saving) { saveAgain = true; return saving; }
@@ -3372,12 +3411,12 @@ export function createFeature(ctx) {
       do {
         saveAgain = false;
         try {
-          const kept = Object.fromEntries(recent.filter((r) => answers.has(r.id)).map((r) => [r.id, answers.get(r.id)]));
+          const kept = recent.filter((r) => answers.has(r.id)).map((r) => `${JSON.stringify(r.id)}:${answerJson(answers.get(r.id))}`).join(',');
           const waiting = Object.fromEntries(recent.filter((r) => r.state === 'running' && !r.copies.length && asked.has(r.id)).map((r) => {
             const entry = live.get(r.id);
             return [r.id, { ...asked.get(r.id), ...(entry ? { heldSince: entry.heldSince, heldMs: entry.heldMs } : {}) }];
           }));
-          const text = `${JSON.stringify({ runs: recent, answers: kept, waiting })}\n`;
+          const text = `{"runs":${JSON.stringify(recent)},"answers":{${kept}},"waiting":${JSON.stringify(waiting)}}\n`;
           await fs.promises.mkdir(path.dirname(runsFile), { recursive: true });
           await fs.promises.writeFile(`${runsFile}.tmp`, text, 'utf8');
           await fs.promises.rename(`${runsFile}.tmp`, runsFile);
@@ -3932,7 +3971,11 @@ export function createFeature(ctx) {
       if (its && !game && playsAs.place != null) return refusedAnswer(fill(PLAYTESTS_SCRIPTED_PLACE_NEEDS_FILE_TEXT, { file: PLAYTESTS_SCRIPTED_GAME_FILE }));
     }
     // overrides (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY): checked and found now, so a bad one answers before any copy opens.
-    if (game && args.overrides != null && args.overrides_module == null) args = { ...args, overrides_module: game.settings };
+    // No module named: the game file's settings, else the one this project's newest tested run with overrides named.
+    if (args.overrides != null && args.overrides_module == null && projects.length === 1) {
+      const module = game?.settings ?? runsOf(projects[0].id, callCtx).filter((r) => r.overridesModule && (r.state === 'passed' || r.state === 'failed')).sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0]?.overridesModule;
+      if (module) args = { ...args, overrides_module: module };
+    }
     const asked = parseOverrides(args.overrides, args.overrides_module);
     if (asked && 'error' in asked) return refusedAnswer(asked.error);
     if (asked) {
@@ -4014,7 +4057,7 @@ export function createFeature(ctx) {
       id: `run_${randomId()}`, label: projects.length === 1 ? fill(PLAYTESTS_SCRIPTED_RUN_LABEL, { project: projects[0].name }) : fill(PLAYTESTS_SCRIPTED_RUN_LABEL, { project: 'all' }),
       project: projects.length === 1 ? projects[0].name : 'all', ...(projects.length === 1 ? { projectId: projects[0].id } : {}), state: 'running', startedAt: new Date(startedAt).toISOString(), finishedAt: null, seconds: null,
       intent: callCtx.intent ?? null, copies: [], games: [], report: null,
-      ...(args.overridePlan ? { overrides: args.overridePlan.overrides.map((/** @type {*} */ o) => ({ key: o.key, new: o.value })) } : {}),
+      ...(args.overridePlan ? { overrides: args.overridePlan.overrides.map((/** @type {*} */ o) => ({ key: o.key, new: o.value })), overridesModule: args.overridePlan.module } : {}),
       ...(args.networkLag ? { network: { incomingReplicationLag: args.networkLag } } : {}),
       ...(idem ? { idempotencyKey: idem.key, argsDigest: idem.digest } : {}),
     };
@@ -4177,7 +4220,7 @@ export function createFeature(ctx) {
         async: { type: 'boolean', description: 'Default true. false: wait for the whole run in this call.' },
         overrides: { type: 'object', description: 'This run only: settings to change in its own copies before Units and Play, as dotted keys into the table overrides_module returns, e.g. {"Body.Machine": true}. Values: JSON, no null. A key that does not resolve fails the run before Play. Nothing on disk or in other runs changes.', additionalProperties: true },
         place: { description: `This run only: the place whose settings row every suite asked plays with, as a place id, or '${PLAYTESTS_SCRIPTED_PLACE_UNSET}' to leave the place unset. Needs the game's ${PLAYTESTS_SCRIPTED_GAME_FILE}. Default: the project's own place, and a suite's own '-- place = N' line before that (a named suite whose place another project of the repo serves is refused: run_in says where to run it); place_row in the answer names the row played.`, anyOf: [{ type: 'integer', minimum: 1 }, { type: 'string' }] },
-        overrides_module: { type: 'string', description: 'Not needed when the game has a playtest file and the keys are its settings. The settings ModuleScript overrides change, or a Folder of them (each key starting with its child module): a repo path (src/Common/Shared/Settings) or a DataModel path (ReplicatedStorage.Common.Shared.Settings).' },
+        overrides_module: { type: 'string', description: "Not needed when the game has a playtest file and the keys are its settings, or when the project's last tested run with overrides used the same one (the answer says which). " + 'The settings ModuleScript overrides change, or a Folder of them (each key starting with its child module): a repo path (src/Common/Shared/Settings) or a DataModel path (ReplicatedStorage.Common.Shared.Settings).' },
         network: {
           type: 'object',
           description: `This run only: play its suites under network delay. incomingReplicationLag: seconds (0-${PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS}) Studio adds to everything each Studio of the test receives: the server and every player alike (Studio has no per-player, packet loss, jitter or bandwidth setting). Default 0: none. Set in the run's own copies only; the machine's Studio settings keep their value.`,
@@ -4273,7 +4316,10 @@ export function createFeature(ctx) {
     summary: () => ({
       running: runningNow(), maxCopies: slotsNow(), runs: recent.filter((r) => r.state === 'running').length, inLine: slotQueue.length + launchWaiting + roomWaiting(),
       // Each machine's scripted slots (testCopies.maxPerMachine, less others' copies), with copies still holding slots on one that left.
-      machines: [...new Set([...machinesNow().map((m) => m.id), ...busy.keys()])].map((id) => ({ machine: id, running: busyOn(id), slots: machinesNow().find((m) => m.id === id)?.slots ?? 0 })),
+      machines: [...new Set([...machinesNow().map((m) => m.id), ...busy.keys()])].map((id) => {
+        const m = machinesNow().find((x) => x.id === id);
+        return { machine: id, running: busyOn(id), slots: m?.slots ?? 0, ...(m?.blender ? { blender: m.blender } : {}) };
+      }),
     }),
     /**
      * Each copy share's slots now, on a machine: Devices lists one still starting (no target yet) and the room a

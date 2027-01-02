@@ -231,6 +231,23 @@ test('a request whose agent gave up while held is never delivered', async () => 
   });
 });
 
+test('a held call whose client says it gave up (notifications/cancelled, its connection still open) never runs; another session\'s call with the same id does', async () => {
+  await withDoorway({}, async ({ doorway, origin, upstreamPort }) => {
+    const call = (/** @type {string} */ session) => post(`${origin}/mcp`, { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'run_playtest', arguments: { who: session } } }, { 'mcp-session-id': session });
+    const givenUp = call('a').then(() => 'answered', () => 'dropped');
+    const other = call('b');
+    await waitFor(() => doorway.held === 2, BUSY_PC_MS, 'both calls held');
+    const told = await post(`${origin}/mcp`, { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 5 } }, { 'mcp-session-id': 'a' });
+    assert.equal(told.status, 202);
+    assert.equal(await givenUp, 'dropped');
+    const gateway = await fakeGateway(upstreamPort);
+    try {
+      assert.equal((await other).status, 200);
+      assert.deepEqual(gateway.seen.map((r) => JSON.parse(r.body).params.arguments.who), ['b'], 'only the call somebody still waits for');
+    } finally { await gateway.close(); }
+  });
+});
+
 test('reports itself, and only stops for the token', async () => {
   await withDoorway({}, async ({ doorway, origin }) => {
     const health = await (await fetch(`${origin}/__doorway`)).json();

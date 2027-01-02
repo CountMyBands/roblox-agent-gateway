@@ -2641,9 +2641,10 @@ test("PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES: a copy whose machine stops answerin
       return target === lostOn && s.sent.get(target)?.names?.includes('Hud') ? timedOut(target) : undefined;
     },
   });
-  const { value } = await s.run({ project: 'Game', suites: ['Round', 'Hud'], unit: true, copies: 1 });
+  const { value } = await s.run({ project: 'Game', suites: ['Round', 'Hud'], unit: true, copies: 1, clip: true });
   assert.equal(value.ok, true, JSON.stringify(value));
   assert.equal(value.error, undefined);
+  assert.equal(value.clip, 'C:/clips/a.mp4', 'the clip asked for is of the copy that took over');
   assert.deepEqual([value.suites.passed, value.suites.failed], [2, 0], 'Round from the lost copy, Hud from the new one');
   assert.equal(value.units.passed, 2, 'the units that ran in the lost copy keep their results');
   const [first, second] = opens(s);
@@ -2927,6 +2928,10 @@ test('overrides: set in the copy before the harness, echoed (key, old, new) in t
   assert.match(d.summary, /ReplicatedStorage\.Common\.Shared\.Settings set in agent:copy2 for this run only: Body\.Machine false -> true, Speed false -> 12$/);
   const record = s.feature.runs.list()[0];
   assert.deepEqual(record.overrides, value.overrides);
+  // Left out in the next run: the same module, and the answer names it (54 refused runs in two days, 2027-01-01).
+  const next = (await s.run({ project: 'Game', overrides: { Speed: 9 } })).value;
+  assert.equal(next.ok, true, JSON.stringify(next));
+  assert.equal(next.overrides_module, 'ReplicatedStorage.Common.Shared.Settings');
 });
 
 test('overrides: a key that does not resolve fails the run before Units and Play; a bad request answers before any copy opens', async () => {
@@ -3014,6 +3019,19 @@ test('2026-12-10 wedge: a copy waiting for room on a full machine frees the laun
   // Each copy gives its slot back once it has closed, just after its run answers.
   await until(() => s.feature.summary().running === 0);
   assert.deepEqual(s.feature.summary().machines.map((m) => [m.machine, m.running, m.slots]), [['edu', 0, 0], ['agent', 0, 2]]);
+});
+
+test('a machine whose memory fits one copy is given one, whatever its number says: the next run goes elsewhere (2027-01-01)', async () => {
+  const { projects } = oneProject(tmp());
+  const went = [];
+  const open = async (args) => { went.push(args.machine); await until(() => went.length === 2); return undefined; };
+  const s = setup({ projects, open, machines: () => ['edu', 'agent'], values: perMachine({ edu: 4, agent: 1 }), fits: (m) => (m === 'edu' ? 1 : null) });
+  const runs = [await startRun(s, { suites: ['Round'] }, 'first'), await startRun(s, { suites: ['Round'] }, 'second')];
+  for (const r of runs) {
+    const a = await s.feature.tools[0].handler({ project: 'Game', result_of: r.run, wait_seconds: 30 }, {}).then((x) => JSON.parse(textOf(x)));
+    assert.equal(a.ok, true, a.error);
+  }
+  assert.deepEqual(went, ['edu', 'agent']);
 });
 
 test('2026-12-10 regression: with every machine\'s slots taken by Studios run_playtest does not hold, runs wait in line (never fail); a copy waiting for room moves only once another machine has room', async () => {

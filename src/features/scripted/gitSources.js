@@ -483,9 +483,17 @@ export function createGitSources({ rules, dataDir, sleep, now, run: start = runG
       if (st?.isDirectory()) throw sourceError(`change names files, and ${given} is a folder`, 'yours');
       const where = st ? await fs.promises.realpath(at) : null;
       // A file outside the checkout (behind a link to another repo) always comes from disk.
-      if (where) { if (isIn(real, where)) overlay.set(slashed(path.relative(real, where)), 'disk'); continue; }
-      const was = isIn(root, at) ? await bare.look(at) : null;
-      if (was?.kind === 'file' && was.blob) overlay.set(slashed(path.relative(root, was.real)), 'gone');
+      if (where) {
+        if (isIn(real, where)) overlay.set(slashed(path.relative(real, where)), 'disk');
+        // A link is a file of its own beside what it leads to: a new one is on no branch yet.
+        const own = path.join(await fs.promises.realpath(path.dirname(at)), path.basename(at));
+        if (own !== where && isIn(real, own) && (await fs.promises.lstat(at)).isSymbolicLink()) overlay.set(slashed(path.relative(real, own)), 'disk');
+        continue;
+      }
+      // Deleted here: the file, or the link itself and never what it led to.
+      const from = isIn(root, at) ? await bare.look(path.dirname(at)) : null;
+      const was = from ? await bare.look(at) : null;
+      if (from?.kind === 'dir' && from.tree !== undefined && was?.kind === 'file' && was.blob) overlay.set([from.tree, path.basename(at)].filter(Boolean).join('/'), 'gone');
       else missing.push(given);
     }
     if (missing.length) throw sourceError(fill(PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT, { names: namesText(missing) }), 'yours');
