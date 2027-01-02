@@ -10,7 +10,7 @@ v3 replaced v2 in one cut-over commit; the rollback point is the tag `v2-final`.
 2. **Follow Get started** on Devices. It ticks itself off:
    - **Open Roblox Studio** and turn on *Studio as MCP server* in Studio's Assistant settings. The gateway's Studio plugin installs itself.
    - **Connect an agent:** Connect (bottom left) gives the one command for Claude Code, Codex, Cursor and others. Agents reach `http://127.0.0.1:4747/mcp`.
-   - **Pick where playtests run:** Settings › a machine › *Playtests here*. Only a person can turn it on.
+   - **Pick where playtests run:** Settings › a machine › *Mode*. Only a person can turn it on.
    - **Add a Rojo project:** Projects › Add project, a folder with a `default.project.json`. The app brings its own [Rojo](https://rojo.space) on Windows and Mac, so there is nothing to install. On a Mac it is stock Rojo 7.7.1: a file that disappears mid-sync (a package manager, a branch switch) can stop its server, and the gateway starts it again.
    - **Add an Open Cloud key** for uploads: Keys › Add key, made at create.roblox.com › Credentials. Agents' uploads wait in Uploads for you to approve.
    - **Add another machine:** install the app there and pick **Join a network**, then enter the address and the code from Add a machine on this PC. Every machine talks to the hub through its app; each machine's Settings page lists its routes (LAN, then Tailscale, or an address you add), tried in the order you drag them into.

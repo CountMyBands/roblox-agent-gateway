@@ -1,11 +1,12 @@
 // @ts-check
-// A machine's Mode (machines.mode, the user 2026-12-19): what agents may open on it.
+// What agents may open on a machine: its Mode (machines.mode, the user 2026-12-19) says whether playtests go there, and
+// "Agents may open places here" (studio.launch.agentsMayOpen, the user 2027-01-01) whether open_place may open there.
 //   off        nothing: no test copy, no open_place
-//   developer  agents' open_place; no test copy
-//   playtest   agents' test copies and playtests; no open_place
-//   both       either (the hub's default, so a one-PC install can develop and playtest)
+//   developer  no test copy
+//   playtest   agents' test copies and playtests
+//   both       the same as playtest (the hub's default)
 // The user's own Open and Restart clicks are never held by a mode.
-import { MACHINES_MODE_PLAYTESTS, MACHINES_MODE_OPEN_PLACE } from '../constants/machines.js';
+import { MACHINES_MODE_PLAYTESTS } from '../constants/machines.js';
 
 /** @typedef {'off'|'developer'|'playtest'|'both'} MachineMode */
 
@@ -23,7 +24,7 @@ export function playtestsHere(rules, machine) {
   return MACHINES_MODE_PLAYTESTS.includes(machineMode(rules, machine));
 }
 
-/** Whether agents' open_place may open a Studio on this machine (Developer or Both). @param {{get: (id: string, ctx?: *) => *}} rules @param {string} machine */
+/** Whether agents' open_place may open a Studio on this machine (studio.launch.agentsMayOpen on, and its Mode not Off). @param {{get: (id: string, ctx?: *) => *}} rules @param {string} machine */
 export function openPlaceHere(rules, machine) {
-  return MACHINES_MODE_OPEN_PLACE.includes(machineMode(rules, machine));
+  return machineMode(rules, machine) !== 'off' && rules.get('studio.launch.agentsMayOpen', { machine }) === true;
 }

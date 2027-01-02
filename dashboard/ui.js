@@ -184,7 +184,7 @@ export const PROBLEMS = {
   keyOnHold: { level: 'fixing', icon: 'keyPause', label: 'On hold (you)' },
   keyInvalid: { level: 'critical', icon: 'keyX', label: 'Key can’t sign' },
   keyCheckFailed: { level: 'critical', icon: 'checkX', label: 'Check failed' },
-  scopeMissing: { level: 'needs', icon: 'keyMinus', label: 'Missing scope' },
+  scopeMissing: { level: 'needs', icon: 'keyMinus', label: 'Missing permission' },
   uploadBlocked: { level: 'critical', icon: 'shieldX', label: 'Blocked' },
   uploadFailed: { level: 'critical', icon: 'uploadX', label: 'Failed' },
   cookieInvalid: { level: 'critical', icon: 'lock', label: 'Cookie invalid' },
@@ -262,27 +262,18 @@ export function icon(name, cls) {
 }
 
 /**
- * A machine's Modes (machines.mode, the user 2026-12-19), in the order its control shows them: what agents may open
- * there in each, Studios (open_place) and playtests (test copies), and the one line that says it in words (the
+ * A machine's Modes (machines.mode, the user 2026-12-19), in the order its control shows them: whether agents may open
+ * anything there, whether playtests (test copies) go there, and the one line that says it in words (the
  * Devices panel shows it in Off; Settings > machine shows the chosen Mode's under the row's name).
  */
 export const MODES = Object.freeze([
   { value: 'off', label: 'Off', studios: false, playtests: false, line: 'Agents open nothing here.' },
-  { value: 'developer', label: 'Developer', studios: true, playtests: false, line: 'Agents open Studios here, no playtests.' },
-  { value: 'playtest', label: 'Playtest', studios: false, playtests: true, line: 'Agents open test copies here, nothing else.' },
-  { value: 'both', label: 'Both', studios: true, playtests: true, line: 'Agents open Studios and test copies here.' },
+  { value: 'developer', label: 'Editing', studios: true, playtests: false, line: 'No playtests here.' },
+  { value: 'playtest', label: 'Playtests', studios: true, playtests: true, line: 'Playtests go here.' },
+  { value: 'both', label: 'Both', studios: true, playtests: true, line: 'Playtests go here.' },
 ]);
-/**
- * A Mode's two marks inside its button in the Devices panel: a Studio window and a flask (the icons of the panel's
- * Studio windows and Tasks lists), each drawn full when agents may open that there and lighter when not, so
- * the four choices read without words. Decoration only: the control's caption and the button's name say it in words.
- * @param {string} mode
- */
-export function modeMarks(mode) {
-  const o = MODES.find((x) => x.value === mode);
-  return h('span', { class: 'seg-marks', 'aria-hidden': 'true' }, icon('studio', o?.studios ? undefined : 'no'), icon('flask', o?.playtests ? undefined : 'no'));
-}
-
+/** The Modes a control offers: Both does what Playtest does since places have their own switch, so only a machine set to it shows it. @param {string|null|undefined} mode */
+export const modeChoices = (mode) => MODES.filter((o) => o.value !== 'both' || mode === 'both');
 /** Rojo's real R mark (from Rojo's own brand image), as an <img>. */
 export function rojoMark(size = 14) {
   // The R in quiet grey everywhere, drawn like Settings' Rojo icon (the user 2026-12-06: "the Rojo R should be that same

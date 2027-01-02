@@ -19,9 +19,10 @@ const router = ({ hub, testers, machines }) => ({
 // for playtests and reference place files that need Play (Alex, 2026-12-06, AGENT_TEXT_INSTRUCTIONS_PLAYTEST_IN_COPY),
 // edits go to whichever Studio has the game open, the hub's first (Alex, 2026-12-07, AGENT_TEXT_INSTRUCTIONS_EDIT_WHERE_OPEN),
 // and changed code is synced into a copy with sync_test_copy (Alex, 2026-12-11, AGENT_TEXT_INSTRUCTIONS_PLAYTEST_IN_COPY).
+// open_place picks the machine itself (Alex, 2027-01-01, AGENT_TEXT_INSTRUCTIONS_OPEN_PLACE_WHERE).
 // v2's lines, plus the one v3 added on purpose: report_gateway_problem.
 const V2_RULES = `Rules:
-- Open Studio only through open_place (or open_test_copy), never any other way. Close a window you opened with close_studio once you are done with it; leave the user's own Studios open unless they ask you to close one.
+- Open Studio only through open_place (or open_test_copy), never any other way. Close a window you opened with close_studio once you are done with it; leave the user's own Studios open unless they ask you to close one. Leave out machine: open_place picks one nobody is using, and sends it a file from this PC. Name a machine only when the user asked for that one.
 - Make in-Studio edits (building, moving instances, editing the place) in a Studio that has the game open: the user's on the hub, 'pc', first, else one open on another machine.
 - Playtest in your own test copy (open_test_copy), not in the user's Studio, and close it with close_studio when done. Test copies are for playtests and for a reference place file that needs Play; to view, read, capture or export a place without Play, use open_place and close it afterwards. After you change code, sync it into your copy with sync_test_copy (it works on test copies only). Playtests go to 'lap' only, the one machine in Playtest or Both mode, never any other machine: leave out machine and open_test_copy picks it. If 'lap' is down, wait and retry, or report the test as untested; open_test_copy refuses every other machine. Never playtest on an autoPick: false Studio unless the user asked.
 - Run independent tests in parallel, each in its own copy; run them one after another only when one depends on another's result.

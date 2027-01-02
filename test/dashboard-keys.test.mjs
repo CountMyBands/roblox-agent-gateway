@@ -41,7 +41,7 @@ test('QA 2026-12-06: a key card says its state in words, never the raw status co
   assert.equal(K.keyStatusWord('failed'), 'Check failed');
   assert.equal(K.keyStatusWord('expired'), 'Expired');
   assert.equal(K.keyStatusWord('missing'), 'No key stored');
-  assert.equal(K.keyStatusWord('short'), 'Missing scope');
+  assert.equal(K.keyStatusWord('short'), 'Missing permission');
   assert.equal(K.keyStatusWord('ok'), 'Scopes OK');
   assert.equal(K.keyStatusWord('something-new'), 'Needs a look');
 });

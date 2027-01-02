@@ -381,6 +381,18 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
         if (record.testCopy && (record.outcome === 'failed' || record.outcome === 'open_without_mcp') && !record.signedOut) void signIn.studioMcp.check(record.machine, { maxAgeMs: 0 });
       },
       mcpCause: (machine) => signIn.studioMcp.causeOf(machine),
+      // Where open_place goes by itself (launch/freeMachine.js): who uses a machine, and how much room it has.
+      machineNow: (machine) => {
+        const load = deviceLoad.loadOf(machine);
+        const updating = router.hooks.hostUpdating?.(machine);
+        return {
+          connected: router.backends.get(machine)?.state === 'connected',
+          away: updating ? 'its app is about to update' : router.hooks.linkStale?.(machine) ? 'its Studio link restarts' : router.hooks.hostUnanswered?.(machine) ? 'not answering' : null,
+          signedOut: Boolean(signIn.watch.problem(machine)), person: deviceLoad.personAt(machine), overloaded: Boolean(load?.overloaded),
+          busyCard: load?.gpuPercent != null && load.gpuPercent >= Number(rules.get('health.inUse.gpuPercent', { machine })),
+          freeBytes: deviceLoad.freeMemoryOf(machine), taken: copiesFeature?.copies.openCount(machine) ?? 0,
+        };
+      },
       // STUDIO_LAUNCH_RECORD_LIMIT: the launch of a window still open is never dropped.
       stillOpen: (fullId) => S.stillOpen(fullId),
       ...fd.launch,

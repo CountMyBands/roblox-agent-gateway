@@ -1,19 +1,14 @@
 // @ts-check
 // Jump to (Ctrl+K): the Settings pages it finds by name or by what is on them
-// ("port" finds Network). The pages are settings.js PAGES plus Recent changes;
+// ("keep" finds General). The pages are settings.js PAGES plus Recent changes;
 // the words are the settings each page holds.
 
 /** @type {{id: string, title: string, words: string}[]} */
 export const SETTINGS_JUMP = [
-  { id: 'general', title: 'General', words: 'hub machine gateway change hub notifications notify' },
-  { id: 'agents', title: 'Agents', words: 'release check reports folder model files insert_instance' },
+  { id: 'general', title: 'General', words: 'hub machine gateway change hub notifications notify updates releases storage recordings videos images blender keep days' },
+  { id: 'agents', title: 'Agents', words: 'playtest order places folder model files pictures' },
   { id: 'access', title: 'Agent access', words: 'permission machines fix commands restart allow ask key pause' },
-  { id: 'uploads', title: 'Uploads & screening', words: 'screening engine model fallback effort lock uploads approval goes up on its own waits for you' },
-  { id: 'rojo', title: 'Rojo', words: 'rojo links app tunnel tailscale lan this pc' },
-  { id: 'network', title: 'Network', words: 'port lan tailscale tailnet devices connect' },
-  { id: 'storage', title: 'Storage', words: 'recordings videos images keep days' },
-  { id: 'updates', title: 'Updates', words: 'app updates releases repository github' },
-  { id: 'all', title: 'All machines', words: 'tools timings launch gap warm-up timeout' },
+  { id: 'uploads', title: 'Uploads', words: 'screening artwork lock uploads approval goes up on its own waits for you' },
   { id: 'changes', title: 'Recent changes', words: 'recent changes undo history' },
 ];
 
@@ -25,7 +20,7 @@ export const SETTINGS_JUMP = [
 export function settingsJumpRows(q) {
   const t = String(q ?? '').trim().toLowerCase();
   if (!t) return [];
-  // From the start of a word, so "port" finds Network's port and not "reports".
+  // From the start of a word, so "art" finds artwork and not "start".
   const at = new RegExp(`(^|[^a-z0-9])${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`);
   return SETTINGS_JUMP
     .filter((p) => at.test(`${p.title} ${p.words}`.toLowerCase()))

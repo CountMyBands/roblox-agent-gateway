@@ -9,7 +9,7 @@
 // basics (uptime, place, state).
 // On a phone the map is a plain list of the same machines (devicesPhone.js).
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden).
-import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, routeName, routeFailLine, ROUTE_WORDS, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords, modeMarks, MODES, blenderFailed, blenderOffer, blenderPost } from '../ui.js';
+import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, routeName, routeFailLine, ROUTE_WORDS, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords, modeChoices, MODES, blenderFailed, blenderOffer, blenderPost } from '../ui.js';
 import { get, getShared, peekShared, post, isHub, can, deviceMayChange } from '../api.js';
 import { projectPanel } from './projectPanel.js';
 import { PHONE_QUERY, phoneCard, phoneMachine, phoneOrder } from './devicesPhone.js';
@@ -26,12 +26,11 @@ const PANEL_W = 408; // 384px floating overlay + 24px clearance
 /** @param {number} n @param {string} one @param {string} [many] */
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** The machine panel's Mode rows, by the settings they write, named as the Settings page names them. */
-export const PLAYTEST_RULES = /** @type {Record<string, string>} */ ({ 'machines.mode': 'Mode', 'testCopies.maxPerMachine': 'Test copies at once', 'studio.launch.placesAgentsCantOpen': "Places agents can't open", 'blender.allowed': 'Can open Blender' });
+export const PLAYTEST_RULES = /** @type {Record<string, string>} */ ({ 'machines.mode': 'Mode', 'studio.launch.agentsMayOpen': 'Agents may open places here', 'testCopies.maxPerMachine': 'Test copies at once', 'blender.allowed': 'Can open Blender' });
 export { MODES };
 /**
  * Which of a Mode's rows the machine panel shows under its control: Test copies at once where agents playtest
- * (Playtest, Both) or open Blender (a job takes test slots), Places agents can't open where agents' open_place opens
- * Studio (Developer, Both), Can open Blender in every Mode but Off.
+ * (Playtest, Both) or open Blender (a job takes test slots); the rest in every Mode but Off.
  * @param {string|null|undefined} mode @param {boolean} [blender] whether agents may open Blender there
  * @returns {{copies: boolean, places: boolean, blender: boolean}}
  */
@@ -75,17 +74,6 @@ export function openBlenderRow(machine, b) {
     from: b.blend ? `Blender${b.version ? ` ${b.version}` : ''}` : b.version ?? '', fromWhere: null,
   };
 }
-/**
- * A typed place id as the list keeps it: the digits alone, also from a pasted roblox.com/games/<id> link (as the
- * Settings page reads it, placeIdOf there).
- * @param {string} text @returns {string}
- */
-export function panelPlaceId(text) {
-  const t = String(text).trim();
-  const link = /\/games\/(\d+)/.exec(t);
-  return link ? link[1] : t;
-}
-
 
 /**
  * How a machine is reached, the map line's label and its panel's fact: only the route, "This PC", "LAN", "Tailscale"
@@ -921,6 +909,7 @@ const SYNC_LANE_GAP = 12;
 const SYNC_LANE_ROOM = 40;
 // A sync arrow that would cross another machine card goes around it instead (syncRoute): its upright runs this far
 // inside the gap from the card it passes (each further detour another step), its bottom run this far under the cards.
+const MAP_ROW_CARDS = 4;
 const SYNC_DETOUR_INSET = 10; const SYNC_DETOUR_STEP = 6; const SYNC_DETOUR_BELOW = 22;
 
 /**
@@ -954,6 +943,42 @@ export function syncRoute(a, b, cards, lane = 0) {
   const d = `M ${x1 + 3 * s} ${y1} H ${xs - s * r} Q ${xs} ${y1} ${xs} ${y1 + r} V ${yb - r} Q ${xs} ${yb} ${xs + s * r} ${yb}`
     + ` H ${xt - s * r} Q ${xt} ${yb} ${xt} ${yb - r} V ${y2 + r} Q ${xt} ${y2} ${xt + s * r} ${y2} H ${x2 - 7 * s}`;
   return { d, x1, y1, x2, y2, right, detour: true, chip: { x: (xs + xt) / 2, y: yb } };
+}
+
+/**
+ * How many machine cards each row of the map holds: one row up to four, then rows of equal size (or one less), so the
+ * cards stay large enough to read when the whole map is in view.
+ * @param {number} n
+ * @returns {number[]}
+ */
+export function mapRows(n) {
+  const rows = Math.max(1, Math.ceil(n / MAP_ROW_CARDS));
+  return Array.from({ length: rows }, (_, i) => Math.ceil((n - i) / rows)).filter((size) => size > 0);
+}
+
+/**
+ * A sync arrow from a card in one row of the map to a card in another: out beside the source card, along the free space
+ * between the rows, and in beside the target card. Boxes are scene offsets; `from` and `to` are the two cards.
+ * @param {{x: number, y: number, w: number, h: number}} a the project row @param {{x: number, y: number, w: number, h: number}} b the window row
+ * @param {{x: number, w: number}} from @param {{x: number, w: number}} to @param {number} yb the height between the rows it runs along
+ */
+export function syncRowRoute(a, b, from, to, yb) {
+  const right = b.x >= a.x; const s = right ? 1 : -1;
+  const x1 = right ? a.x + a.w : a.x; const y1 = a.y + a.h / 2;
+  const x2 = right ? b.x : b.x + b.w; const y2 = b.y + b.h / 2;
+  const xs = (right ? from.x + from.w : from.x) + s * SYNC_DETOUR_INSET;
+  const xt = (right ? to.x : to.x + to.w) - s * SYNC_DETOUR_INSET;
+  const points = [[x1 + 3 * s, y1], [xs, y1], [xs, yb], [xt, yb], [xt, y2], [x2 - 7 * s, y2]];
+  let d = `M ${points[0][0]} ${points[0][1]}`;
+  for (let i = 1; i < points.length - 1; i++) {
+    const [[px, py], [x, y], [nx, ny]] = [points[i - 1], points[i], points[i + 1]];
+    const before = Math.hypot(x - px, y - py); const after = Math.hypot(nx - x, ny - y);
+    const r = Math.min(8, before / 2, after / 2);
+    if (!r) continue;
+    d += ` L ${x - Math.sign(x - px) * r} ${y - Math.sign(y - py) * r} Q ${x} ${y} ${x + Math.sign(nx - x) * r} ${y + Math.sign(ny - y) * r}`;
+  }
+  const end = points[points.length - 1];
+  return { d: `${d} L ${end[0]} ${end[1]}`, x1, y1, x2, y2, right, detour: true, chip: { x: (xs + xt) / 2, y: yb } };
 }
 
 /**
@@ -1004,7 +1029,7 @@ export function closeErrorText(e) {
 export function hostAction(column, { hub }) {
   if (!hub || !column) return null;
   if (column.machine?.roles?.includes('rojoHost')) return { enabled: true, href: `#/host-rojo/${encodeURIComponent(column.id)}` };
-  return { enabled: false, tip: `Allow it in Settings › ${column.label} › Machine may host Rojo projects` };
+  return { enabled: false, tip: 'Search Settings for "host Rojo" to allow it' };
 }
 
 /** Whether a non-holding window is compatible with this project (same game's place or unpublished copy). */
@@ -1748,7 +1773,7 @@ export async function mount(ctx) {
       ? [
         selMachine?.studioAccount, selMachine?.reach, selMachine?.signIn,
         selMachine?.load?.cpuPercent, selMachine?.load?.memoryPercent, selMachine?.blender,
-        selMachine?.mode, selMachine?.testCopiesMax, selMachine?.placesAgentsCantOpen, data?.you?.mayChange, data?.you?.mayChangeOthers, data?.you?.permissions,
+        selMachine?.mode, selMachine?.agentsMayOpen, selMachine?.testCopiesMax, data?.you?.mayChange, data?.you?.mayChangeOthers, data?.you?.permissions,
         [...fixSaid.entries()].filter(([k]) => k.startsWith(`${sel.id}:`)),
         [...playtestSaid.entries()].filter(([k]) => k.startsWith(`${sel.id}|`)),
       ]
@@ -1827,7 +1852,8 @@ export async function mount(ctx) {
     const gwPort = model.gateway?.port;
     const gwNode = h('div', { class: `dv-gw${gwPort ? ' two' : ''}` }, icon('hub'),
       h('div', { class: 'gwt' }, h('span', { class: 'nm' }, 'Gateway'), gwPort ? h('span', { class: 'addr' }, `localhost:${gwPort}`) : null));
-    const cols = h('div', { class: 'dv-cols' }, model.columns.map((c) => mapColumn(c)));
+    let at = 0;
+    const cols = h('div', { class: 'dv-cols' }, mapRows(model.columns.length).map((size) => h('div', { class: 'dv-colrow' }, model.columns.slice(at, at += size).map((c) => mapColumn(c)))));
     const wires = svg('svg', { class: 'dv-wires', width: 1, height: 1 });
     const pills = h('div', { class: 'dv-pills' });
     render(scene, gwNode, cols, wires, pills);
@@ -1997,8 +2023,14 @@ export async function mount(ctx) {
     const sceneW = scene.offsetWidth;
     const sceneH = scene.offsetHeight;
     const g = off(gwNode);
-    const colEls = [...cols.children];
+    const rowEls = [...cols.children];
+    const colEls = rowEls.flatMap((el) => [...el.children]);
     const cards = colEls.map(off);
+    /** Each card's row of the map, and where that row's cards end. */
+    const rowOf = rowEls.flatMap((el, i) => [...el.children].map(() => i));
+    const rowCards = rowEls.map((_, i) => cards.filter((_c, j) => rowOf[j] === i));
+    const rowEnd = rowCards.map((list) => list.reduce((m, c) => Math.max(m, c.y + c.h), 0));
+    const cardOf = (r) => cards.findIndex((c) => r.x >= c.x && r.x <= c.x + c.w && r.y >= c.y && r.y <= c.y + c.h);
     const n = colEls.length;
     const step = n > 1 ? Math.min(52, (g.w - 40) / (n - 1)) : 0;
 
@@ -2017,13 +2049,14 @@ export async function mount(ctx) {
       const to = rowByAttr.get(`studio:${s.to}`);
       if (!from || !to) continue;
       const a = off(from); const b = off(to);
-      items.push({ s, a, b, same: Math.abs(a.x - b.x) < 8, lane: 0, gap: 0, span: Math.abs((b.y + b.h / 2) - (a.y + a.h / 2)) });
+      const ca = cardOf(a); const cb = cardOf(b);
+      items.push({ s, a, b, ca, cb, same: ca === cb, lane: 0, gap: 0, span: Math.abs((b.y + b.h / 2) - (a.y + a.h / 2)) });
     }
 
     const cardLanes = new Map();
     for (const it of items) {
       if (!it.same) continue;
-      const key = Math.round(it.a.x + it.a.w);
+      const key = it.ca;
       let list = cardLanes.get(key);
       if (!list) { list = []; cardLanes.set(key, list); }
       list.push(it);
@@ -2034,7 +2067,9 @@ export async function mount(ctx) {
     }
     // Arrows between cards: those that would cross a card detour under the cards, one lane each, the shortest run
     // innermost (so nested detours never cross); the scene grows at the bottom to hold their lanes.
-    const detours = items.filter((x) => !x.same && syncRoute(x.a, x.b, cards).detour)
+    const routeOf = (it, lane = 0) => (rowOf[it.ca] === rowOf[it.cb] ? syncRoute(it.a, it.b, rowCards[rowOf[it.ca]], lane)
+      : syncRowRoute(it.a, it.b, cards[it.ca], cards[it.cb], rowEnd[Math.min(rowOf[it.ca], rowOf[it.cb])] + SYNC_DETOUR_BELOW + lane * SYNC_LANE_GAP));
+    const detours = items.filter((x) => !x.same && routeOf(x).detour)
       .sort((p, q) => Math.abs(p.b.x - p.a.x) - Math.abs(q.b.x - q.a.x));
     detours.forEach((it, i) => { it.lane = i; });
 
@@ -2045,16 +2080,24 @@ export async function mount(ctx) {
       const c = model.columns[i];
       if (!c.link) continue;
       const b = cards[i];
-      const sx = g.x + g.w / 2 + (i - (n - 1) / 2) * step; const sy = g.y + g.h;
+      // Left to right along the gateway card, so no two lines cross, whichever row their machines are in.
+      const nth = cards.filter((o, j) => o.x + o.w / 2 < b.x + b.w / 2 || (o.x === b.x && j < i)).length;
+      const sx = g.x + g.w / 2 + (nth - (n - 1) / 2) * step; const sy = g.y + g.h;
       const ex = b.x + b.w / 2; const ey = b.y;
-      const dy = Math.max(30, (ey - sy) / 2);
+      // To a lower row: down the gap between the cards above it, then to its card.
+      const above = rowCards.slice(0, rowOf[i]);
+      const top = above.length ? above[0][0].y : ey;
+      const gaps = above.length ? above[above.length - 1].slice(1).map((c2, j) => (above[above.length - 1][j].x + above[above.length - 1][j].w + c2.x) / 2) : [];
+      const gx = gaps.length ? gaps.reduce((p, q) => (Math.abs(q - ex) < Math.abs(p - ex) ? q : p)) : ex;
+      const dy = Math.max(30, (top - sy) / 2);
+      const down = above.length ? ` V ${rowEnd[rowOf[i] - 1]} C ${gx} ${(rowEnd[rowOf[i] - 1] + ey) / 2}, ${ex} ${(rowEnd[rowOf[i] - 1] + ey) / 2}, ${ex} ${ey - 7}` : '';
       const kind = c.link.state === 'inUse' ? 'u' : c.link.state === 'offline' ? 's off' : 's';
-      wireFrag.append(svg('path', { class: kind, d: `M ${sx} ${sy} C ${sx} ${sy + dy}, ${ex} ${ey - dy}, ${ex} ${ey - 7}` }));
+      wireFrag.append(svg('path', { class: kind, d: `M ${sx} ${sy} C ${sx} ${sy + dy}, ${gx} ${top - dy}, ${gx} ${top - (down ? 0 : 7)}${down}` }));
       wireFrag.append(svg('path', { class: c.link.state === 'inUse' ? 'ah-u' : 'ah-s', d: `M ${ex} ${ey} l -4.2 -7.2 h 8.4 z` }));
       // How it is reached, grey on the line's middle (brighter while in use); the port in its tooltip.
-      const my = (sy + 3 * (sy + dy) + 3 * (ey - dy) + ey) / 8;
+      const my = (sy + 3 * (sy + dy) + 3 * (top - dy) + top) / 8;
       const word = linkText(c.machine.reach);
-      if (word) pillFrag.append(h('span', { class: `dv-lk${c.link.state === 'inUse' ? ' use' : ''}`, style: { left: `${(sx + ex) / 2}px`, top: `${my}px` } }, word));
+      if (word) pillFrag.append(h('span', { class: `dv-lk${c.link.state === 'inUse' ? ' use' : ''}`, style: { left: `${(sx + gx) / 2}px`, top: `${my}px` } }, word));
     }
     syncElsByFrom.clear();
     syncElsByTo.clear();
@@ -2065,7 +2108,8 @@ export async function mount(ctx) {
     };
     /** @type {{el: HTMLElement, x: number, y: number, lo: number, hi: number, w: number, h: number}[]} */
     const chips = [];
-    for (const { s, a, b, same, lane, gap } of items) {
+    for (const it of items) {
+      const { s, a, b, same, lane, gap } = it;
       const hi = (sel?.kind === 'rojo' && sel.id === s.from) || ((sel?.kind === 'studio' || sel?.kind === 'copy') && sel.id === s.to);
       const syncAttrs = { 'data-sync-from': s.from, 'data-sync-to': s.to };
       let d; let mx; let my; let lo; let hiY;
@@ -2079,7 +2123,7 @@ export async function mount(ctx) {
         registerSyncEl(s, dot); registerSyncEl(s, head);
         wireFrag.append(dot, head);
       } else {
-        const route = syncRoute(a, b, cards, lane);
+        const route = routeOf(it, lane);
         const { right, x1, y1, x2, y2 } = route;
         d = route.d; mx = route.chip.x; my = route.chip.y;
         // A detour's chip stays on its bottom run; a short curve's may slide along it.
@@ -2119,28 +2163,26 @@ export async function mount(ctx) {
   /**
    * The machine panel's Mode section, above its Studio windows (the user 2026-12-19: "actual like modes for each
    * device"; it replaced 2026-12-15's Playtests here switch; this look is the design council's, 2026-12-20): Off,
-   * Developer, Playtest or Both (machines.mode), each choice its name over its two marks (modeMarks: a Studio window
-   * and a flask, full when agents may open that here), with the caption beside the heading saying what the marks
-   * mean. Off adds its one line. Then Can open Blender (with the versions the machine has, or that it has none, and an
-   * Install or Update row under it while something is missing there) in every Mode but Off, Test copies at once in Playtest and Both and where Blender is on, and Places agents can't open in
-   * Developer and Both: each place id a chip with its remove button always showing, then a form with the add box and
-   * its Add button (Enter and Add are the same submit). Grey and quiet; a refusal is one line under the rows. A click
+   * Developer or Playtest (machines.mode; Both only where it is set already, modeChoices). Off adds its one line. Then
+   * Agents may open places here, and Can open Blender (with the versions the machine has, or an Install or Update button
+   * while something is missing there) in every Mode but Off, and Test copies at once in Playtest and Both and where
+   * Blender is on. The places agents stay out of are one list, in Settings. Grey and quiet; a refusal is one line under the rows. A click
    * shows as chosen at once and falls back if the save is refused, so nothing dims while it saves.
    * The hub's own dashboard changes them on every machine; a paired device changes its own Mode and Test copies at
    * once (deviceMayChange, DEVICES_OWN_MACHINE_SETTINGS), and more with devices.canChangeOtherModes or devices.canChangeSettings, as in Settings. What the viewer may not change shows as
-   * plain values, never dimmed controls: "View only" on the heading and the chosen Mode in a quiet fill, the number as
-   * text, the places without their remove buttons or the add box (on a device's own panel, "Edited on hub" there).
+   * plain values, never dimmed controls: "View only" on the heading and the chosen Mode in a quiet fill, the number as text.
    * @param {*} c a model column @param {*} m its map machine @param {boolean} hub
    */
   function playtestSection(c, m, hub) {
     const may = (/** @type {string} */ rule) => hub || deviceMayChange(data?.you, rule, c.id);
     const said = (/** @type {string} */ rule) => playtestSaid.get(`${c.id}|${rule}`) ?? null;
     const busy = (/** @type {string} */ rule) => Boolean(said(rule)?.busy);
-    const placesRule = 'studio.launch.placesAgentsCantOpen';
     const copiesRule = 'testCopies.maxPerMachine';
     /** A row's value: the one on its way while its save runs, else the map's. @param {string} rule @param {*} mapValue */
     const held = (rule, mapValue) => { const e = said(rule); return e?.busy && 'value' in e ? e.value : mapValue; };
     const mode = /** @type {string|null} */ (held('machines.mode', typeof m.mode === 'string' ? m.mode : null));
+    const openRule = 'studio.launch.agentsMayOpen';
+    const opens = held(openRule, m.agentsMayOpen === true) === true;
     const blenderRule = 'blender.allowed';
     const blender = held(blenderRule, m.blender?.allowed === true) === true;
     const show = modeRows(mode, blender);
@@ -2151,50 +2193,38 @@ export async function mount(ctx) {
     const installError = installSaid?.error ?? offer?.error ?? null;
     const mayInstall = can('devices.canManageMachines') || c.id === data?.you?.device;
     const max = /** @type {number|null} */ (held(copiesRule, typeof m.testCopiesMax === 'number' ? m.testCopiesMax : null));
-    const places = /** @type {string[]} */ (held(placesRule, Array.isArray(m.placesAgentsCantOpen) ? m.placesAgentsCantOpen.map(String) : []));
     const error = Object.keys(PLAYTEST_RULES).map((rule) => said(rule)?.error).find(Boolean) || null;
     const mayMode = may('machines.mode');
-    const mayPlaces = may(placesRule);
     // While a Mode save is in flight its rows can redraw away, so they wait for it (a draft typed into them would be lost).
     const modeBusy = busy('machines.mode');
-    // The places are the hub's to edit: a device that changes its own Mode here is told where they change.
-    const placesOnHub = !mayPlaces && mayMode;
-    const addBox = mayPlaces ? /** @type {HTMLInputElement} */ (h('input', {
-      class: 'field mono', type: 'text', placeholder: 'Place id or game link', 'aria-label': `Add to ${PLAYTEST_RULES[placesRule]}`,
-      disabled: modeBusy || busy(placesRule),
-    })) : null;
-    const addPlace = (/** @type {Event} */ e) => {
-      e.preventDefault();
-      if (!addBox) return;
-      const id = panelPlaceId(addBox.value);
-      if (!id) return;
-      addBox.value = '';
-      if (!places.includes(id)) void savePlaytestSetting(c.id, placesRule, [...places, id]);
-    };
     return h('div', { class: 'dv-psec-group dv-pt', 'data-section': 'mode' },
       h('div', { class: 'dv-psec' },
-        h('span', { class: 'dv-pt-head' }, h('h3', null, PLAYTEST_RULES['machines.mode']), h('span', { class: 'dv-pt-cap' }, 'What agents can open')),
+        h('span', { class: 'dv-pt-head' }, h('h3', null, PLAYTEST_RULES['machines.mode']), h('span', { class: 'dv-pt-cap' }, 'What it is for')),
         mayMode ? null : h('span', { class: 'dv-pt-ro' }, icon('lock'), 'View only')),
       h('div', { class: `seg dv-mode${mayMode ? '' : ' ro'}`, role: 'radiogroup', 'aria-label': PLAYTEST_RULES['machines.mode'] },
-        MODES.map((o) => h('button', {
+        modeChoices(mode).map((o) => h('button', {
           type: 'button', role: 'radio', 'aria-checked': o.value === mode ? 'true' : 'false', class: o.value === mode ? 'on' : null,
           disabled: !may('machines.mode') || busy('machines.mode'),
           onclick: () => { if (o.value !== mode) void savePlaytestSetting(c.id, 'machines.mode', o.value); },
-        }, h('span', null, o.label), modeMarks(o.value)))),
+        }, o.label))),
       mode === 'off' ? h('div', { class: 'dv-pt-line' }, MODES.find((o) => o.value === mode)?.line ?? null) : null,
       show.copies || show.places || show.blender ? h('div', { class: 'dv-pt-rows' },
+        show.places ? h('div', { class: 'dv-pt-row', 'data-rule': openRule },
+          icon('studio'),
+          h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES[openRule]),
+          may(openRule) ? h('button', {
+            type: 'button', class: `switch${opens ? ' on' : ''}`, role: 'switch', 'aria-checked': String(opens), 'aria-label': PLAYTEST_RULES[openRule],
+            disabled: modeBusy || busy(openRule), onclick: () => void savePlaytestSetting(c.id, openRule, !opens),
+          }) : h('span', { class: 'dv-pt-v' }, opens ? 'On' : 'Off')) : null,
         show.blender && m.blender ? h('div', { class: 'dv-pt-row', 'data-rule': blenderRule },
           icon('blender'),
           h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES[blenderRule]),
-          blenderNote ? h('span', { class: 'dv-pt-v' }, blenderNote) : null,
+          offer ? h('span', { class: 'dv-pt-v', role: 'status' }, offer.text) : blenderNote ? h('span', { class: 'dv-pt-v' }, blenderNote) : null,
+          offer?.button && mayInstall ? h('button', { type: 'button', class: 'btn small', disabled: Boolean(installSaid?.busy), onclick: () => void installBlender(c.id, offer) }, offer.button) : null,
           may(blenderRule) ? h('button', {
             type: 'button', class: `switch${blender ? ' on' : ''}`, role: 'switch', 'aria-checked': String(blender), 'aria-label': PLAYTEST_RULES[blenderRule],
             disabled: modeBusy || busy(blenderRule), onclick: () => void savePlaytestSetting(c.id, blenderRule, !blender),
           }) : blender ? null : h('span', { class: 'dv-pt-v' }, 'Off')) : null,
-        show.blender && offer ? h('div', { class: 'dv-pt-row dv-pt-sub' },
-          h('span', { class: 'dv-pt-l' }, 'Blender'),
-          h('span', { class: 'dv-pt-v', role: 'status' }, offer.text),
-          offer.button && mayInstall ? h('button', { type: 'button', class: 'btn small', disabled: Boolean(installSaid?.busy), onclick: () => void installBlender(c.id, offer) }, offer.button) : null) : null,
         show.blender && installError ? h('div', { class: 'dv-pt-err', role: 'alert' }, problemIcon('actionFailed'), installError) : null,
         show.copies ? h('div', { class: 'dv-pt-row', 'data-rule': copiesRule },
           icon('flask'),
@@ -2210,23 +2240,7 @@ export async function mount(ctx) {
               if (n !== max) void savePlaytestSetting(c.id, copiesRule, n);
             },
             onkeydown: (/** @type {*} */ e) => { if (e.key === 'Enter') e.target.blur(); },
-          }) : h('span', { class: 'dv-pt-v mono' }, max === null ? '' : String(max))) : null,
-        show.places ? h('div', { class: 'dv-pt-places', 'data-rule': placesRule },
-          h('div', { class: 'dv-pt-row' },
-            icon('ban'),
-            h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES[placesRule]),
-            placesOnHub ? h('span', { class: 'dv-pt-ro' }, icon('lock'), 'Edited on hub')
-              : places.length ? null : h('span', { class: 'dv-pt-v' }, 'None')),
-          places.length ? h('ul', { class: 'dv-pt-chips' }, places.map((id) => h('li', { class: `dv-pt-chip${mayPlaces ? '' : ' ro'}` },
-            h('span', { class: 'mono' }, id),
-            mayPlaces ? h('button', {
-              type: 'button', class: 'dv-pt-x', 'aria-label': `Remove ${id}`, disabled: modeBusy || busy(placesRule),
-              onclick: () => void savePlaytestSetting(c.id, placesRule, places.filter((x) => x !== id)),
-            }, icon('close')) : null)))
-            : placesOnHub ? h('div', { class: 'dv-pt-none' }, 'None') : null,
-          addBox ? h('form', { class: 'dv-pt-add', onsubmit: addPlace },
-            addBox,
-            h('button', { type: 'submit', class: 'btn small', disabled: modeBusy || busy(placesRule) }, 'Add')) : null) : null) : null,
+          }) : h('span', { class: 'dv-pt-v mono' }, max === null ? '' : String(max))) : null) : null,
       error ? h('div', { class: 'dv-pt-err', role: 'alert' }, problemIcon('actionFailed'), error) : null);
   }
 

@@ -48,7 +48,7 @@ export const SCREENING_ENGINE_DEFAULT_MODEL = Object.freeze({ codex: 'gpt-6.2-so
  * Why: A missing program must hold the request for a person with a reason that names the setting, never pass it silently. The wording keeps "Could not run '...':" and "not found on PATH" so it stays a local failure (SCREENING_LOCAL_FAILURE_PATTERN): no fallback hides a wrong setting.
  * v2: lib/assets/review.js:381 (v2 said only "Could not run 'codex': not found on PATH")
  */
-export const SCREENING_ENGINE_MISSING_TEXT = "Could not run '{command}': not found on PATH. {engine} is the screening engine chosen in Settings > Uploads & screening ({setting}); install it there or choose another engine. A person decides this request.";
+export const SCREENING_ENGINE_MISSING_TEXT = "Could not run '{command}': not found on PATH. {engine} is the screening engine chosen in Settings (search for screening) ({setting}); install it there or choose another engine. A person decides this request.";
 
 /**
  * Where to look for Codex off PATH.
@@ -104,7 +104,7 @@ export const SCREENING_REQUIRE_PROMPT = true;
  * What agents are told when SCREENING_REQUIRE_PROMPT acts; {placeholders} are filled in at runtime.
  * Was the agentText of the fixed rule screening.requirePrompt.
  */
-export const SCREENING_REQUIRE_PROMPT_TEXT = 'No screening instructions at {path}. Choose the default prompt or a readable prompt file in Settings > Uploads & screening (screening.promptFile).';
+export const SCREENING_REQUIRE_PROMPT_TEXT = 'No screening instructions at {path}. Choose the default prompt or a readable prompt file in Settings (search for screening) (screening.promptFile).';
 
 /**
  * Send titles and descriptions too.

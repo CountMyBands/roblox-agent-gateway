@@ -71,13 +71,13 @@ export function createCodexProvider({ spawn = nodeSpawn, env = process.env, plat
     command,
     status: () => { const r = find(); return r ? { found: true, detail: r.command } : { found: false, detail: `${command} (NOT FOUND)` }; },
     async judge({ prompt, images, model, effort, schema, timeoutMs, workDir }) {
-      if (model !== '' && !isModelName(model)) throw new Error(`Could not run '${command}': '${model}' is not a plain model name (letters, digits and . _ : / - only). Fix the screening model in Settings > Uploads & screening.`);
+      if (model !== '' && !isModelName(model)) throw new Error(`Could not run '${command}': '${model}' is not a plain model name (letters, digits and . _ : / - only). Fix the screening model in Settings (search for screening).`);
       const program = find();
       if (!program) throw new Error(`Could not run '${command}': not found on PATH.`);
       const custom = endpoint ? await endpoint() : null;
       const url = custom?.url?.trim() || null;
       // A wrong address is a local failure (no fallback hides it); Settings refuses one when it is saved, this catches a hand-edited file.
-      if (url && !new RegExp(SCREENING_ENDPOINT_PATTERN).test(url)) throw new Error(`Could not run '${command}': the Codex endpoint ${SCREENING_CODEX_ENDPOINT_PATTERN_TEXT}. Fix it in Settings > Uploads & screening (screening.codexEndpoint).`);
+      if (url && !new RegExp(SCREENING_ENDPOINT_PATTERN).test(url)) throw new Error(`Could not run '${command}': the Codex endpoint ${SCREENING_CODEX_ENDPOINT_PATTERN_TEXT}. Fix it in Settings (search for screening) (screening.codexEndpoint).`);
       const key = url ? custom?.key?.trim() || null : null;
       const schemaPath = path.join(workDir, 'schema.json');
       const outputPath = path.join(workDir, 'verdict.json');

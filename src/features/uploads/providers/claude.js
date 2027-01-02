@@ -139,15 +139,15 @@ export function createClaudeProvider({ spawn = nodeSpawn, env = process.env, pla
     command,
     status: () => { const r = find(); return r ? { found: true, detail: r.command } : { found: false, detail: `${command} (NOT FOUND)` }; },
     async judge({ prompt, images, labels, model, effort, schema, timeoutMs, workDir }) {
-      if (model !== '' && !isModelName(model)) throw new Error(`Could not run '${command}': '${model}' is not a plain model name (letters, digits and . _ : / - only). Fix the screening model in Settings > Uploads & screening.`);
+      if (model !== '' && !isModelName(model)) throw new Error(`Could not run '${command}': '${model}' is not a plain model name (letters, digits and . _ : / - only). Fix the screening model in Settings (search for screening).`);
       const program = find();
       if (!program) throw new Error(`Could not run '${command}': not found on PATH.`);
       const custom = endpoint ? await endpoint() : null;
       const url = custom?.url?.trim() || null;
       const key = url ? custom?.key?.trim() || null : null;
       // A wrong address or a missing key is a local failure (no fallback hides it). Without a key Claude Code would send the user's own sign-in to the address.
-      if (url && !new RegExp(SCREENING_ENDPOINT_PATTERN).test(url)) throw new Error(`Could not run '${command}': the Claude Code endpoint ${SCREENING_CLAUDE_ENDPOINT_PATTERN_TEXT}. Fix it in Settings > Uploads & screening (screening.claudeEndpoint).`);
-      if (url && !key) throw new Error(`Could not run '${command}': the Claude Code endpoint has no key. Set it on the Keys page, or empty screening.claudeEndpoint in Settings > Uploads & screening to use your Claude sign-in.`);
+      if (url && !new RegExp(SCREENING_ENDPOINT_PATTERN).test(url)) throw new Error(`Could not run '${command}': the Claude Code endpoint ${SCREENING_CLAUDE_ENDPOINT_PATTERN_TEXT}. Fix it in Settings (search for screening) (screening.claudeEndpoint).`);
+      if (url && !key) throw new Error(`Could not run '${command}': the Claude Code endpoint has no key. Set it on the Keys page, or empty screening.claudeEndpoint in Settings (search for screening) to use your Claude sign-in.`);
       const input = claudeInput(prompt, images, labels);
       // An empty model setting judges with the named default (SCREENING_ENGINE_DEFAULT_MODEL), never Claude Code's own.
       const args = claudeArgs({ model: model || SCREENING_ENGINE_DEFAULT_MODEL.claude, effort, schema });

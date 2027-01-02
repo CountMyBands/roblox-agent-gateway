@@ -124,7 +124,7 @@ test('some went up on their own (the user 2026-12-08: "why does it say upload 3 
   assert.doesNotMatch(src, /up-scr-more|verdictOpen/, 'no More / Less: the whole reason is always there');
   assert.doesNotMatch(src, /zoomIcon\(\), 'Space'/, 'the chip names what it does');
   assert.match(src, /zoomIcon\(\), 'Expand'/);
-  assert.match(src, /\['all', `All \(\$\{c\.count\}\)`\], \['waiting', `Waiting \(\$\{c\.waiting\}\)`\]/, 'the chips');
+  assert.match(src, /\['waiting', `Waiting \(\$\{c\.waiting\}\)`\], .*\['all', `All \(\$\{c\.count\}\)`\]/, 'the chips');
 });
 
 test('counts: flagged = caution or violation; screened-out and staged images leave the grid', () => {
