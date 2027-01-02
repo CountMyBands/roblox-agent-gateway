@@ -1861,7 +1861,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       throw new RuleRefusal(activity.decide({ constant: 'uploads.UPLOADS_APPROVE_NEEDS_CALLER', action: 'refuse', summary: `Refused to ${action} upload request #${id}: the caller named no device`, agentText: UPLOADS_APPROVE_NEEDS_CALLER_TEXT, detail: { action, id } }));
     }
     if (rules.get('devices.canApprove', { machine: device }) !== true) {
-      throw new RuleRefusal(activity.decide({ rule: 'devices.canApprove', action: 'refuse', machine: device, summary: `Refused to ${action} upload request #${id} from '${device}': it may not approve uploads`, agentText: UPLOADS_DEVICE_CANNOT_APPROVE_TEXT, detail: { device, action, id } }));
+      throw new RuleRefusal(activity.decide({ rule: 'devices.canApprove', action: 'refuse', machine: device, summary: `Refused to ${action} upload request #${id} from '${device}': ${rules.offFor('devices.canApprove', device)}`, agentText: UPLOADS_DEVICE_CANNOT_APPROVE_TEXT, detail: { device, action, id } }));
     }
     return device;
   }
@@ -1874,7 +1874,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     if (caller?.hub === true) return;
     const device = typeof caller?.device === 'string' && caller.device ? caller.device : null;
     if (device && rules.get(permission, { machine: device }) === true) return;
-    throw new RuleRefusal(activity.decide({ rule: permission, action: 'refuse', ...(device ? { machine: device } : {}), summary: `Refused to ${what}${device ? ` from '${device}'` : ''}: the hub has '${rules.def(permission).title}' off for it`, detail: { device: device ?? 'this caller' } }));
+    throw new RuleRefusal(activity.decide({ rule: permission, action: 'refuse', ...(device ? { machine: device } : {}), summary: `Refused to ${what}${device ? ` from '${device}'` : ''}: ${rules.offFor(permission, device ?? '')}`, detail: { device: device ?? 'this caller' } }));
   }
 
   /** The requests that wait on a person now: pending, past the screening, not about to approve themselves. */

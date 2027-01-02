@@ -1416,3 +1416,90 @@ export const DEVICES_CODE_HUB_TOO_OLD_TEXT = "nothing was tested: the code is on
 
 /** What a run says when a paired PC's code did not come. Applies to: run_playtest, open_test_copy, sync_test_copy */
 export const DEVICES_CODE_FAILED_TEXT = "nothing was tested: the code on '{machine}' could not be taken: {why}";
+
+// ---------------------------------------------------------------- people: who may do what (src/core/people.js)
+
+/**
+ * What a person may be given, one switch each, and the older per-machine permissions (DEVICES_PERMISSIONS) each one stands for.
+ *
+ * Why: Five things people understand, instead of ten switches on every PC. Everything that asks for an older permission
+ * gets the answer of the person who uses that PC. devices.canRunBlender is in none: it says where a PC's Blender jobs may run.
+ * v2: none: new in v3
+ * Learned from: the user, 2027-01-01: "Permissions belong to people, not PCs ... about five per person: publish games, approve uploads, control Studios, fix PCs, change settings"
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Settings, every /api route that names a permission, agents on a paired PC
+ */
+export const PEOPLE_POWERS = Object.freeze({
+  publish: Object.freeze({ title: 'Publish games', line: 'Update a live game on Roblox with the main PC’s key.', covers: Object.freeze(['devices.canPublish']) }),
+  approve: Object.freeze({ title: 'Approve uploads', line: 'Say yes or no to every upload, declined ones too.', covers: Object.freeze(['devices.canApprove', 'devices.canReviewDeclined']) }),
+  studios: Object.freeze({ title: 'Control Studios', line: 'Save, restart and close Studio on every PC, and manage the projects.', covers: Object.freeze(['devices.canControlStudios', 'devices.canManageRojo']) }),
+  pcs: Object.freeze({ title: 'Fix PCs', line: 'Add, rename, update and remove PCs.', covers: Object.freeze(['devices.canManageMachines']) }),
+  settings: Object.freeze({ title: 'Change settings', line: 'Every setting and key. Never these permissions.', covers: Object.freeze(['devices.canChangeSettings', 'devices.canChangeOtherModes', 'devices.canManageKeys']) }),
+});
+
+/**
+ * What a bot may be given, under the same names as a person's, and the powers each one stands for (TOOLS_ACCESS_POWERS). A bot
+ * given only some of them before keeps exactly those until its switch is changed.
+ *
+ * Why: a bot counts as a person. The other three do nothing for one: no bot approves uploads, and publishing a game and
+ * controlling Studios go through the tools every agent has.
+ * v2: none: new in v3
+ * Learned from: the user, 2027-01-01: "A bot counts as a person: its own login, only ever its own, and everything it does is in the history under its name"
+ * Safety rail: protects the user's machines and settings.
+ * Applies to: Settings, agent_access
+ */
+export const PEOPLE_BOT_POWERS = Object.freeze({
+  pcs: Object.freeze({ title: 'Fix PCs', line: 'Look into them, end what is stuck, restart them, and run any command there.', covers: Object.freeze(['look', 'fix', 'commands', 'restart']) }),
+  settings: Object.freeze({ title: 'Change settings', line: 'Never uploads, the tools that are off, or these permissions.', covers: Object.freeze(['settings']) }),
+});
+
+/**
+ * Where who may do what is kept: one value in the secret store.
+ *
+ * Why: what a person may do is not in a plain file, where an agent working on this PC could write itself more.
+ * v2: none: new in v3
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Settings
+ */
+export const PEOPLE_SECRET_NAME = 'people.access';
+
+/**
+ * The header Tailscale's serve puts on a request with the login of the person whose PC sent it. Serve drops one a caller sends itself.
+ *
+ * Why: it is how the hub knows who uses a PC without asking that PC. Trusted only on a connection from this PC itself, where
+ * serve comes in; on the local network anyone could write it.
+ * v2: none: new in v3
+ * Platform fact (Studio, Roblox or the OS).
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: the device port
+ */
+export const PEOPLE_LOGIN_HEADER = 'tailscale-user-login';
+
+/**
+ * The login Tailscale gives PCs that belong to nobody (tagged ones).
+ *
+ * Why: it is not a person, so it is not listed as one.
+ * v2: none: new in v3
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: Settings
+ */
+export const PEOPLE_NOBODY_LOGIN = 'tagged-devices';
+
+/**
+ * How long the list of people read from Tailscale is used before it is read again (ms).
+ *
+ * Why: someone just added shows up when the page is opened again, and an open page does not start Tailscale's command at every refresh.
+ * v2: none: new in v3
+ * Applies to: Settings
+ */
+export const PEOPLE_LIST_KEEP_MS = 10_000;
+
+/**
+ * Why something was refused when the person who uses the PC lacks a permission.
+ */
+export const PEOPLE_OFF_TEXT = "'{power}' is off for {name}, who uses '{device}'";
+
+/**
+ * What an agent or a dashboard is told after PEOPLE_OFF_TEXT.
+ */
+export const PEOPLE_REFUSED_TEXT = '. It is switched on under Settings, People, on the main PC.';

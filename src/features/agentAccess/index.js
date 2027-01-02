@@ -105,7 +105,7 @@ export function createFeature({ rules, activity, router, dataDir, deps }) {
   const tools = [
     {
       name: 'agent_access',
-      description: `What this agent may do beyond the usual, and asking for more. Only for an agent whose job is keeping the machines and the gateway running. With no arguments: your powers. With powers and why (and name, the first time): asks the user, who answers in the dashboard under Settings, Agent access. The first time it answers with your key: keep it in a file only you use, never in a message, and send it as the header x-gateway-agent-key. It opens nothing until the user allowed it. Powers: ${Object.entries(TOOLS_ACCESS_POWERS).map(([id, p]) => `${id} (${p.line.replace(/\.$/, '')})`).join('; ')}.`,
+      description: `What this agent may do beyond the usual, and asking for more. Only for an agent whose job is keeping the machines and the gateway running. With no arguments: your powers. With powers and why (and name, the first time): asks the user, who answers in the dashboard under Settings, People. The first time it answers with your key: keep it in a file only you use, never in a message, and send it as the header x-gateway-agent-key. It opens nothing until the user allowed it. Powers: ${Object.entries(TOOLS_ACCESS_POWERS).map(([id, p]) => `${id} (${p.line.replace(/\.$/, '')})`).join('; ')}.`,
       inputSchema: {
         type: 'object',
         properties: {
@@ -126,7 +126,7 @@ export function createFeature({ rules, activity, router, dataDir, deps }) {
             return json('unknown' in agent ? { powers: [], note: no } : { name: agent.name, powers: agent.paused ? [] : agent.powers, machines: agent.machines, ...(agent.paused ? { paused: true, note: no } : {}), ...(agent.ask ? { waiting: agent.ask } : {}) });
           }
           const { agent: asked, key } = await access.ask(agent, args);
-          return json({ asked: asked.ask, ...(key ? { key } : {}), next: 'Tell the user it waits for them in the gateway: Settings, Agent access. It counts from the moment they allow it.' });
+          return json({ asked: asked.ask, ...(key ? { key } : {}), next: 'Tell the user it waits for them in the gateway: Settings, People. It counts from the moment they allow it.' });
         } catch (e) { return textResult(errorText(e), true); }
       },
     },

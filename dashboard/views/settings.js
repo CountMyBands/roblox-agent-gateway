@@ -10,7 +10,7 @@
 // still shows, under "Other", so a new rule is never hidden.
 import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon, agoText, routeName, routeEntry, modeChoices, MODES, blenderFailed, blenderOffer, blenderPost } from '../ui.js';
 import { get, getShared, post, del, isHub, can, deviceMayChange } from '../api.js';
-import { agentAccessPage, loadAgents, waiting } from './agentAccess.js';
+import { loadAgents, loadPeople, peoplePage, saveUser, userOf, waiting } from './people.js';
 
 const INSTALL_POLL_MS = 1500;
 
@@ -30,8 +30,8 @@ export const PAGES = {
     { title: 'Places agents stay out of', rows: ['@places'] },
     { title: 'Folders agents may use', rows: ['transfer.insert.allowedFolders', 'capture.saveImage.allowedFolders'] },
   ] },
-  // Which agents may fix machines and change protected settings: a page of its own (agentAccess.js), not rules.
-  access: { title: 'Agent access', icon: 'shield', sections: [] },
+  // Who may do what, and the bots: a page of its own (people.js), not rules.
+  access: { title: 'People', icon: 'user', sections: [] },
   // '@approval' is the two lists by asset type.
   uploads: { title: 'Uploads', icon: 'upload', sections: [
     { title: 'Approval', rows: ['uploads.locked', '@approval'] },
@@ -139,15 +139,16 @@ export function approvalLists(R) {
   return { up, wait, flagged: up.screened.length > 0, all: ups === known.length ? 'up' : ups === 0 ? 'wait' : null };
 }
 
+/** A machine's own older permissions: they count while nobody in particular uses it, and only the ones that are on show (permissionOff). */
+const PERMISSION_ROWS = ['devices.canApprove', 'devices.canReviewDeclined', 'devices.canControlStudios', 'devices.canRunBlender', 'devices.canPublish', 'devices.canManageRojo', 'devices.canManageKeys', 'devices.canChangeOtherModes', 'devices.canChangeSettings', 'devices.canManageMachines']; // DEVICES_PERMISSIONS: only the hub flips them
 /**
- * A machine's page. '@reach' is the read-only "how it is reached" row, '@blender' the Blender it has with its Install button. Routes: how its app reaches the hub, in the
+ * A machine's page. '@person' is who uses it, and so what may be done there; '@reach' is the read-only "how it is reached" row, '@blender' the Blender it has with its Install button. Routes: how its app reaches the hub, in the
  * order it tries them (devices.routes, routeRows), only on a machine paired by code.
  */
-const PERMISSION_ROWS = ['devices.canApprove', 'devices.canReviewDeclined', 'devices.canControlStudios', 'devices.canRunBlender', 'devices.canPublish', 'devices.canManageRojo', 'devices.canManageKeys', 'devices.canChangeOtherModes', 'devices.canChangeSettings', 'devices.canManageMachines']; // DEVICES_PERMISSIONS: only the hub flips them
 export const MACHINE_SECTIONS = [
   { title: 'Connection', rows: ['machines.label', '@reach', 'app.launchAtLogin'] },
   { title: 'What agents may use it for', rows: ['machines.mode', 'testCopies.maxPerMachine', 'studio.launch.agentsMayOpen', 'blender.allowed', '@blender'] },
-  { title: 'Permissions', rows: PERMISSION_ROWS },
+  { title: 'Who uses it', rows: ['@person', ...PERMISSION_ROWS] },
 ];
 /**
  * Rules kept in the catalog but not shown until something reads them, each
@@ -209,7 +210,7 @@ const LINE = {
   'app.notify.updating': 'The app restarts to install.',
   'app.notify.overload': 'A machine’s processor or memory stays full.',
   'blender.allowed': 'Agents’ scripts run in it as you, in the background.',
-  'machines.agentsMayFix': 'Only agents with Agent access.',
+  'machines.agentsMayFix': 'Only bots that may fix PCs.',
   'blender.slots': 'How many test copies one Blender job counts as.',
   'blender.cpuPercent': 'The most of its processor one Blender job may use.',
   'health.overload.cpuPercent': 'Above this, a machine counts as overloaded.',
@@ -640,7 +641,7 @@ export function machineNavShows({ loaded, hub }) {
 }
 
 /** Last answers, so moving between pages redraws at once. */
-const cache = { settings: null, status: null, map: null, tools: null, history: null, agents: null };
+const cache = { settings: null, status: null, map: null, tools: null, history: null, agents: null, people: null };
 /** How long a first open waits for its data before it shows Loading… (a local hub answers well inside it). */
 const SETTINGS_FIRST_PAINT_WAIT_MS = 700;
 
@@ -673,14 +674,15 @@ export async function mount(ctx) {
 
   async function load() {
     try {
-      const [settings, status, map, tools, history, setup, agents] = await Promise.all([
+      const [settings, status, map, tools, history, setup, agents, people] = await Promise.all([
         get('/settings'), getShared('/status').catch(() => null), getShared('/devices-map').catch(() => null), get('/tools').catch(() => null),
         get('/settings/history').then((x) => x?.changes ?? [], () => null),
         // Get started (GET /api/setup), for General's Show row.
         mayMachines ? get('/setup').catch(() => null) : Promise.resolve(null),
         mayAll ? loadAgents() : Promise.resolve(null),
+        mayAll ? loadPeople() : Promise.resolve(null),
       ]);
-      Object.assign(cache, { settings, status, map, tools, history, setup, agents });
+      Object.assign(cache, { settings, status, map, tools, history, setup, agents, people });
       bumpDataRev();
       lastLoadedAt = Date.now();
       st.loadError = null;
@@ -1444,8 +1446,9 @@ export async function mount(ctx) {
 
   // -------------------------------------------------------------- pages
 
-  const accessPage = agentAccessPage({
-    data: () => cache.agents, hub, sw, section, machines, nameOf,
+  const takePeople = (/** @type {*} */ data) => { cache.people = data; void load(); };
+  const accessPage = peoplePage({
+    data: () => cache.agents, people: () => cache.people, hubId, takePeople, hub, sw, section, machines, nameOf,
     take: (data) => { cache.agents = data; bumpDataRev(); if (alive) draw(); },
     redraw: () => { bumpDataRev(); if (alive) draw(); },
   });
@@ -1478,7 +1481,7 @@ export async function mount(ctx) {
       const unused = (/** @type {string} */ id) => MODE_ROW_NEEDS[id] && modeOf(m) && !modeOf(m)[MODE_ROW_NEEDS[id]]
         // Blender jobs count toward the same number as test copies.
         && !(id === 'testCopies.maxPerMachine' && modeOf(m).studios && rules().get('blender.allowed')?.machines?.[m.id]?.value === true);
-      const rows = s.rows.filter((id) => !unused(id) && !(m.hub && NOT_ON_HUB.has(id)) && !wrongOs(m, id) && !(id === 'devices.routes' && m.reach !== 'device')).map((id) => (id === '@reach' ? reachRow(m) : id === '@blender' ? blenderInstallRow(m) : R.get(id) ? ruleRow(R.get(id), 'machine', m) : null));
+      const rows = s.rows.filter((id) => !unused(id) && !(m.hub && NOT_ON_HUB.has(id)) && !wrongOs(m, id) && !(id === 'devices.routes' && m.reach !== 'device') && !permissionOff(id, m)).map((id) => (id === '@person' ? personRow(m) : id === '@reach' ? reachRow(m) : id === '@blender' ? blenderInstallRow(m) : R.get(id) ? ruleRow(R.get(id), 'machine', m) : null));
       // A machine switched off altogether says so here, where it can be switched on again.
       if (s.title === 'Connection' && !m.enabled && R.get('machines.enabled')) rows.push(ruleRow(R.get('machines.enabled'), 'machine', m));
       out.push(section(s.title, s.note, rows, s.title === 'Connection' ? { right: h('div', { class: 'set-sec-r' }, state) } : {}));
@@ -1486,6 +1489,27 @@ export async function mount(ctx) {
     if (placed.otherMachine.length) out.push(section('Other', null, placed.otherMachine.map((id) => ruleRow(R.get(id), 'machine', m))));
     if (!m.hub && mayMachines) out.push(section('Remove', null, [removeRow(m)]));
     return out;
+  }
+
+  /** Whether a machine's own older permission is left out there: off, or its person's to say. @param {string} id @param {*} m */
+  const permissionOff = (id, m) => PERMISSION_ROWS.includes(id) && (rules().get(id)?.machines?.[m.id]?.value !== true || rules().get(id).machines[m.id].from === 'person');
+
+  /** Who uses a machine, and so what may be done there. @param {*} m */
+  function personRow(m) {
+    const P = cache.people;
+    if (!P || m.hub || m.reach !== 'device') return null;
+    const is = userOf(P, m.id); const fk = `person:${m.id}`;
+    const may = is ? P.powers.filter((p) => is.powers.includes(p.id)).map((p) => p.title[0].toLowerCase() + p.title.slice(1)) : [];
+    const set = async (/** @type {string} */ login) => {
+      st.errors.delete(fk);
+      try { takePeople(await saveUser(m.id, login || null)); } catch (e) { st.errors.set(fk, humanError(e, 'Could not save this.')); bumpDataRev(); draw(); }
+    };
+    return h('div', { class: 'set-row' },
+      h('div', { class: 'set-txt' }, h('div', { class: 'set-name' }, 'Used by'),
+        h('div', { class: 'set-desc' }, is ? (may.length ? `May ${joinNames(may)} from here.` : 'May do nothing that needs a permission.') : 'For a PC that only runs tests. It gets nobody’s permissions.'), errLine(fk)),
+      h('div', { class: 'set-ctl' }, h('select', { class: 'field set-pick set-person', 'aria-label': 'Used by', 'data-fk': fk, disabled: !hub, onchange: (e) => { void set(e.target.value); } },
+        h('option', { value: '', selected: !is }, 'Nobody in particular'),
+        P.people.map((p) => h('option', { value: p.login, selected: is?.login === p.login }, p.name)))));
   }
 
   /** One row for the settings of GROUPS: a switch on while any of them is, or the days they share. @param {string} key */
@@ -1630,7 +1654,7 @@ export async function mount(ctx) {
       out.push(section(p.title, null, rows));
     }
     for (const m of machines()) {
-      const rows = MACHINE_SECTIONS.flatMap((s) => s.rows).filter((id) => !id.startsWith('@') && !(m.hub && NOT_ON_HUB.has(id)) && !wrongOs(m, id) && !R.get(id)?.scopes.includes('global') && hit(id)).map((id) => ruleRow(R.get(id), 'machine', m));
+      const rows = MACHINE_SECTIONS.flatMap((s) => s.rows).filter((id) => !id.startsWith('@') && !(m.hub && NOT_ON_HUB.has(id)) && !wrongOs(m, id) && !R.get(id)?.scopes.includes('global') && !permissionOff(id, m) && hit(id)).map((id) => ruleRow(R.get(id), 'machine', m));
       out.push(section(`Machines · ${m.name}`, null, rows));
     }
     // What no page shows: the value every machine has, or each machine's own where there is no such value.

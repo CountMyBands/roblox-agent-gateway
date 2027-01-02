@@ -43,6 +43,8 @@ import { apiRouter } from './api.js';
 import { signInShown } from './tray.js';
 import { createAuth, loadAdminToken } from './auth.js';
 import { createAgentAccess } from './agentAccess.js';
+import { createPeople } from './people.js';
+import { errorText } from './text.js';
 import { createDeviceSwitches } from './deviceSwitches.js';
 import { createMachineRegistry, deviceTransport, migrateToAppLink, toAppLink } from '../machines/registry.js';
 import { formerIdsOf } from '../machines/machineId.js';
@@ -220,8 +222,11 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   let testsOnRef = null;
   /** @type {(() => void)|null} */
   let machinesChangedRef = null;
+  /** @type {import('./people.js').People|null} */
+  let peopleRef = null;
   const devices = createDeviceLink({
     machines: () => routerRef?.backends ?? new Map(), activity, rules,
+    seen: (machine, login) => { peopleRef?.seen(machine, login).catch((e) => activity.event({ type: 'auth', machine, message: `who uses it could not be kept (${errorText(e)})` })); },
     authorize: async (req) => (authRef ? authRef.callerOf(req) : null),
     pairing: () => pairingRef,
     // Agents on a paired device: run by the hub's own agent endpoint, as that device (DEVICES_AGENT_MCP_VIA_LINK).
@@ -302,6 +307,10 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
 
   // 1. Where keys, cookies and tokens live.
   const secrets = deps.secrets ?? createSecretStore({ kind: SECRETS_STORE, dataDir, deps: { safeStorage: deps.safeStorage } });
+  // Who may do what, and who uses which PC (people.js). Read before anything asks for a permission.
+  const people = createPeople({ rules, secrets, activity, router, status: () => devices.tailscaleStatus(), ...(deps.now ? { now: deps.now } : {}) });
+  peopleRef = people;
+  await people.ready;
   // The hub's certificate for encrypted LAN sync (tls/hubCert.js): made on first need, its key in the secret store.
   const hubCert = createHubCert({ dataDir, secrets, activity, ...(deps.now ? { now: deps.now } : {}) });
   hubCertRef = hubCert;
@@ -795,7 +804,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       keyCount: () => (U.service.accounts.accounts ?? []).reduce((n, a) => n + (a.keys?.length ?? 0), 0),
       adding: () => adding,
       // A machine paired by code loses its tokens and its link with it.
-      revoke: async (id) => { const n = await auth.revokeDeviceTokens(id); devices?.drop(id, 'removed'); return n; },
+      revoke: async (id) => { const n = await auth.revokeDeviceTokens(id); devices?.drop(id, 'removed'); await people.forget(id); return n; },
       mcpUrl: () => (listening ? `http://127.0.0.1:${listening}/mcp` : null),
       keys: () => keys,
       ...fd.setup,
@@ -811,7 +820,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   let listening = null;
   const applyRules = createRulesApplier({ rules, activity, backends: () => router.backends.values(), devices, rojo, playtests: playtests.playtests });
   const api = apiRouter({
-    rules, store, settings, activity, router, auth, leases, adding, devices, access,
+    rules, store, settings, activity, router, auth, leases, adding, devices, access, people,
     features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools, launch: L, keys, deviceHealth, deviceLoad, blender, staleLinks, setup, problems },
     info: () => ({ version: VERSION, port: listening, devicePort: devices?.listening?.port ?? null }),
     // A settings change takes effect at once (rulesApplied.js): the playtest queue, the device port's LAN side,

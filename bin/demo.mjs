@@ -271,7 +271,10 @@ const scriptedCopies = { copies: { open: async (/** @type {*} */ a) => ({ ok: tr
 // The hub's made-up tailnet name: a fake Tailscale CLI (through the device link's runner) publishes the device port under it.
 const TAILNET = 'windows-pc.your-tailnet.ts.net';
 const fakeTailscale = async (/** @type {string} */ _command, /** @type {string[]} */ a) => (a[0] === 'status'
-  ? { code: 0, stdout: JSON.stringify({ Self: { DNSName: `${TAILNET}.` } }), stderr: '' }
+  ? { code: 0, stdout: JSON.stringify({
+    Self: { DNSName: `${TAILNET}.`, UserID: 1 },
+    User: { 1: { LoginName: 'alex@example.com', DisplayName: 'Alex' }, 2: { LoginName: 'kim@example.com', DisplayName: 'Kim' }, 3: { LoginName: 'sam@example.com', DisplayName: 'Sam' }, 4: { LoginName: 'tagged-devices', DisplayName: 'Tagged Devices' } },
+  }), stderr: '' }
   : { code: 0, stdout: '', stderr: '' });
 const LAN_AT = '127.0.0.2';
 /** The iMac's app reaches the made-up name on this PC. @param {string} url */
@@ -639,6 +642,16 @@ const keepAlive = setInterval(() => {
   void gw.router.call('list_roblox_studios', {}).catch(() => {});
 }, 20000);
 keepAlive.unref?.();
+
+// Settings › People: Alex uses the MacBook too, Kim the iMac; nobody in particular the test PC. Fixer is a bot, Nightly one that asks.
+await api('POST', '/people', { login: 'alex@example.com', powers: ['publish', 'approve', 'studios', 'pcs', 'settings'] });
+await api('POST', '/people', { login: 'kim@example.com', powers: ['approve', 'studios'] });
+await api('POST', '/people/pcs/agent', { login: 'alex@example.com' });
+await api('POST', `/people/pcs/${PAIRED}`, { login: 'kim@example.com' });
+for (const [name, powers, why] of [['Fixer', ['look', 'fix', 'settings', 'commands', 'restart'], 'I keep the PCs running.'], ['Nightly', ['look', 'fix'], 'I run the tests at night and end what is stuck.']]) {
+  await gw.router.call('agent_access', { name, powers, why, intent: 'Ask for access' });
+}
+await api('POST', `/agents/${(await api('GET', '/agents')).agents.find((/** @type {*} */ a) => a.name === 'Fixer').id}`, { powers: ['look', 'fix', 'settings', 'commands', 'restart'] });
 
 const macToken = await api('POST', '/devices/agent/tokens');
 const deviceSecretsValue = await deviceSecrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME).catch(() => null);

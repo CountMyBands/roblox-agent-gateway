@@ -949,7 +949,8 @@ export function createDeviceClient({
 
   /**
    * Whether a route's hub answers at all (any HTTP status will do), and why not; a route that goes over TLS answers
-   * when its certificate is the pinned one. @param {string} url @param {Pairing} p @returns {Promise<{ok: boolean, reason: string|null}>}
+   * when its certificate is the pinned one. The plain one (Tailscale's) is asked with this PC's token, as the link there is
+   * opened: that is how the hub sees who uses this PC while the link itself runs over the LAN (src/core/people.js). @param {string} url @param {Pairing} p @returns {Promise<{ok: boolean, reason: string|null}>}
    */
   async function probeRoute(url, p) {
     if (tlsFor(url, p)) {
@@ -962,7 +963,7 @@ export function createDeviceClient({
     // The LAN without a pin is never used (dial), so it never counts as a better route.
     if (DEVICES_LINK_TLS && onLan(url)) return { ok: false, reason: 'skipped: this pairing holds no pin for TLS on the LAN' };
     try {
-      await doFetch(url.replace(/^ws/, 'http'), { signal: AbortSignal.timeout(probeMs) });
+      await doFetch(url.replace(/^ws/, 'http'), { headers: { authorization: `Bearer ${p.token}` }, signal: AbortSignal.timeout(probeMs) });
       return { ok: true, reason: null };
     } catch (e) {
       // fetch says "fetch failed" and puts the socket's error in its cause.

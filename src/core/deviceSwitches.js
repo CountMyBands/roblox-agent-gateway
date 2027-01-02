@@ -76,7 +76,7 @@ export function createDeviceSwitches({ rules, activity, router, access, change, 
       const device = router.clients.deviceOf(callCtx.session);
       const permission = device ? lacks(name, args, device, callCtx.agent) : null;
       if (!permission) return;
-      throw new RuleRefusal(activity.decide({ rule: permission, action: 'refuse', machine: device, summary: `Refused '${name}' from an agent on '${device}': the hub has '${rules.def(permission).title}' off for it`, detail: { device, tool: name } }));
+      throw new RuleRefusal(activity.decide({ rule: permission, action: 'refuse', machine: device, summary: `Refused '${name}' from an agent on '${device}': ${rules.offFor(permission, device)}`, detail: { device, tool: name } }));
     },
     /** The switch a caller's device lacks to change a setting, for settings_list and settings_get: on its own machine when the setting is a machine's. @param {{id: string, scopes: string[]}} rule @param {{session?: string, agent?: *}} [callCtx] @returns {string|null} */
     lacksFor(rule, callCtx) {
