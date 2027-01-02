@@ -391,6 +391,17 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   }
 
   /**
+   * The hash a copy of the project's place would have now (its snapshot's sha256), or null when that is not known.
+   * @param {string} projectRef @returns {Promise<string|null>}
+   */
+  async function placeHash(projectRef) {
+    const found = deps.projects.find(projectRef);
+    const placeId = 'error' in found ? null : projectPlaceId(found.project);
+    if (!placeId) return null;
+    try { return await hashOf((await snapshot(placeId)).file); } catch { return null; }
+  }
+
+  /**
    * Keeps the newest TEST_COPIES_KEEP_ON_HUB copies on the hub. Never the one
    * just made (keep), and never the file of a copy still open from the hub's
    * folder (its Studio has it open).
@@ -2265,7 +2276,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     /** How long a machine's last test copies took from being made to their window connecting, newest first; connected: false: it had not after that long. @param {string} machine */
     recentOpenings: (machine) => (openings.get(machine) ?? []).map((o) => ({ ...o })),
     whileReopening, leaveRun, runOf, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, comingCount, launchingFor, byTarget, openCount, downloadPlace: download,
-    playChildren, stopPlayChildren, playtestMachines, machinesOut, machinesAway, openTrial, reserve, claimBlender,
+    playChildren, stopPlayChildren, playtestMachines, machinesOut, machinesAway, openTrial, reserve, placeHash, claimBlender,
     /** The Blender jobs taking room now, and the slots they take on a machine. */
     blenders: () => [...blenders].map((b) => ({ ...b })),
     blenderSlots: blenderOn,

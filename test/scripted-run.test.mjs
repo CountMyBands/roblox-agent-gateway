@@ -1054,29 +1054,63 @@ function duelProject(root) {
   return made;
 }
 
-test('a suite with a "-- clients = 2" line plays in a multiplayer test of its own, in a copy of its own, and each case line names its side', async () => {
+test('a suite with a "-- clients = 2" line plays in a multiplayer test of its own, before the solo suites of the same copy, and each case line names its side', async () => {
   const { projects } = duelProject(tmp());
   const s = setup({ projects });
   const { value } = await s.run({ project: 'Game', unit: false, verbose: true });
   assert.equal(value.ok, true, JSON.stringify(value));
-  // Round plays solo in the first copy; Duel in a second copy, with a server and two clients.
-  assert.deepEqual(value.copies.map((c) => [c.target_studio_id, c.clients ?? 1]), [['agent:copy1', 1], ['agent:copy2', 2]]);
+  // One Studio for both: Duel with a server and two clients, then Round solo in the copy itself.
+  assert.deepEqual(value.copies.map((c) => [c.target_studio_id, c.clients ?? 1]), [['agent:copy1', 2]]);
+  const order = s.calls.map((c) => c.tool);
+  assert.ok(order.indexOf('multiClean') < order.indexOf('start_stop_play'), "Play starts once the multiplayer test's Studios are gone");
   assert.deepEqual(s.calls.filter((c) => c.tool === 'start_stop_play' && c.args.is_start).map((c) => c.args.target_studio_id), ['agent:copy1']);
-  assert.equal(s.calls.filter((c) => c.tool === 'wait_for_playtest' && c.args.target_studio_id === 'agent:copy2').length, 0, 'the copy itself never plays');
-  const { Id, ...request } = s.multi.get('agent:copy2');
+  const { Id, ...request } = s.multi.get('agent:copy1');
   assert.match(Id, /^mc_/);
   assert.deepEqual(request, { Names: ['Duel'], Clients: 2, BootSeconds: PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / 1000, SuiteSeconds: PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS / 1000, Check: true, CheckSeconds: PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS });
   // In Edit: start, (its server and players up) collect, then (its Studios gone) the gateway's scripts out again.
-  assert.deepEqual(s.calls.filter((c) => c.target === 'agent:copy2' && /^multi|^playChildren/.test(c.tool)).map((c) => [c.tool, c.datamodel]), [['multiStart', 'Edit'], ['playChildren', undefined], ['multiPoll', 'Edit'], ['playChildren', undefined], ['multiClean', 'Edit']]);
+  assert.deepEqual(s.calls.filter((c) => c.target === 'agent:copy1' && /^multi|^playChildren/.test(c.tool)).map((c) => [c.tool, c.datamodel]), [['multiStart', 'Edit'], ['playChildren', undefined], ['multiPoll', 'Edit'], ['playChildren', undefined], ['multiClean', 'Edit']]);
   assert.equal(s.calls.filter((c) => c.tool === 'stopPlayChildren').length, 0, 'they closed by themselves');
   assert.deepEqual(value.suites.lines.filter((l) => l.includes('Duel')), [
     'PASS Duel > sees the other player [Server] (1s)', 'PASS Duel > sees the other player [Client 1] (1s)', 'PASS Duel > sees the other player [Client 2] (1s)',
   ]);
   assert.ok(value.suites.lines.includes('PASS Round > works (1s)'), 'solo lines stay as they were');
   assert.ok(value.errors.includes('Client 2: oops'), 'each client\'s console errors come back');
-  assert.deepEqual(s.closed.sort(), ['agent:copy1', 'agent:copy2']);
-  // It waited for all its slots: the solo copy held one.
-  assert.ok(s.activity.list().some((e) => e.rule === 'playtests.scripted.maxClients' && e.action === 'hold' && e.action === 'hold'));
+  assert.deepEqual(s.closed, ['agent:copy1']);
+});
+
+test('runs of the same code sent together play in one copy, each with its own results', async () => {
+  const { projects } = oneProject(tmp(), { serverSuites: ['Round', 'Shop'], clientSuites: [] });
+  // The first one's copy opens once the second has found it.
+  let joined;
+  const both = new Promise((r) => { joined = r; });
+  const s = setup({ projects, place: () => ({ sha256: 'a' }), open: () => both.then(() => undefined) });
+  const progress = (line) => { if (/playing in the copy of run_/.test(line)) joined(); };
+  const [round, shop] = (await Promise.all(['Round', 'Shop'].map((name) => s.feature.tools[0].handler({ project: 'Game', suites: [name], verbose: true, async: false }, { progress })))).map((r) => JSON.parse(textOf(r)));
+  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 1);
+  assert.deepEqual([round.verdict, shop.verdict], ['passed', 'passed'], JSON.stringify([round, shop]));
+  const lines = (answer) => s.feature.runs.answer(answer.run).suites.lines;
+  assert.deepEqual(lines(round), ['PASS Round > works (1s)']);
+  assert.deepEqual(lines(shop), ['PASS Shop > works (1s)']);
+});
+
+test('the same tests on the same code and place open no second copy, until the place changes or the call says again', async () => {
+  const { projects } = oneProject(tmp(), { serverSuites: ['Round'], clientSuites: [] });
+  let sha256 = 'a';
+  const s = setup({ projects, place: () => ({ sha256 }) });
+  const opened = () => s.calls.filter((c) => c.tool === 'open_test_copy').length;
+  const first = (await s.run({ project: 'Game', suites: ['Round'] })).value;
+  const second = (await s.run({ project: 'Game', suites: ['Round'] })).value;
+  assert.equal(opened(), 1);
+  assert.equal(second.repeat_of, first.run);
+  assert.equal(second.verdict, 'passed');
+  const paired = JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', suites: ['Round'], async: false }, { files: { device: 'igloo' } })));
+  assert.equal(paired.repeat_of, first.run);
+  assert.ok(paired.code_folder, 'an agent on another PC reads whose folder its own code was in');
+  await s.run({ project: 'Game', suites: ['Round'], again: true });
+  assert.equal(opened(), 2);
+  sha256 = 'b';
+  assert.equal((await s.run({ project: 'Game', suites: ['Round'] })).value.repeat_of, undefined);
+  assert.equal(opened(), 3);
 });
 
 test('a multi-client copy holds MULTI_SLOTS slots while its test runs, then gives them back', async () => {

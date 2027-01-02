@@ -49,7 +49,7 @@ export function setup({ ids = 'id', projects, open, studio, now, turn, dataDir, 
   const sent = new Map(); // target -> {id, names}
   const multi = new Map(); // target -> the multi-client test's request {Id, Names, Clients, BootSeconds, SuiteSeconds}
   const unitRuns = new Map(); // unit run id -> the answer its polls read (studio('units') or the default report)
-  // place: () => {sha256, unsure?}: what a fresh copy would be made from (warm copies); without it, copies carry no hash and are never kept.
+  // place: () => {sha256}: the place a fresh copy is made from; without it, copies carry no hash, and every run opens its own.
   const testCopies = {
     copies: {
       async open(args, callCtx) {
@@ -61,7 +61,8 @@ export function setup({ ids = 'id', projects, open, studio, now, turn, dataDir, 
         const target = `${args.machine ?? 'agent'}:copy${++copyN}`;
         return { ok: true, purpose: args.purpose, ...(place ? { snapshot: { place_id: 555, sha256: place().sha256 } } : {}), opened: { ok: true, status: 'connected', target_studio_id: target } };
       },
-      ...(place ? { placeState: async (projectId) => { calls.push({ tool: 'placeState', projectId }); return { ok: true, ...place() }; } } : {}),
+      // place(): what a fresh copy would be made from now, so a run can tell whether an earlier one tested the same place.
+      ...(place ? { placeHash: async () => place().sha256 } : {}),
       // resync(target): what a warm copy's sync from disk answers (default: synced, nothing changed).
       syncCopy: async (args) => {
         syncs.push({ target: args.target_studio_id, at: calls.length });
