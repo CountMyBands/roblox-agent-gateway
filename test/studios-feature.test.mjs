@@ -140,6 +140,31 @@ test('guardCall: two timeouts quarantine a Studio; calls then fail fast, get_stu
   assert.deepEqual(pc.restarts, []);
 });
 
+test('a Studio still loading: the place read and its re-checks go unanswered, and the first call somebody makes is sent, not refused', async () => {
+  const pc = fakeBackend('pc', [{ id: 'a', name: 'A', place: place(1), stuck: true }]);
+  const s = setup([pc]);
+  await s.list();
+  await s.clock.advance(HEALTH_QUARANTINE_RECHECK_MS);
+  assert.ok(pc.calls.filter((c) => c.tool === 'get_studio_state').length >= 2, 'it was re-checked');
+  assert.equal(s.studios.status('pc:a'), 'unresponsive');
+  assert.deepEqual(s.studios.stuckStudios().map((x) => x.targetStudioId), ['pc:a']);
+  const reads = () => pc.calls.filter((c) => c.tool === 'execute_luau').length;
+  const before = reads();
+  await s.list();
+  assert.equal(reads(), before, 'no place read is piled onto it');
+
+  // A test copy's code sync: sent while the place is still loading, answered once it has loaded.
+  let loaded = () => {};
+  const loading = new Promise((resolve) => { loaded = () => resolve(undefined); });
+  const sync = s.studios.guardCall(s.studios.parse('pc:a'), 'execute_luau', 80_000, async () => { await loading; return text('synced'); });
+  await s.clock.advance(HEALTH_QUARANTINE_RECHECK_MS * 2);
+  assert.equal(s.studios.isQuarantined('pc:a'), false);
+  pc.studios[0].stuck = false;
+  loaded();
+  assert.equal(textOf(await sync), 'synced');
+  assert.equal(s.studios.status('pc:a'), 'idle');
+});
+
 test('STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE: startPageWindowOfProcess names a process\'s window only while it answers "Place is not open"', async () => {
   const pc = fakeBackend('pc', [{ id: 'sp', name: 'map place (placeId: 111)', place: place(111, 'map place') }]);
   const launchedAt = Date.UTC(2026, 11, 12, 9, 57);

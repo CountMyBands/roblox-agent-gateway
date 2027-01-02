@@ -50,9 +50,10 @@ export function lz4(src, size) {
 
 /** An open place or model file. */
 export class PlaceFile {
-  /** @param {string} file */
+  /** @param {string|number} file its path, or the number of one that is open already and stays open */
   constructor(file) {
-    this.fd = fs.openSync(file, 'r');
+    this.fd = typeof file === 'number' ? file : fs.openSync(file, 'r');
+    this.mine = typeof file !== 'number';
     try {
       const head = this.bytes(0, HEADER_BYTES);
       if (!head.subarray(0, MAGIC.length).equals(MAGIC)) throw new PlaceFileError('It is not a binary Roblox place or model file (.rbxl or .rbxm).');
@@ -60,7 +61,7 @@ export class PlaceFile {
     } catch (e) { this.close(); throw e; }
   }
 
-  close() { fs.closeSync(this.fd); }
+  close() { if (this.mine) fs.closeSync(this.fd); }
 
   /** @param {number} at @param {number} length @returns {Buffer} */
   bytes(at, length) {

@@ -10,7 +10,6 @@ import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import { Worker } from 'node:worker_threads';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createDoorway } from '../app/doorway.js';
 import { createDoorwayControl, doorwayConfig, DOORWAY_SOURCE } from '../app/doorwayControl.js';
@@ -18,7 +17,7 @@ import { createWorkerProbe } from '../app/doorwayProbe.js';
 import { createDoorwayWatchdog } from '../app/doorwayWatchdog.js';
 import { NETWORK_DOORWAY_HOLD_MS_TEXT, NETWORK_DOORWAY_NEVER_REPLAY_CHANGES_TEXT, NETWORK_DOORWAY_UPDATE_HOLD_TEXT, NETWORK_DOORWAY_WATCHDOG_SILENT_CHECKS } from '../src/constants/network.js';
 import { createGateway } from './closing.mjs';
-import { mockMachine, testDeps, tmpDir, waitFor } from './helpers.mjs';
+import { BUSY_PC_MS, mcpClient, mockMachine, testDeps, tmpDir, waitFor } from './helpers.mjs';
 
 const LIVE_PORTS = new Set([4747, 4748, 4750, 4751, 4760, 34871]);
 
@@ -107,6 +106,23 @@ test('a request whose agent gave up while held is never delivered', async () => 
       // A request sent after it goes through; had the abandoned one still been queued, it would show up too.
       assert.equal((await fetch(`${origin}/api/after`, { method: 'POST', body: 'y' })).status, 200);
       assert.deepEqual(gateway.seen.map((entry) => entry.url), ['/api/after'], 'only the later request reached the gateway');
+    } finally { await gateway.close(); }
+  });
+});
+
+test('a held call whose client says it gave up (notifications/cancelled, its connection still open) never runs; another session\'s call with the same id does', async () => {
+  await withDoorway({}, async ({ doorway, origin, upstreamPort }) => {
+    const call = (/** @type {string} */ session) => post(`${origin}/mcp`, { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'run_playtest', arguments: { who: session } } }, { 'mcp-session-id': session });
+    const givenUp = call('a').then(() => 'answered', () => 'dropped');
+    const other = call('b');
+    await waitFor(() => doorway.held === 2, BUSY_PC_MS, 'both calls held');
+    const told = await post(`${origin}/mcp`, { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 5 } }, { 'mcp-session-id': 'a' });
+    assert.equal(told.status, 202);
+    assert.equal(await givenUp, 'dropped');
+    const gateway = await fakeGateway(upstreamPort);
+    try {
+      assert.equal((await other).status, 200);
+      assert.deepEqual(gateway.seen.map((r) => JSON.parse(r.body).params.arguments.who), ['b'], 'only the call somebody still waits for');
     } finally { await gateway.close(); }
   });
 });
@@ -489,16 +505,16 @@ test('APP_UPDATE_QUEUES_HELD_CALLS end to end: a playtest call during a pending 
   // no ask is ever on its way while the gateway closes (one cut mid-request is never replayed: NEVER_REPLAY_CHANGES).
   let heldNow = () => {};
   const firstHold = new Promise((resolve) => { heldNow = resolve; });
-  let delivered = false;
+  let delivered = 0;
   const doorway = createDoorway({
-    ...doorwayConfig(ports), ...FAST, updateRetryMs: 2000, token: 't', version: 'test',
-    log: (line) => { if (/^holding run_playtest/.test(line)) heldNow(); if (/^delivered run_playtest/.test(line)) delivered = true; },
+    ...doorwayConfig(ports), ...FAST, updateRetryMs: 5000, token: 't', version: 'test',
+    log: (line) => { if (/^holding run_playtest/.test(line)) heldNow(); if (/^delivered run_playtest/.test(line)) delivered += 1; },
   });
   await doorway.listen();
   const dataDir = tmpDir();
   const start = () => createGateway({ machines: [mockMachine('alpha')], dataDir, port: ports.gateway, deps: testDeps({ features: { transfer: { relayPort: undefined, relayListenPort: ports.relayUpstream } } }) });
   let gw = await start();
-  const client = new Client({ name: 'update-hold-test', version: '1.0.0' });
+  const client = mcpClient({ name: 'update-hold-test', version: '1.0.0' });
   try {
     await waitFor(() => gw.backends.get('alpha')?.state === 'connected', 20_000, 'alpha');
     await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${ports.public}/mcp`)));
@@ -512,7 +528,7 @@ test('APP_UPDATE_QUEUES_HELD_CALLS end to end: a playtest call during a pending 
     gw = await start();
     const out = JSON.stringify(await during);
     assert.doesNotMatch(out, /The gateway is updating/, 'it ran on the new gateway');
-    assert.ok(delivered);
+    assert.equal(delivered, 1, 'once');
   } finally {
     await client.close().catch(() => {});
     await gw.close().catch(() => {});

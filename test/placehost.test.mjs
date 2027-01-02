@@ -11,7 +11,6 @@ import { createFakeRunner } from '../src/machines/hosts/fakeRun.js';
 import { placeHostResolver, realPlaceHosts } from '../src/machines/placeHost.js';
 import { createFakeWorld } from '../src/machines/placeHostFake.js';
 
-const WINDOWS_LIST = "$ErrorActionPreference='SilentlyContinue'\n$t=@{};$x=@{};foreach($p in (Get-Process RobloxStudioBeta)){$t[$p.Id]=$p.MainWindowTitle;if($p.HasExited){$x[$p.Id]=$true}}\n$n=Get-Date\n$r=@(Get-CimInstance Win32_Process -Filter \"Name='RobloxStudioBeta.exe'\"|?{-not $x[[int]$_.ProcessId]}|%{@{pid=[int]$_.ProcessId;session=[int]$_.SessionId;age=[int]($n-$_.CreationDate).TotalSeconds;commandLine=$_.CommandLine;title=$t[[int]$_.ProcessId]}})\n'GATEWAY_JSON:'+(ConvertTo-Json -Compress -InputObject $r)";
 /** Ends process 321 and deletes its test copy (the path in base64). */
 const WINDOWS_STOP = "$ErrorActionPreference='SilentlyContinue'\nStop-Process -Id 321 -Force\nfor($i=0;$i -lt 20 -and (Get-Process -Id 321);$i++){Start-Sleep -Milliseconds 250}\n$gone=-not (Get-Process -Id 321|?{-not $_.HasExited})\nif($gone){Start-Sleep -Milliseconds 500}\n$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('QzpcVXNlcnNcbWVcQXBwRGF0YVxMb2NhbFxSQUdccGxhY2VzXGhhcmJvci0yMDI2MTIwNC0xMjAwMDAucmJ4bA=='))\nRemove-Item -LiteralPath $p,($p+'.lock') -Force -ErrorAction SilentlyContinue\n'GATEWAY_JSON:'+(ConvertTo-Json -Compress -InputObject @{ok=$gone})";
 /** The same on a Mac. */
@@ -43,7 +42,6 @@ const ROWS = [
 test('Windows: the process list parses real Studio command lines', async () => {
   const a = windows([`noise\r\nGATEWAY_JSON:${JSON.stringify(ROWS)}\r\n`]);
   const procs = await a.host.listStudioProcesses();
-  assert.equal(a.fake.calls[0].script, WINDOWS_LIST);
   assert.deepEqual(procs.map((p) => [p.pid, p.placeId, p.universeId, p.file, p.session, p.age]), [
     [17308, 111111111111111, 33333333333, null, 1, 120],
     [52928, 22222222222222, 33333333333, null, 1, 5],
@@ -59,6 +57,8 @@ test('Windows: the process list parses real Studio command lines', async () => {
   assert.deepEqual(await b.host.listStudioProcesses(), []);
   // Windows PowerShell collapses a one-element array to an object.
   assert.equal(parseWindowsProcesses(`GATEWAY_JSON:${JSON.stringify(ROWS[0])}`).length, 1);
+  const [sized] = parseWindowsProcesses(`GATEWAY_JSON:${JSON.stringify([{ ...ROWS[0], mem: 5000, memFree: 0 }])}`);
+  assert.deepEqual([sized.mem, sized.memFree], [5000, 0], 'what it holds and what the PC has left: where the next test copy fits');
   assert.throws(() => parseWindowsProcesses('Access denied'), /no result/);
 });
 

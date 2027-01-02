@@ -25,6 +25,8 @@ export const sha256 = (/** @type {Buffer|string} */ bytes) => createHash('sha256
 export const sourceHash = (source) => sha256(source.includes('\r\n') ? source.replaceAll('\r\n', '\n') : source);
 /** An error whose fault is known. @param {string} message @param {string} fault */
 export const sourceError = (message, fault) => Object.assign(new Error(message), { fault });
+/** Whether a path names another computer, or a device. Looking at one makes this PC sign in there. @param {string} at */
+export const isNetwork = (at) => /^[\\/]{2}/.test(at);
 /** Whether a path is a folder or below it. @param {string} dir @param {string} at */
 export const isIn = (dir, at) => { const rel = path.relative(dir, at); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)); };
 

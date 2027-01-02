@@ -391,6 +391,18 @@ test('upload_animations with a key in the Animations slot: the Studio serializes
   assert.deepEqual([mine.data.creatorType, mine.data.creatorId], ['User', 111]);
   assert.deepEqual(JSON.parse(posts(u).at(-1).field('request')).creationContext, { creator: { userId: '111' } });
 
+  // "Lock all uploads" stops both ways that need no approval: nothing exported, nothing sent.
+  u.rules.useValues({ global: { 'uploads.locked': true } });
+  const byKey = await u.call('upload_animations', { target_studio_id: TARGET, instance_paths: PATHS, group_id: '42' });
+  assert.match(byKey.data.error, /^UPLOADS ARE LOCKED/);
+  assert.deepEqual([posts(u).length, scripts(u, 'gateway:animation-export').length], [3, 3]);
+  await keys.assign('animation', 'studio', u.hub.caller);
+  const byStudio = await u.call('upload_animations', { target_studio_id: TARGET, instance_paths: PATHS });
+  assert.match(byStudio.data.error, /^UPLOADS ARE LOCKED/);
+  assert.equal(scripts(u, 'gateway:upload-animation').length, 1, 'only the one from before the lock');
+  u.rules.useValues({ global: {} });
+  await keys.assign('animation', id, u.hub.caller);
+
   // A failed export is that item's error; nothing of it is sent.
   u.studio.exportFails = true;
   const failed = await u.call('upload_animations', { target_studio_id: TARGET, instance_paths: [PATHS[0]], group_id: '42' });

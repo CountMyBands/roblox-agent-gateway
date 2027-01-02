@@ -63,7 +63,7 @@ export function createFeature(ctx) {
           purpose: { type: 'string', description: 'What this copy is for, in a few words (e.g. "Edge cleanup verify"); names the copy for the user. Default: your intent.' },
           machine: { type: 'string', description: 'Machine to playtest on. Default: one the user allows playtests on (see the server instructions). Leave it out.' },
           place_id: { type: 'integer', minimum: 1, description: "Published place to snapshot. Default: the project's servePlaceIds, if it names one." },
-          place_file: { type: 'string', description: "Instead of downloading: absolute .rbxl/.rbxlx path on the hub PC. A file that isn't one of the project's own places opens as a reference copy, named after the file; so does any file when project is left out." },
+          place_file: { type: 'string', description: "Instead of downloading: full .rbxl/.rbxlx path on the PC you run on. A file that isn't one of the project's own places opens as a reference copy, named after the file; so does any file when project is left out." },
           open: { type: 'boolean', description: 'Open it in Studio. Default true.' },
           wait_seconds: { type: 'number', description: `Seconds to wait for the window to connect, as open_place. With ticket: seconds to wait for that copy (default ${TEST_COPIES_ROOM_WAIT_MS / SECOND}).` },
           ticket: { type: 'string', description: 'Instead of a new copy: the ticket an earlier call answered while every machine was full. Waits for that copy and answers it, or its place in line.' },
@@ -74,8 +74,8 @@ export function createFeature(ctx) {
         additionalProperties: false,
       },
       readOnly: false,
-      /** @param {Record<string, *>} args @param {{intent?: string, rawArgs?: Record<string, *>}} [callCtx] */
-      async handler(args, callCtx) { return reply(await copies.openForAgent(args ?? {}, callCtx ?? {})); },
+      /** @param {Record<string, *>} args @param {{intent?: string, rawArgs?: Record<string, *>, files?: import('../../core/callerFiles.js').CallFiles}} [callCtx] */
+      async handler(args, callCtx) { return reply(await copies.openForAgent(copies.withProject(args ?? {}, callCtx?.files?.device ?? null), callCtx ?? {})); },
     }, {
       name: 'sync_test_copy',
       description: "Only for your own test copy (from open_test_copy or run_playtest): syncs its game's Rojo project into it again from the repo files on disk now, the same as a Rojo sync (every instance the project maps, changes and removals), with no live Rojo connection and no lease. Use it after you change code, instead of opening a new copy. It refuses every other Studio, the user's own included even with the same place open, and a copy of a place its project does not serve. Answers the repo's commit, its uncommitted-file count and the seconds taken. Like a Rojo sync it removes what the project's folders no longer have, so a harness written by hand may need writing again.",
@@ -89,8 +89,8 @@ export function createFeature(ctx) {
         additionalProperties: false,
       },
       readOnly: false,
-      /** @param {Record<string, *>} args */
-      async handler(args) { return reply(await copies.syncCopy(args ?? {})); },
+      /** @param {Record<string, *>} args @param {{files?: import('../../core/callerFiles.js').CallFiles}} [callCtx] */
+      async handler(args, callCtx) { return reply(await copies.syncCopy(args ?? {}, callCtx ?? {})); },
     }],
     copies,
     /** One sweep now (the timer's work). */

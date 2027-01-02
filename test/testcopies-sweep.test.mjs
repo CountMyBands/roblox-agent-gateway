@@ -90,7 +90,7 @@ test('a copy unresponsive long enough is closed; one held active is spared', asy
   const a = await s.openCopy('a');
   const b = await s.openCopy('b');
   const since = new Date(s.clock.now() - TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES * MIN).toISOString();
-  s.unresponsive.push({ targetStudioId: a.opened.target_studio_id, since, quarantined: true }, { targetStudioId: b.opened.target_studio_id, since, quarantined: true });
+  s.unresponsive.push({ targetStudioId: a.opened.target_studio_id, since }, { targetStudioId: b.opened.target_studio_id, since });
   s.active.add(b.opened.target_studio_id);
   const closed = await s.sweep();
   assert.deepEqual(closed.map((c) => c.target_studio_id), [a.opened.target_studio_id]);
@@ -333,4 +333,19 @@ test("an agent's multi-client test started with execute_luau takes the launcher'
   const started = await g.call('execute_luau', { target_studio_id: 'main-pc:alpha', code: 'task.spawn(function() game:GetService("StudioTestService"):ExecuteMultiplayerTestAsync(2, {}) end) return "started"', datamodel_type: 'Edit', intent: 'Start two players' });
   assert.equal(started.isError, false, textOf(started));
   assert.deepEqual(windowsTaken, [{ machine: 'main-pc', label: "an agent's multiplayer test in main-pc:alpha", o: { starts: true } }]);
+});
+
+test('a second copy waits while the memory only fits one, and opens once there is room for it (2027-01-01)', async () => {
+  const GB = 1024 ** 3;
+  const s = await setup({ agent: { 'testCopies.maxPerMachine': 3 } });
+  const host = s.hosts.get('agent');
+  const mine = await s.runCopy('big game');
+  assert.equal(mine.ok, true, JSON.stringify(mine));
+  const copy = host.processes.get(pidOf(host, mine.file));
+  Object.assign(copy, { mem: 17.6 * GB, memFree: 7.4 * GB, startedAt: copy.startedAt - 164_000 });
+  assert.match((await s.runCopy('second')).error, /'agent': 1 of 3 in use \(1 open\), and its memory fits 1/);
+
+  copy.memFree = 24 * GB; // someone closed another program
+  assert.equal((await s.runCopy('second')).ok, true);
+  assert.match((await s.runCopy('third')).error, /its memory fits 2/, 'the second has not grown yet, but its memory is counted');
 });

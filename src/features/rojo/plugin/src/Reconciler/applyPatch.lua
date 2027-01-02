@@ -16,6 +16,9 @@ local decodeValue = require(script.Parent.decodeValue)
 local reify = require(script.Parent.reify)
 local reifyInstance, applyDeferredRefs = reify.reifyInstance, reify.applyDeferredRefs
 local setProperty = require(script.Parent.setProperty)
+local removal = require(script.Parent.removeTracked)
+local swapForCopy = require(script.Parent.swapForCopy)
+local takeOver = require(script.Parent.takeOver)
 
 local function applyPatch(instanceMap, patch)
 	-- Tracks any portions of the patch that could not be applied to the DOM.
@@ -26,10 +29,14 @@ local function applyPatch(instanceMap, patch)
 	-- to ensure that referents can be mapped to instances correctly.
 	local deferredRefs = {}
 
+	instanceMap:followUndo()
+
+	-- The server names what it drops by ID. An instance is one that connecting
+	-- found and the project doesn't know: that one goes whole.
 	for _, removedIdOrInstance in ipairs(patch.removed) do
 		local removeInstanceSuccess = pcall(function()
 			if Types.RbxId(removedIdOrInstance) then
-				instanceMap:destroyId(removedIdOrInstance)
+				removal.removeTracked(instanceMap, removedIdOrInstance)
 			else
 				instanceMap:destroyInstance(removedIdOrInstance)
 			end
@@ -39,7 +46,10 @@ local function applyPatch(instanceMap, patch)
 		end
 	end
 
-	for id, virtualInstance in pairs(patch.added) do
+	-- Nothing to take over while connecting: hydrate has paired everything by then.
+	local added, updated = takeOver(instanceMap, patch)
+
+	for id, virtualInstance in pairs(added) do
 		if instanceMap.fromIds[id] ~= nil then
 			-- This instance already exists. We might've already added it in a
 			-- previous iteration of this loop, or maybe this patch was not
@@ -54,9 +64,9 @@ local function applyPatch(instanceMap, patch)
 		--
 		-- This helps us make sure we only reify each instance once, and we
 		-- start from the top.
-		while patch.added[virtualInstance.Parent] ~= nil do
+		while added[virtualInstance.Parent] ~= nil do
 			id = virtualInstance.Parent
-			virtualInstance = patch.added[id]
+			virtualInstance = added[id]
 		end
 
 		local parentInstance = instanceMap.fromIds[virtualInstance.Parent]
@@ -72,7 +82,7 @@ local function applyPatch(instanceMap, patch)
 			)
 		end
 
-		local failedToReify = reifyInstance(deferredRefs, instanceMap, patch.added, id, parentInstance)
+		local failedToReify = reifyInstance(deferredRefs, instanceMap, added, id, parentInstance)
 
 		if not PatchSet.isEmpty(failedToReify) then
 			Log.debug("Failed to reify as part of applying a patch: {:#?}", failedToReify)
@@ -80,13 +90,30 @@ local function applyPatch(instanceMap, patch)
 		end
 	end
 
-	for _, update in ipairs(patch.updated) do
+	removal.settle(instanceMap, patch.added)
+
+	for _, update in ipairs(updated) do
 		local instance = instanceMap.fromIds[update.id]
 
 		if instance == nil then
 			-- We can't update an instance that doesn't exist.
 			table.insert(unappliedPatch.updated, update)
 			continue
+		end
+
+		local swap = instanceMap.swaps[update.id]
+		if swap ~= nil and update.changedProperties ~= nil then
+			for propertyName, propertyValue in update.changedProperties do
+				swap.properties[propertyName] = propertyValue
+			end
+			-- Undo brought back the script made by hand: it makes way again, or this would overwrite it for good.
+			-- The new copy gets all that the project changed before, which Undo took back too.
+			if instanceMap.swappedScripts[instance] and update.changedProperties.Source ~= nil then
+				swapForCopy(instanceMap, update.id)
+				instance = instanceMap.fromIds[update.id]
+				update = table.clone(update)
+				update.changedProperties = table.clone(swap.properties)
+			end
 		end
 
 		-- Pause updates on this instance to avoid picking up our changes when

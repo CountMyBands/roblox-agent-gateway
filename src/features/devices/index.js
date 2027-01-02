@@ -22,6 +22,7 @@
 // v2: lib/devices.js:755-772 (list_devices), lib/machine-control.js (machine_screenshot), server.js studioProcess() 1943-1964.
 import fs from 'node:fs';
 import path from 'node:path';
+import { made } from '../../core/callAtWork.js';
 import { fill } from '../../core/text.js';
 import { errorText } from '../../machines/backend.js';
 import { placeFromListedName } from '../studios/identity.js';
@@ -200,7 +201,7 @@ export function createFeature(ctx) {
     const bytes = Buffer.from(String(shot.data || ''), 'base64');
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, `${where.machine}-${new Date(now()).toISOString().replace(/[:.]/g, '-')}.${mimeType === 'image/jpeg' ? 'jpg' : 'png'}`);
-    fs.writeFileSync(file, bytes);
+    fs.writeFileSync(made(file), bytes);
     /** @type {Record<string, *>} */
     const info = {
       ok: true, machine: where.machine, target_studio_id: where.fullId, path: file, bytes: bytes.length, width: shot.width, height: shot.height,

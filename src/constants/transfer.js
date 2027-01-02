@@ -506,7 +506,7 @@ export const TRANSFER_INSERT_HEAD_BYTES = 64;
  * v2: server.js:1428-1429
  * Applies to: insert_instance
  */
-export const TRANSFER_INSERT_STRICT_PATHS_TEXT = 'file_path must be an absolute path on the hub without .. segments, e.g. {example} (got \'{path}\').';
+export const TRANSFER_INSERT_STRICT_PATHS_TEXT = 'file_path must be a full path without .. segments, e.g. {example} (got \'{path}\').';
 
 /**
  * What agents are told when a file is not a Roblox model file.

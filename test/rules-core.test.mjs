@@ -10,6 +10,7 @@ import { defineRule, t } from '../src/rules/define.js';
 import { Registry } from '../src/rules/registry.js';
 import { RuleStore, SCHEMA_VERSION } from '../src/rules/store.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
+import { openPlaceHere } from '../src/core/machineMode.js';
 import { startGateway, mockMachine } from './helpers.mjs';
 
 const gap = defineRule({
@@ -28,6 +29,24 @@ test('a failed existence probe cannot hide saved rules', (t) => {
   const exists = fs.existsSync;
   t.mock.method(fs, 'existsSync', (name) => name === file ? false : exists(name));
   assert.equal(new RuleStore(dir, new Registry([gap])).registry.get(gap.id), 9000);
+});
+
+test("15 -> 16: agents open places where playtests go, not on the PCs people work on (the hub, Developer), and always have a machine left; a place closed to agents somewhere stays closed on the machines that newly take places (the user 2027-01-01)", () => {
+  const load = (/** @type {*} */ values) => {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, 'rules.json'), JSON.stringify({ schemaVersion: 15, migrations: [], values }));
+    return new RuleStore(dir, createRegistry()).registry;
+  };
+  const r = load({ global: { 'machines.hub': 'pc' }, machines: {
+    pc: { 'machines.mode': 'developer', 'studio.launch.placesAgentsCantOpen': ['7'] }, mac: { 'machines.mode': 'playtest' }, lap: { 'machines.mode': 'developer' }, duo: { 'machines.mode': 'both' }, off: { 'machines.mode': 'off' },
+  } });
+  const takers = (/** @type {*} */ reg, /** @type {string[]} */ ids) => ids.filter((machine) => openPlaceHere(reg, machine));
+  assert.deepEqual(takers(r, ['pc', 'mac', 'lap', 'duo', 'off']), ['mac', 'duo']);
+  assert.deepEqual(['pc', 'mac', 'lap'].map((machine) => r.get('studio.launch.placesAgentsCantOpen', { machine })), [['7'], ['7'], []], 'only a machine that newly takes places gets the list');
+  assert.equal(load({ global: { 'machines.hub': 'pc' }, machines: { pc: {} } }).get('studio.launch.agentsMayOpen', { machine: 'pc' }), true, 'one PC: agents still have a place to work');
+  const hubIs = (/** @type {*} */ machines) => takers(load({ global: { 'machines.hub': 'pc' }, machines }), Object.keys(machines));
+  assert.deepEqual(hubIs({ pc: { 'machines.mode': 'developer' }, lap: { 'machines.mode': 'developer' }, new: {} }), ['lap', 'new'], 'every machine in Developer: the others take them, the hub does not');
+  assert.deepEqual(hubIs({ pc: { 'machines.mode': 'both' }, lap: { 'machines.mode': 'off' } }), ['pc'], 'every other machine Off: the hub');
 });
 
 test('a rules file of an old version takes every later step in one load, backed up first: dropped settings go, kept ones stay, Playtests here becomes Mode', () => {
@@ -86,9 +105,9 @@ test("the hub takes playtests by default, one copy at a time; another machine do
     assert.equal(g.gw.rules.get('machines.mode', { machine: hub }), 'developer');
     assert.deepEqual(g.gw.router.playtestMachines(), []);
     assert.deepEqual(g.gw.router.openPlaceMachines(), [hub, other], 'Developer on both');
-    // Playtest: copies, no open_place; Off: neither.
+    // Playtest: copies, and places as the switch says; Off: neither.
     await g.api('POST', '/settings', { rule: 'machines.mode', scope: 'machine', target: hub, value: 'playtest' });
     await g.api('POST', '/settings', { rule: 'machines.mode', scope: 'machine', target: other, value: 'off' });
-    assert.deepEqual([g.gw.router.playtestMachines(), g.gw.router.openPlaceMachines()], [[hub], []]);
+    assert.deepEqual([g.gw.router.playtestMachines(), g.gw.router.openPlaceMachines()], [[hub], [hub]]);
   } finally { await g.close(); }
 });

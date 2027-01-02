@@ -98,6 +98,8 @@ function reifyInstanceInner(unappliedPatch, deferredRefs, instanceMap, virtualIn
 
 	instance.Parent = parentInstance
 	instanceMap:insert(id, instance)
+	-- An item that only changes its class comes without one and keeps it (applyPatch).
+	instanceMap:setParentId(id, virtualInstance.Parent or instanceMap.parentIds[id])
 end
 
 function applyDeferredRefs(instanceMap, deferredRefs, unappliedPatch)

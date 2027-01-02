@@ -42,7 +42,7 @@ export function makeRepo(root, { units = ['Alpha', 'Beta'], serverSuites = ['Rou
  * Fakes for every dep. studio(target, code, datamodel) may override an
  * execute_luau answer (return undefined for the default).
  */
-export function setup({ ids = 'id', projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others, away, clients, hostFor, quietWindow, resync, saveFirst, pipeline, studioAccount, exports, models, overloaded } = {}) {
+export function setup({ ids = 'id', projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others, fits, away, clients, hostFor, quietWindow, resync, saveFirst, pipeline, studioAccount, exports, models, overloaded, devices } = {}) {
   const rules = createRegistry();
   // machines(): the machines a copy may go to now (testCopies' playtestMachines); values: rule values (testCopies.maxPerMachine).
   if (values) rules.useValues(values);
@@ -56,7 +56,7 @@ export function setup({ ids = 'id', projects, open, studio, now, turn, dataDir, 
   const sent = new Map(); // target -> {id, names}
   const multi = new Map(); // target -> the multi-client test's request {Id, Names, Clients, BootSeconds, SuiteSeconds}
   const unitRuns = new Map(); // unit run id -> the answer its polls read (studio('units') or the default report)
-  // place: () => {sha256, unsure?}: what a fresh copy would be made from (warm copies); without it, copies carry no hash and are never kept.
+  // place: () => {sha256}: the place a fresh copy is made from; without it, copies carry no hash, and every run opens its own.
   const testCopies = {
     copies: {
       async open(args, callCtx) {
@@ -68,7 +68,8 @@ export function setup({ ids = 'id', projects, open, studio, now, turn, dataDir, 
         const target = `${args.machine ?? 'agent'}:copy${++copyN}`;
         return { ok: true, purpose: args.purpose, ...(place ? { snapshot: { place_id: 555, sha256: place().sha256 } } : {}), opened: { ok: true, status: 'connected', target_studio_id: target } };
       },
-      ...(place ? { placeState: async (projectId) => { calls.push({ tool: 'placeState', projectId }); return { ok: true, ...place() }; } } : {}),
+      // place(): what a fresh copy would be made from now, so a run can tell whether an earlier one tested the same place.
+      ...(place ? { placeHash: async () => place().sha256 } : {}),
       // resync(target): what a warm copy's sync from disk answers (default: synced, nothing changed).
       syncCopy: async (args) => {
         syncs.push({ target: args.target_studio_id, at: calls.length });
@@ -82,6 +83,8 @@ export function setup({ ids = 'id', projects, open, studio, now, turn, dataDir, 
       stopPlayChildren: async (target) => { const pids = children ? children(target) : (playing.get(target) ?? []); playing.delete(target); calls.push({ tool: 'stopPlayChildren', target, pids }); return { ok: true, stopped: pids }; },
       ...(machines ? { playtestMachines: () => machines() } : {}),
       // others(machine): copies agents opened there (openCount others), which run_playtest's slots leave room for.
+      // fits(machine): the copies its memory has room for, null when not known.
+      ...(fits ? { fits } : {}),
       ...(others ? { openCount: (m, o) => (o?.others ? others(m) : 0) } : {}),
       // away(): the machines in Playtest or Both mode that take no copy now, and why (copies.machinesAway).
       ...(away ? { machinesAway: () => away() } : {}),
@@ -210,7 +213,7 @@ export function setup({ ids = 'id', projects, open, studio, now, turn, dataDir, 
   const feature = createFeature({
     rules, activity, router: { forward: () => { throw new Error('the fake forward should be used'); }, ...(allowed ? { playtestMachines: () => allowed() } : {}), ...(clients ? { clients } : {}), ...(overloaded ? { overloaded: (m) => overloaded.includes(m) } : {}) }, ...(now ? { now } : {}), ...(dataDir ? { dataDir } : {}),
     deps: {
-      testCopies, playtests, forward, closeStudio, projects, reportDir, ...(exports ? { exports } : {}), ...(models ? { models } : {}),
+      testCopies, playtests, forward, closeStudio, projects, reportDir, ...(exports ? { exports } : {}), ...(models ? { models } : {}), ...(devices ? { devices } : {}),
       // pipeline: the lines the run writes to logs/playtest-pipeline.jsonl ([kind, fields]).
       ...(pipeline ? { pipelineLog: { record: (kind, fields) => { pipeline.push([kind, fields]); }, file: '', flush: async () => {} } } : {}),
       ...(hostFor ? { hostFor } : {}), ...(quietWindow ? { quietWindow } : {}), ...(studioAccount ? { studioAccount } : {}),

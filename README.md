@@ -45,7 +45,7 @@ npm run check                                      # once per release, on the fi
 
 ## Tests
 
-Every release waits for the whole suite, so a test has to earn its place (the user, 2027-01-01, when 2,015 tests were cut to about 500):
+Every release waits for the whole suite, so a test has to earn its place (the user, 2027-01-01, when about 1,500 of 2,200 were cut):
 
 - A new test must fail when something a user would notice breaks: a lost link, wrong or lost files, a wrong playtest result, the wrong Studio or place, a skipped approval, a leaked secret, a broken update, a dashboard that does not load.
 - Put it in the file that already covers that part. A new file only for a new part of the app.

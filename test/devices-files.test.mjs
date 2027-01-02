@@ -6,7 +6,6 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
@@ -14,7 +13,7 @@ import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import { createFilesHost, pathsIn } from '../src/devices/filesHost.js';
 import { DEVICES_LINK_PIECES_ABANDONED_MS } from '../src/constants/devices.js';
 import { createGateway, startDevice } from './closing.mjs';
-import { MOCK, mockMachine, testDeps, textOf, tmpDir, waitFor } from './helpers.mjs';
+import { MOCK, mcpClient, mockMachine, testDeps, textOf, tmpDir, waitFor } from './helpers.mjs';
 import { writePlace } from './placeFixture.mjs';
 import { searchPlace, takeFromPlace } from '../src/places/index.js';
 
@@ -220,7 +219,7 @@ test('over the link: while an agent on the paired machine waits for its call, th
     placeHost: new FakePlaceHost({ machine: 'imac', os: 'mac', remote: false, clock: new FakeClock() }),
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'imac-studio' } },
   });
-  const agent = new Client({ name: 'claude-code', version: '1.0.0' });
+  const agent = mcpClient({ name: 'claude-code', version: '1.0.0' });
   try {
     const issued = await fetch(`${gw.url.replace(/\/mcp$/, '')}/api/devices/pairing`, { method: 'POST', headers: { [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() } });
     assert.equal(issued.status, 201);

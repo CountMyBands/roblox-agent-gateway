@@ -93,6 +93,9 @@
 .set-ctl .seg button { height: 30px; padding: 0 12px; }
 .set-ctl .seg button[disabled], .switch[disabled] { cursor: default; opacity: .6; }
 .set-ctl .switch { width: 34px; }
+/* Machines to pick from: as many rows as they need. */
+.set-ctl:has(.set-machines) { flex: 0 1 60%; justify-content: flex-end; }
+.set-machines { flex-wrap: wrap; justify-content: flex-end; }
 
 /* List rows (folders) */
 .set-item { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 16px; border-top: 1px solid var(--hair); color: var(--ink-2); }

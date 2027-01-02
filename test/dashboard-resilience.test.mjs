@@ -240,3 +240,16 @@ test('Add a machine: once its window is closed the code pairs nothing any more, 
   } finally { release(); }
   await waitFor(async () => (await pairing()) !== 'waiting', undefined, 'the late code to be dropped');
 });
+
+test('a page whose code is slow to arrive keeps loading and then opens by itself: no error while the gateway answers', { skip: NO_CHROME }, async () => {
+  srv.setUpstream(live); srv.setMode('up');
+  const at = (/** @type {string} */ file) => fs.readFileSync(new URL(`../dashboard/${file}`, import.meta.url), 'utf8');
+  const r = { hash: '#/projects', file: 'views/projects.js' };
+  srv.override('app.js', at('app.js').replace(/const VIEW_LOAD_TIMEOUT_MS = \d+;/, 'const VIEW_LOAD_TIMEOUT_MS = 100;'));
+  srv.override(r.file, `${at(r.file)}\nawait new Promise((ok) => setTimeout(ok, 1500));`);
+  try {
+    await open(r.hash);
+    await until(`(${LOOK}).viewState === 'loading'`, 'Loading while it waits');
+    await until(`(() => { const l = ${LOOK}; if (l.viewState === 'error') throw new Error('it gave up'); return l.view > 0 && !l.viewState; })()`, 'the page opens by itself');
+  } finally { srv.override('app.js', null); srv.override(r.file, null); }
+});

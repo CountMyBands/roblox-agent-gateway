@@ -5,9 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { mockMachine, startGateway, textOf, tmpDir, waitFor } from './helpers.mjs';
+import { mcpClient, mockMachine, startGateway, textOf, tmpDir, waitFor } from './helpers.mjs';
 import { HEALTH_LONG_CALL_TIMEOUT_MS, HEALTH_RECONNECT_INITIAL_MS } from '../src/constants/health.js';
 import { PLAYTESTS_TRANSITION_TIMEOUT_MS } from '../src/constants/playtests.js';
 import { GATEWAY_MODE } from '../src/constants/tools.js';
@@ -63,6 +62,21 @@ test('a save_place is noted for close_studio before the agent hears of it, and n
   assert.deepEqual(heard, [['main-pc:alpha', textOf(saved)]]);
   await g.call('get_studio_state', { target_studio_id: 'main-pc:alpha', intent: 'Check the mode' });
   assert.equal(heard.length, 1, 'saves alone');
+});
+
+test("Roblox's guides are read without naming a Studio, where agents' places go first, and a tool nobody has is called that", async (t) => {
+  const reads = async (/** @type {string} */ m) => JSON.parse(textOf(await g.gw.backends.get(m).call('mock_call_counts', {}, 5000))).list_roblox_skills ?? 0;
+  for (const [off, asked] of [['main-pc', 'test-mac'], ['test-mac', 'main-pc']]) {
+    await withRules(t, [{ rule: 'studio.launch.agentsMayOpen', scope: 'machine', target: off, value: false }, { rule: 'studio.launch.agentsMayOpen', scope: 'machine', target: asked, value: true }]);
+    const before = [await reads(off), await reads(asked)];
+    await g.call('list_roblox_skills', {});
+    assert.deepEqual([await reads(off), await reads(asked)], [before[0], before[1] + 1], `${off} takes no agents' places`);
+  }
+  for (const given of [undefined, 'test-mac']) {
+    const r = await g.call('list_roblox_skills', { target_studio_id: given });
+    assert.equal(r.isError, false, textOf(r));
+  }
+  assert.match(textOf(await g.call('machine_look', {})), /There is no tool 'machine_look' here/);
 });
 
 test('turned-off tools: hidden when off everywhere (Studio\'s generate tools from the start), refused per machine with the rule named', async (t) => {
@@ -188,7 +202,7 @@ test("a machine's tool switches stop open_place and open_test_copy there through
 
 test('over MCP: initialize records the name, a call moves lastCallAt, DELETE ends the session, /api/clients leaks no id, header or token', async () => {
   const transport = new StreamableHTTPClientTransport(new URL(g.gw.url));
-  const claude = new Client({ name: 'claude-code', version: '2.0.0' });
+  const claude = mcpClient({ name: 'claude-code', version: '2.0.0' });
   await claude.connect(transport);
   assert.ok(transport.sessionId, 'the gateway handed out a session id');
   let body = (await g.api('GET', '/clients')).body;
@@ -236,7 +250,7 @@ test('each machine sees only its own connections: the hub its own, each paired d
   /** An agent whose initialize carries a device's token (or none: the hub's own endpoint). */
   const connect = async (/** @type {string} */ name, /** @type {string|null} */ token) => {
     const transport = new StreamableHTTPClientTransport(new URL(g.gw.url), token ? { requestInit: { headers: { Authorization: `Bearer ${token}` } } } : {});
-    const client = new Client({ name, version: '1.0.0' });
+    const client = mcpClient({ name, version: '1.0.0' });
     await client.connect(transport);
     t.after(async () => { await transport.terminateSession().catch(() => {}); await client.close(); });
     await client.callTool({ name: 'list_roblox_studios', arguments: { intent: `${name} looks` } });

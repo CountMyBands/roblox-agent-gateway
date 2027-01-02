@@ -102,9 +102,9 @@ after(() => shared?.gw.close());
 /**
  * The app on the "device": the real client, the mock Studio MCP, a fake place host.
  * Its laptop-or-desktop probe answers at once (the real one starts a process).
- * @param {string} name @param {{timing?: object, os?: 'mac'|'windows', secrets?: MemorySecretStore}} [o] timing: over CLIENT_TIMING; secrets: of the app that ran there before
+ * @param {string} name @param {{timing?: object, os?: 'mac'|'windows', secrets?: MemorySecretStore, formFactor?: () => Promise<string|null>}} [o] timing: over CLIENT_TIMING; secrets: of the app that ran there before
  */
-function device(name = 'macbook', { timing = {}, os = 'mac', secrets = new MemorySecretStore() } = {}) {
+function device(name = 'macbook', { timing = {}, os = 'mac', secrets = new MemorySecretStore(), formFactor = async () => null } = {}) {
   const host = /** @type {*} */ (new FakePlaceHost({ machine: name, os, remote: false, clock: new FakeClock() }));
   host.captures = new Map();
   host.readCapture = async (/** @type {string} */ rel) => { const b = host.captures.get(String(rel)); if (!b) throw new Error('no such capture'); return b; };
@@ -112,7 +112,7 @@ function device(name = 'macbook', { timing = {}, os = 'mac', secrets = new Memor
   const lines = [];
   const client = createDeviceClient({
     secrets, placeHost: host, version: '3.0.0-test', hostname: name, platform: os === 'windows' ? 'win32' : 'darwin', timing: { ...CLIENT_TIMING, ...timing }, now: LINK_CLOCK.now, log: (l) => lines.push(l),
-    formFactor: async () => null,
+    formFactor,
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: `${name}-studio`, MOCK_STUDIOS: JSON.stringify([{ id: 'harbor', name: 'Hollow Game' }]) } },
   });
   return { client, secrets, host, lines };
@@ -477,6 +477,24 @@ test('an app that still says its machine\'s old id (renamed on the hub) is let i
   await waitFor(() => gw.backends.get(paired.machine)?.state === 'connected', 15000, 'the renamed machine to come up');
   await waitFor(async () => JSON.parse(String(await d.secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME))).machine === paired.machine, 5000, 'the pairing to keep the new id');
   assert.ok(d.lines.some((l) => l.includes(`renamed this machine 'old_mac' → '${paired.machine}'`)), d.lines.join('\n'));
+});
+
+test('an app connects while its laptop-or-desktop probe has no answer yet, and the hub hears the answer without a reconnect', async () => {
+  const { gw, api, code } = shared;
+  await code();
+  /** @type {(v: string|null) => void} */
+  let answer = () => {};
+  const d = device('laptop-mac', { formFactor: () => new Promise((resolve) => { answer = resolve; }) });
+  const paired = await d.client.pair({ hubUrl: gw.devices.base, code: CODE });
+  d.client.start();
+  await waitFor(() => gw.backends.get(paired.machine)?.state === 'connected', 15000, 'the machine to come up');
+  const { connectedAt, client } = gw.devices.describe(paired.machine);
+  assert.equal(client.formFactor, undefined, 'the probe still runs');
+  answer('laptop');
+  await waitFor(() => gw.devices.describe(paired.machine)?.client.formFactor === 'laptop', 15000, 'the hub to hear the type');
+  assert.equal(gw.devices.describe(paired.machine).connectedAt, connectedAt, 'on the same link');
+  const shown = (await api('GET', '/devices-map')).body.machines.find((m) => m.id === paired.machine);
+  assert.equal(shown.formFactorReported, 'laptop', JSON.stringify(shown));
 });
 
 test("a token in an app's error never reaches the hub's Activity", async () => {

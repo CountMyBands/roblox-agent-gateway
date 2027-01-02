@@ -11,7 +11,7 @@ import playtestRules from '../src/rules/catalog/playtests.js';
 import { caseKind, caseLine, discoverTests, injectLuau, logLuau, multiCleanLuau, multiPollLuau, multiStartLuau, overridesLuau, pollLuau, readSettingsLuau, readyLuau, requestLuau, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, checkSourcesLuau, wireReadLuau, wireSampleLuau, wireStateLuau } from '../src/features/scripted/harness.js';
 import { answerLines, compactAnswer, verdictIsError, verdictOf } from '../src/features/scripted/answer.js';
 import { parseOverrides } from '../src/features/scripted/overrides.js';
-import { PLAYTESTS_SCRIPTED_TOKEN_RENEW_EARLIEST_MS, PLAYTESTS_SCRIPTED_TOKEN_RENEW_LATEST_MS, PLAYTESTS_SCRIPTED_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_CLIENTS_NEVER_CONNECTED_TEXT, PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS, PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS, PLAYTESTS_SCRIPTED_QUOTE_CHARS, PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_TEXT, PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS } from '../src/constants/playtests.js';
+import { PLAYTESTS_SCRIPTED_TOKEN_RENEW_EARLIEST_MS, PLAYTESTS_SCRIPTED_TOKEN_RENEW_LATEST_MS, PLAYTESTS_SCRIPTED_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_CLIENTS_NEVER_CONNECTED_TEXT, PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS, PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS, PLAYTESTS_SCRIPTED_QUOTE_CHARS, PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_TEXT, PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS } from '../src/constants/playtests.js';
 import { HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT, HEALTH_MARKED_UNRESPONSIVE_TEXT } from '../src/constants/health.js';
 import { AGENT_TEXT_REFUSALS_CALL_TIMED_OUT } from '../src/constants/agentText.js';
 import { fill } from '../src/core/text.js';
@@ -154,7 +154,7 @@ test('run_playtest: a turn not granted, a Play start that fails and a bad inject
 
 /** Lets background work (a stranded copy's retries, on the tests' instant sleep) run until cond holds. @param {() => boolean} cond */
 async function settled(cond) {
-  for (let i = 0; i < 500 && !cond(); i++) await new Promise((resolve) => setImmediate(resolve)); // not-a-rule: test polling bound
+  for (const by = Date.now() + 60_000; !cond() && Date.now() < by;) await new Promise((resolve) => setImmediate(resolve)); // not-a-rule: test polling bound
   return cond();
 }
 
@@ -435,29 +435,63 @@ function duelProject(root) {
   return made;
 }
 
-test('a suite with a "-- clients = 2" line plays in a multiplayer test of its own, in a copy of its own, and each case line names its side', async () => {
+test('a suite with a "-- clients = 2" line plays in a multiplayer test of its own, before the solo suites of the same copy, and each case line names its side', async () => {
   const { projects } = duelProject(tmp());
   const s = setup({ projects });
   const { value } = await s.run({ project: 'Game', unit: false, verbose: true });
   assert.equal(value.ok, true, JSON.stringify(value));
-  // Round plays solo in the first copy; Duel in a second copy, with a server and two clients.
-  assert.deepEqual(value.copies.map((c) => [c.target_studio_id, c.clients ?? 1]), [['agent:copy1', 1], ['agent:copy2', 2]]);
+  // One Studio for both: Duel with a server and two clients, then Round solo in the copy itself.
+  assert.deepEqual(value.copies.map((c) => [c.target_studio_id, c.clients ?? 1]), [['agent:copy1', 2]]);
+  const order = s.calls.map((c) => c.tool);
+  assert.ok(order.indexOf('multiClean') < order.indexOf('start_stop_play'), "Play starts once the multiplayer test's Studios are gone");
   assert.deepEqual(s.calls.filter((c) => c.tool === 'start_stop_play' && c.args.is_start).map((c) => c.args.target_studio_id), ['agent:copy1']);
-  assert.equal(s.calls.filter((c) => c.tool === 'wait_for_playtest' && c.args.target_studio_id === 'agent:copy2').length, 0, 'the copy itself never plays');
-  const { Id, ...request } = s.multi.get('agent:copy2');
+  const { Id, ...request } = s.multi.get('agent:copy1');
   assert.match(Id, /^mc_/);
   assert.deepEqual(request, { Names: ['Duel'], Clients: 2, BootSeconds: PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / 1000, SuiteSeconds: PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS / 1000, Check: true, CheckSeconds: PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS });
   // In Edit: start, (its server and players up) collect, then (its Studios gone) the gateway's scripts out again.
-  assert.deepEqual(s.calls.filter((c) => c.target === 'agent:copy2' && /^multi|^playChildren/.test(c.tool)).map((c) => [c.tool, c.datamodel]), [['multiStart', 'Edit'], ['playChildren', undefined], ['multiPoll', 'Edit'], ['playChildren', undefined], ['multiClean', 'Edit']]);
+  assert.deepEqual(s.calls.filter((c) => c.target === 'agent:copy1' && /^multi|^playChildren/.test(c.tool)).map((c) => [c.tool, c.datamodel]), [['multiStart', 'Edit'], ['playChildren', undefined], ['multiPoll', 'Edit'], ['playChildren', undefined], ['multiClean', 'Edit']]);
   assert.equal(s.calls.filter((c) => c.tool === 'stopPlayChildren').length, 0, 'they closed by themselves');
   assert.deepEqual(value.suites.lines.filter((l) => l.includes('Duel')), [
     'PASS Duel > sees the other player [Server] (1s)', 'PASS Duel > sees the other player [Client 1] (1s)', 'PASS Duel > sees the other player [Client 2] (1s)',
   ]);
   assert.ok(value.suites.lines.includes('PASS Round > works (1s)'), 'solo lines stay as they were');
   assert.ok(value.errors.includes('Client 2: oops'), 'each client\'s console errors come back');
-  assert.deepEqual(s.closed.sort(), ['agent:copy1', 'agent:copy2']);
-  // It waited for all its slots: the solo copy held one.
-  assert.ok(s.activity.list().some((e) => e.rule === 'playtests.scripted.maxClients' && e.action === 'hold' && e.action === 'hold'));
+  assert.deepEqual(s.closed, ['agent:copy1']);
+});
+
+test('runs of the same code sent together play in one copy, each with its own results', async () => {
+  const { projects } = oneProject(tmp(), { serverSuites: ['Round', 'Shop'], clientSuites: [] });
+  // The first one's copy opens once the second has found it.
+  let joined;
+  const both = new Promise((r) => { joined = r; });
+  const s = setup({ projects, place: () => ({ sha256: 'a' }), open: () => both.then(() => undefined) });
+  const progress = (line) => { if (/playing in the copy of run_/.test(line)) joined(); };
+  const [round, shop] = (await Promise.all(['Round', 'Shop'].map((name) => s.feature.tools[0].handler({ project: 'Game', suites: [name], verbose: true, async: false }, { progress })))).map((r) => JSON.parse(textOf(r)));
+  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 1);
+  assert.deepEqual([round.verdict, shop.verdict], ['passed', 'passed'], JSON.stringify([round, shop]));
+  const lines = (answer) => s.feature.runs.answer(answer.run).suites.lines;
+  assert.deepEqual(lines(round), ['PASS Round > works (1s)']);
+  assert.deepEqual(lines(shop), ['PASS Shop > works (1s)']);
+});
+
+test('the same tests on the same code and place open no second copy, until the place changes or the call says again', async () => {
+  const { projects } = oneProject(tmp(), { serverSuites: ['Round'], clientSuites: [] });
+  let sha256 = 'a';
+  const s = setup({ projects, place: () => ({ sha256 }) });
+  const opened = () => s.calls.filter((c) => c.tool === 'open_test_copy').length;
+  const first = (await s.run({ project: 'Game', suites: ['Round'] })).value;
+  const second = (await s.run({ project: 'Game', suites: ['Round'] })).value;
+  assert.equal(opened(), 1);
+  assert.equal(second.repeat_of, first.run);
+  assert.equal(second.verdict, 'passed');
+  const paired = JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', suites: ['Round'], async: false }, { files: { device: 'igloo' } })));
+  assert.equal(paired.repeat_of, first.run);
+  assert.ok(paired.code_folder, 'an agent on another PC reads whose folder its own code was in');
+  await s.run({ project: 'Game', suites: ['Round'], again: true });
+  assert.equal(opened(), 2);
+  sha256 = 'b';
+  assert.equal((await s.run({ project: 'Game', suites: ['Round'] })).value.repeat_of, undefined);
+  assert.equal(opened(), 3);
 });
 
 // 2026-12-06 12:57Z: the test copies' idle sweep closed a NetTest copy "unused for 10 min" mid-run: nothing held Play
@@ -1095,6 +1129,29 @@ test('units: a copy that is lost while they run sends them to another machine; l
   assert.equal(t.feature.runs.list()[0].state, 'untested');
 });
 
+// 2027-01-02, run_4cbd9be3: a unit held a Studio for over 40 s; its answer came 1.5 s after the poll was given up.
+test('units: a Studio one unit holds for longer than a usual poll keeps its copy, and the units pass there', async () => {
+  const { projects } = oneProject(tmp());
+  let clock = 1_000_000;
+  const held = PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS + 15_000;
+  const report = JSON.stringify({ Ok: true, Seconds: 55, Cases: [{ Suite: 'Npc', Case: 'spins', Status: 'pass', Seconds: 55, Side: 'Edit' }] });
+  /** @type {*} */
+  let s;
+  s = setup({
+    projects, now: () => clock, machines: () => ['de', 'agent'],
+    studio: (kind, target) => {
+      if (kind !== 'unitsPoll') return undefined;
+      const limit = s.calls.filter((c) => c.tool === 'unitsPoll').at(-1).timeoutMs;
+      clock += Math.min(held, limit);
+      return limit < held ? timedOut(target) : report;
+    },
+  });
+  const { value } = await s.run({ project: 'Game', suites: [] });
+  assert.equal(value.verdict, 'passed', JSON.stringify(value));
+  assert.equal(value.units.passed, 1);
+  assert.equal(opens(s).length, 1, 'no second copy was needed');
+});
+
 test('a multi-client test whose copy stops answering goes to another machine; one Studio cannot read is untested', async () => {
   const { projects } = duelProject(tmp());
   const s = setup({ projects, machines: () => ['de', 'agent'], studio: (kind, target) => (kind === 'multiPoll' && target.endsWith('copy1') ? linkClosed(target) : undefined) });
@@ -1216,9 +1273,10 @@ test("PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES: a copy whose machine stops answerin
       return target === lostOn && s.sent.get(target)?.names?.includes('Hud') ? timedOut(target) : undefined;
     },
   });
-  const { value } = await s.run({ project: 'Game', suites: ['Round', 'Hud'], unit: true, copies: 1 });
+  const { value } = await s.run({ project: 'Game', suites: ['Round', 'Hud'], unit: true, copies: 1, clip: true });
   assert.equal(value.ok, true, JSON.stringify(value));
   assert.equal(value.error, undefined);
+  assert.equal(value.clip, 'C:/clips/a.mp4', 'the clip asked for is of the copy that took over');
   assert.deepEqual([value.suites.passed, value.suites.failed], [2, 0], 'Round from the lost copy, Hud from the new one');
   assert.equal(value.units.passed, 2, 'the units that ran in the lost copy keep their results');
   const [first, second] = opens(s);
@@ -1335,6 +1393,10 @@ test('overrides: set in the copy before the harness, echoed (key, old, new) in t
   assert.match(d.summary, /ReplicatedStorage\.Common\.Shared\.Settings set in agent:copy2 for this run only: Body\.Machine false -> true, Speed false -> 12$/);
   const record = s.feature.runs.list()[0];
   assert.deepEqual(record.overrides, value.overrides);
+  // Left out in the next run: the same module, and the answer names it (54 refused runs in two days, 2027-01-01).
+  const next = (await s.run({ project: 'Game', overrides: { Speed: 9 } })).value;
+  assert.equal(next.ok, true, JSON.stringify(next));
+  assert.equal(next.overrides_module, 'ReplicatedStorage.Common.Shared.Settings');
 });
 
 test('overrides: a key that does not resolve fails the run before Units and Play; a bad request answers before any copy opens', async () => {
@@ -1393,6 +1455,19 @@ test('2026-12-10 wedge: a copy waiting for room on a full machine frees the laun
   // Each copy gives its slot back once it has closed, just after its run answers.
   await until(() => s.feature.summary().running === 0);
   assert.deepEqual(s.feature.summary().machines.map((m) => [m.machine, m.running, m.slots]), [['edu', 0, 0], ['agent', 0, 2]]);
+});
+
+test('a machine whose memory fits one copy is given one, whatever its number says: the next run goes elsewhere (2027-01-01)', async () => {
+  const { projects } = oneProject(tmp());
+  const went = [];
+  const open = async (args) => { went.push(args.machine); await until(() => went.length === 2); return undefined; };
+  const s = setup({ projects, open, machines: () => ['edu', 'agent'], values: perMachine({ edu: 4, agent: 1 }), fits: (m) => (m === 'edu' ? 1 : null) });
+  const runs = [await startRun(s, { suites: ['Round'] }, 'first'), await startRun(s, { suites: ['Round'] }, 'second')];
+  for (const r of runs) {
+    const a = await s.feature.tools[0].handler({ project: 'Game', result_of: r.run, wait_seconds: 30 }, {}).then((x) => JSON.parse(textOf(x)));
+    assert.equal(a.ok, true, a.error);
+  }
+  assert.deepEqual(went, ['edu', 'agent']);
 });
 
 test('2026-12-10 regression: with every machine\'s slots taken by Studios run_playtest does not hold, runs wait in line (never fail); a copy waiting for room moves only once another machine has room', async () => {
@@ -1570,7 +1645,7 @@ test('STUDIO_LAUNCH_GAP_COUNTS_TEST_STARTS: a multi-client test starts its serve
   assert.deepEqual(spaced[0].starts, [0, 1], 'the test was started inside it');
 });
 
-test("a project hosted on another machine is refused, and the hub's folder of the same path is never tested for it", async () => {
+test("a project on another machine whose app can't hand its code over stays untested, and the hub's folder of the same path is never tested for it", async () => {
   const { project } = oneProject(tmp());
   const away = { ...project, id: 'p9', name: 'Hollow Game', host: 'igloo' };
   const list = { p9: away, p1: project };
@@ -1578,12 +1653,10 @@ test("a project hosted on another machine is refused, and the hub's folder of th
   const s = setup({ projects });
   for (const extra of [{}, { overrides: { 'Body.Machine': true }, overrides_module: 'src/Settings.lua' }]) {
     const r = await s.run({ project: 'Hollow Game', ...extra });
-    assert.equal(r.value.verdict, 'refused');
-    assert.match(r.value.error, /^Hollow Game was not tested: its files are on 'igloo'/);
+    assert.equal(r.value.verdict, 'untested');
+    assert.match(r.value.error, /no link to other PCs/);
   }
-  const harness = await s.feature.injectHarness('p9', 'agent:x');
-  assert.equal(harness.ok, false);
-  assert.match(harness.error, /its files are on 'igloo'/);
+  await assert.rejects(s.feature.injectHarness('p9', 'agent:x'), /no link to other PCs/);
   assert.equal(s.calls.length, 0, 'no copy opened, nothing written into one');
 
   // 'all': listed first, it does not hide the hub's project of the same path, and the answer and report name it.

@@ -2,6 +2,7 @@
 // wait_for_playtest (turns, release, what ends a turn), agent Play off, the
 // Studios and places agents may not play in, and start_stop_play's warm-up
 // hold. Nothing touches a real machine.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRegistry } from '../src/rules/catalog/index.js';

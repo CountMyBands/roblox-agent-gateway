@@ -14,11 +14,14 @@ import { Activity } from '../src/core/activity.js';
 import { createCodeHost } from '../src/devices/codeHost.js';
 import { createFilesHost } from '../src/devices/filesHost.js';
 import { createCodeThere } from '../src/features/scripted/codeThere.js';
+import { placeFileNoteOf } from '../src/features/scripted/placeFile.js';
 import { repoOf } from '../src/features/scripted/gitSources.js';
 import { createSources } from '../src/features/scripted/sources.js';
-import { PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR } from '../src/constants/playtests.js';
+import { PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE, PLAYTESTS_SCRIPTED_STAGED_LIST } from '../src/constants/playtests.js';
+import { createShareHost } from '../src/devices/shareHost.js';
 import { DEVICES_CODE_FORMAT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PIECES_ABANDONED_MS } from '../src/constants/devices.js';
 import { PROJECT, addLink, clone, commit, git, put, read, repo, template } from './git-fixture.mjs';
+import { oneProject, setup, tmp as runTmp } from './scripted-fakes.mjs';
 
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-there-')));
 const left = (dataDir) => { const dir = path.join(dataDir, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR); return fs.existsSync(dir) ? fs.readdirSync(dir) : []; };
@@ -30,11 +33,14 @@ const GAME = {
 };
 
 /** The hub and a paired PC. values: the hub's settings. agentCall(args): a call one of that PC's agents makes, going on until what it answers is called. */
-function pcs({ values = {}, holdMs, now } = {}) {
+function pcs({ values = {}, holdMs, now, list = {} } = {}) {
   // A fresh app has kept nothing yet: its data folder is not there.
   const [hubData, appData] = [tmp(), path.join(tmp(), 'app')];
   const files = createFilesHost({ dataDir: appData });
-  const host = createCodeHost({ dataDir: appData, files, ...(holdMs ? { holdMs } : {}), ...(now ? { now } : {}) });
+  // What the hub said about the files there (share.rules), and about its own.
+  const said = { off: [], readAnyway: [], closedFolders: [], closedNames: [], projects: [], ...list };
+  const [hubShare, appShare] = [hubData, appData].map((dataDir) => createShareHost({ dataDir, list: () => said }));
+  const host = createCodeHost({ dataDir: appData, files, share: appShare, ...(holdMs ? { holdMs } : {}), ...(now ? { now } : {}) });
   const rules = createRegistry();
   rules.useValues({ global: values });
   /** @type {{method: string, params: *}[]} */ const calls = [];
@@ -44,10 +50,11 @@ function pcs({ values = {}, holdMs, now } = {}) {
     offers: (_m, method) => ({ ok: !devices.away && method in devices.methods, connected: !devices.away, problem: '' }),
     call: async (_m, method, params) => { if (devices.away) throw new Error("'den_pc' is not connected"); calls.push({ method, params }); return wire(await devices.methods[method](wire(params))); },
   };
-  const there = createCodeThere({ rules, devices });
-  const sources = createSources({ rules, activity: new Activity(rules), dataDir: hubData, there });
+  /** The machines that were told before their code was asked for. @type {string[]} */ const told = [];
+  const there = createCodeThere({ rules, devices, tellFiles: async (m) => { told.push(m); } });
+  const sources = createSources({ rules, activity: new Activity(rules), dataDir: hubData, there, closedPlaces: (from) => hubShare.closed({ from }) });
   const agentCall = (args) => files.calling({ method: 'tools/call', params: { name: 'run_playtest', arguments: args } });
-  return { hubData, appData, devices, calls, sources, there, agentCall, host, close: () => { host.close(); files.close(); } };
+  return { hubData, appData, devices, calls, sources, there, told, said, agentCall, host, close: () => { host.close(); files.close(); hubShare.close(); appShare.close(); } };
 }
 
 /** A remote whose main moved on, the hub's checkout of it, and the paired PC's own clone with a worktree that has unfinished work. */
@@ -169,7 +176,7 @@ test('what its app refuses: a folder no running call names, another repo, no rep
   await until('nothing stays there', () => !left(pc.appData).length);
 });
 
-test("its app hands over the project's folder and its linked repos, and nothing else on that disk, whatever a branch's project file maps", async (t) => {
+test("a PC hands over the project's folder and its linked repos, and nothing else on its disk, whatever a branch's project file maps: an app always, the hub for an agent on another PC", async (t) => {
   const pc = pcs();
   t.after(pc.close);
   const root = tmp();
@@ -182,10 +189,11 @@ test("its app hands over the project's folder and its linked repos, and nothing 
   push('main', { ...maps('framework'), 'src/Round.lua': 'return 1\n' });
   const kim = clone(root, 'origin.git', 'kim');
   const project = { name: 'Hollow Game', projectPath: path.join(kim, 'default.project.json') };
-  const freeze = (o = {}) => pc.sources.freeze({ id: `r${crypto.randomUUID()}`, project, on: 'den_pc', ...o });
+  const freeze = (o = {}) => pc.sources.freeze({ id: `r${crypto.randomUUID()}`, project, ...o });
+  const THERE = [{ on: 'den_pc' }, { on: null, askedFrom: 'den_pc' }];
   const no = (where) => (e) => e.fault === 'yours' && new RegExp(`${where}.*outside the project's folder`).test(e.message);
 
-  for (const o of [{}, { ref: 'main', linkedRefs: {} }]) {
+  for (const o of THERE.flatMap((w) => [w, { ...w, ref: 'main', linkedRefs: {} }])) {
     const run = await freeze(o);
     assert.equal(read(path.join(run.repoDir, '..', 'framework', 'Knit.lua')), 'return "knit"\n', 'its linked repo, from the disk or its commit');
     await run.drop();
@@ -193,22 +201,91 @@ test("its app hands over the project's folder and its linked repos, and nothing 
   // Someone elsewhere pushes a branch that maps more of this disk.
   for (const more of ['diary', 'notes']) {
     push(more, maps('framework', more));
-    await assert.rejects(freeze({ ref: more, linkedRefs: {} }), no(more));
+    for (const w of THERE) await assert.rejects(freeze({ ...w, ref: more, linkedRefs: {} }), no(more));
+    await (await freeze({ ref: more, linkedRefs: {} })).drop(); // the hub's own agents
   }
+  // Or the agent sends it along: a staged_dir from its own PC is a copy on the hub.
+  const staged = path.join(pc.hubData, 'from-machines', 'den_pc', 'c1', 'staged');
+  put(staged, { [PLAYTESTS_SCRIPTED_STAGED_LIST]: '{"code": "code"}', 'code/src/Round.lua': 'return "staged"\n' });
+  const sent = { on: null, askedFrom: 'den_pc', stagedDir: staged, stagedAs: '/Users/kim/staged' };
+  const fine = await freeze(sent);
+  assert.equal(read(path.join(fine.repoDir, 'src', 'Round.lua')), 'return "staged"\n');
+  await fine.drop();
+  put(path.join(staged, 'code'), maps('framework', 'notes'));
+  await assert.rejects(freeze(sent), no('notes'));
   // Or that has a link out of the repo.
   put(alex, maps('framework'));
   git(alex, 'add', '-A');
   addLink(alex, 'src/Notes', path.join(root, 'notes').replaceAll('\\', '/'));
   git(alex, 'commit', '--quiet', '-m', 'link');
   git(alex, 'push', '--quiet', 'origin', 'HEAD:refs/heads/link');
-  await assert.rejects(freeze({ ref: 'link', linkedRefs: {} }), no('notes'));
+  for (const w of THERE) await assert.rejects(freeze({ ...w, ref: 'link', linkedRefs: {} }), no('notes'));
+  // Nor does this PC go to another computer because a project file or a link names one.
+  const nas = '\\\\nas.invalid\\art\\src';
+  const asked = [];
+  const realpath = fs.promises.realpath;
+  t.mock.method(fs.promises, 'realpath', (at, ...o) => { asked.push(String(at)); return realpath(at, ...o); });
+  if (process.platform === 'win32') {
+    push('nas', { 'default.project.json': JSON.stringify({ name: 'Hollow Game', tree: { $className: 'DataModel', ServerStorage: { Server: { $path: 'src' }, Art: { $path: nas } } } }) });
+    put(alex, maps('framework'));
+    git(alex, 'add', '-A');
+    addLink(alex, 'src/Nas', nas);
+    git(alex, 'commit', '--quiet', '-m', 'nas-link');
+    git(alex, 'push', '--quiet', 'origin', 'HEAD:refs/heads/nas-link');
+    for (const w of THERE) {
+      await assert.rejects(freeze({ ...w, ref: 'nas', linkedRefs: {} }), (e) => e.fault === 'yours' && /is on another computer/.test(e.message));
+      await assert.rejects(freeze({ ...w, ref: 'nas-link', linkedRefs: {} }), (e) => e.fault === 'yours' && /src\/Nas is a link to another computer/.test(e.message));
+    }
+    assert.deepEqual(asked.filter((at) => at.includes('nas.invalid')), []);
+  }
   // The project on that PC decides which repos it uses; a folder in no repo is never one.
   put(kim, maps('framework', 'diary'));
-  for (const o of [{}, { ref: 'diary', linkedRefs: {} }]) await (await freeze(o)).drop();
+  for (const o of THERE.flatMap((w) => [w, { ...w, ref: 'diary', linkedRefs: {} }])) await (await freeze(o)).drop();
   put(kim, maps('notes'));
-  await assert.rejects(freeze(), no('notes'));
+  for (const w of THERE) await assert.rejects(freeze(w), no('notes'));
   assert.deepEqual(left(pc.hubData), []);
   await until('nothing stays there', () => !left(pc.appData).length);
+});
+
+test('the code for an agent on another PC is without files that hold sign-ins: the run stops and names the file; for its own agents nothing changes', async (t) => {
+  const root = tmp();
+  const pc = pcs({ list: { closedFolders: [path.join(root, 'inner', 'src')] } });
+  t.after(pc.close);
+  const project = (dir) => ({ name: 'Hollow Game', projectPath: path.join(root, dir, 'default.project.json') });
+  put(path.join(root, 'game'), { ...GAME, 'Packages/Signal.lua': 'return 1', 'src/Credentials.lua': 'return {}' });
+  put(path.join(root, 'named'), { ...GAME, 'Packages/Signal.lua': 'return 1', 'src/credentials.json': '{}' });
+  put(path.join(root, 'inner'), { ...GAME, 'Packages/Signal.lua': 'return 1' });
+  const freeze = async (id, dir, o) => { const run = await pc.sources.freeze({ id, project: project(dir), ...o }); await run.whole; await run.drop(); };
+  for (const [on, askedFrom] of [['den_pc', 'win'], [null, 'den_pc']]) {
+    await freeze('fine', 'game', { on, askedFrom });
+    await assert.rejects(freeze('named', 'named', { on, askedFrom }), /credentials\.json' can't be used from another PC: files of that name hold sign-ins/);
+    await assert.rejects(freeze('inner', 'inner', { on, askedFrom }), /the user closed that folder/);
+    for (const dir of ['named', 'inner']) await freeze(`own-${dir}`, dir, { on });
+    pc.said.off = [askedFrom];
+    await assert.rejects(freeze('off', 'game', { on, askedFrom }), (e) => e.fault === 'user' && new RegExp(`'${askedFrom}' may not read`).test(e.message));
+    await freeze('own-off', 'game', { on });
+    pc.said.off = [];
+  }
+  assert.deepEqual([...new Set(pc.told)], ['den_pc'], 'its app has the newest before it is asked');
+
+  // A closed folder answers the same whether or not something is there, and a staged_dir on the hub is looked at like the rest.
+  const shut = path.join(root, 'shut');
+  put(shut, { 'kept/a.lua': 'return 1' });
+  pc.said.closedFolders = [shut];
+  const answers = [];
+  for (const name of ['kept', 'gone']) {
+    put(path.join(root, 'asks'), { ...GAME, 'Packages/Signal.lua': 'return 1', 'default.project.json': JSON.stringify({ name: 'Hollow Game', tree: { $className: 'DataModel', ServerStorage: { A: { $path: `../shut/${name}` } } } }) });
+    for (const [on, askedFrom] of [['den_pc', 'win'], [null, 'den_pc']]) answers.push(await freeze('asks', 'asks', { on, askedFrom }).then(() => 'read', (e) => e.message.replace(name, '')));
+  }
+  assert.match(answers[0], /the user closed that folder/);
+  assert.equal(new Set(answers).size, 1, answers.join('\n'));
+  put(path.join(root, 'staged'), { 'models/Shop.rbxm': 'not a model' });
+  put(path.join(root, 'staged'), { [PLAYTESTS_SCRIPTED_STAGED_LIST]: JSON.stringify({ models: [{ file: 'models/Shop.rbxm', parent: 'ReplicatedStorage', roots: ['Shop'], instances: 1 }] }) });
+  pc.said.closedFolders = [path.join(root, 'staged', 'models')];
+  const withModel = (o) => freeze('model', 'game', { stagedDir: path.join(root, 'staged'), ...o });
+  await assert.rejects(withModel({ on: null, askedFrom: 'den_pc' }), /the user closed that folder/);
+  await assert.rejects(withModel({ on: null }), /could not be read/);
+  assert.deepEqual([...left(pc.hubData), ...left(pc.appData)], []);
 });
 
 test("change, staged_dir and ref on a paired PC's own project, by the hub's settings", async (t) => {
@@ -218,7 +295,7 @@ test("change, staged_dir and ref on a paired PC's own project, by the hub's sett
   t.after(pc.close);
   put(r.kim, { 'src/Round.lua': 'return "kim here"\n', 'src/Other.lua': 'return "unfinished"\n' });
   const project = r.project(r.kim);
-  const run = await pc.sources.freeze({ id: 'r1', project, on: 'den_pc', change: ['src/Round.lua'] });
+  const run = await pc.sources.freeze({ id: 'r1', project, on: 'den_pc', askedFrom: 'win', change: ['src/Round.lua'] });
   assert.equal(read(path.join(run.repoDir, 'src/Round.lua')), 'return "kim here"\n');
   assert.equal(fs.existsSync(path.join(run.repoDir, 'src/Other.lua')), false);
   assert.equal(run.code.main.branch, 'trunk', "the hub's setting, not that app's");
@@ -233,7 +310,7 @@ test("change, staged_dir and ref on a paired PC's own project, by the hub's sett
   const allowed = pcs({ values: { 'transfer.insert.allowedFolders': [r.root] } });
   t.after(allowed.close);
   const end = allowed.agentCall({ staged_dir: staged });
-  const both = await allowed.sources.freeze({ id: 'r3', project, on: 'den_pc', stagedDir: staged });
+  const both = await allowed.sources.freeze({ id: 'r3', project, on: 'den_pc', askedFrom: 'win', stagedDir: staged });
   over();
   end();
   assert.equal(read(path.join(both.repoDir, 'src/Shop.lua')), 'return "shop"\n');
@@ -243,7 +320,7 @@ test("change, staged_dir and ref on a paired PC's own project, by the hub's sett
 
   commit(r.worktree, 'work');
   git(r.worktree, 'push', '--quiet', 'origin', 'work');
-  const ref = await pc.sources.freeze({ id: 'r4', project, on: 'den_pc', ref: 'work', linkedRefs: {} });
+  const ref = await pc.sources.freeze({ id: 'r4', project, on: 'den_pc', askedFrom: 'win', ref: 'work', linkedRefs: {} });
   assert.equal(read(path.join(ref.repoDir, 'src/Round.lua')), 'return "kim\'s"\n');
   assert.equal(ref.code.source, 'ref');
 });
@@ -412,4 +489,147 @@ test('repoOf: one repo, however each PC reaches it', () => {
   assert.deepEqual([...new Set(same.map(repoOf))], ['github.com/alex/hollow']);
   assert.notEqual(repoOf('https://github.com/alex/other'), repoOf(same[0]));
   assert.equal(repoOf('C:\\repos\\hollow.git'), 'c:/repos/hollow');
+});
+
+// ---------------------------------------------------------------- run_playtest itself
+
+/** A gateway whose project 'Game' is on a PC (null: the hub), called by an agent on another (null: the hub). */
+function gateway(t, { host = null, caller = null, values = {}, open = undefined } = {}) {
+  const root = runTmp();
+  const one = oneProject(root);
+  Object.assign(one.project, { host });
+  const pc = pcs();
+  t.after(pc.close);
+  const s = setup({ projects: one.projects, devices: pc.devices, values, dataDir: pc.hubData, ...(open ? { open } : {}) });
+  const copied = [];
+  const files = {
+    device: caller,
+    where: (given) => { const m = /^(\w{2,}):(.+)$/.exec(given); return { machine: (m ? m[1] : caller) === 'mia' ? null : m ? m[1] : caller, path: m ? m[2] : given }; },
+    stat: async ({ path: at }) => ({ path: at, kind: fs.existsSync(at) ? 'folder' : 'none', size: 0, modifiedAt: 0, inside: true }),
+    copy: async ({ path: at }) => { copied.push(at); const to = path.join(pc.hubData, 'from-machines', 'x'); fs.cpSync(at, to, { recursive: true }); return to; },
+  };
+  return { root, pc, copied, ...one, ...s, ask: async (args) => { const over = pc.agentCall(args); try { return await s.run({ project: 'Game', ...args }, { intent: 'Check the round flow', files }); } finally { over(); } } };
+}
+
+test('run_playtest: a project on a paired PC is tested as one of the hub is, for an agent on either', async (t) => {
+  for (const caller of ['den_pc', null]) {
+    const g = gateway(t, { host: 'den_pc', caller });
+    const { value } = await g.ask({});
+    assert.equal(value.ok, true, value.error);
+    assert.ok(value.units.passed > 0 && value.suites.passed > 0);
+    assert.deepEqual([value.code.machine, value.code_on, value.code_folder], ['den_pc', 'den_pc', path.dirname(g.project.projectPath)]);
+  }
+});
+
+test('run_playtest: a PC that goes away once its code is frozen changes nothing for the run', async (t) => {
+  const g = gateway(t, { host: 'den_pc', caller: 'den_pc' });
+  const call = g.pc.devices.call;
+  let after = 0;
+  g.pc.devices.call = async (m, method, params) => {
+    // All of it has come: the hub says so, and nobody is there.
+    if (method === 'code.drop') g.pc.devices.away = true;
+    if (g.pc.devices.away) after += 1;
+    return call(m, method, params);
+  };
+  const { value } = await g.ask({});
+  assert.equal(value.ok, true, value.error);
+  assert.ok(value.units.passed > 0 && value.suites.passed > 0);
+  assert.equal(after, 1, 'nothing more is asked of it');
+});
+
+test("run_playtest: a place file for a project on a paired PC is the one the call brought, else the one the project names there", async (t) => {
+  const opened = [];
+  const g = gateway(t, { host: 'den_pc', caller: 'den_pc', values: { global: { 'playtests.placesAgentsCantPlaytest': ['777'] } }, open: async (_a, _n, callCtx) => { opened.push(callCtx.runPlace && fs.readFileSync(callCtx.runPlace.file, 'utf8')); } });
+  const at = path.join(g.root, 'hollow.rbxl');
+  fs.writeFileSync(at, 'the place');
+  const note = placeFileNoteOf(g.project.projectPath);
+  const { value } = await g.ask({ place_file: at });
+  assert.equal(value.ok, true, value.error);
+  assert.deepEqual([opened, value.code.machine, value.code.local_place.file], [['the place'], 'den_pc', at]);
+  const its = path.join(g.root, 'core.rbxl');
+  fs.writeFileSync(its, "the project's own");
+  fs.writeFileSync(note, JSON.stringify({ file: its }));
+  const named = await g.ask({});
+  assert.deepEqual([named.value.ok, opened.at(-1), named.value.code.local_place.file], [true, "the project's own", its], named.value.error);
+  await g.ask({ place_file: at });
+  assert.equal(opened.at(-1), 'the place', 'the one the call gives counts');
+  // The list of places agents can't playtest goes by the file's name there.
+  fs.writeFileSync(path.join(g.root, '777.rbxl'), 'x');
+  fs.writeFileSync(note, JSON.stringify({ file: path.join(g.root, '777.rbxl') }));
+  const before = opened.length;
+  const listed = await g.ask({});
+  assert.match(listed.value.error, /Place 777 is on the Places agents can't playtest list/);
+  fs.writeFileSync(note, '{');
+  assert.match((await g.ask({})).value.error, /is not valid JSON/);
+  assert.equal(opened.length, before, 'nothing opened');
+});
+
+test('run_playtest: a hub that restarts before it has the code of a source_dir there says so, and tests nothing else', async (t) => {
+  for (const [args, said] of [[{ source_dir: true }, /^nothing was tested: the gateway restarted before it had the code of '.*clone' from 'den_pc'.*Run it again/], [{}, null]]) {
+    const g = gateway(t, { host: 'den_pc', caller: 'den_pc' });
+    const clone = path.join(g.root, 'clone');
+    fs.mkdirSync(clone);
+    // Its app is still at it when the hub stops.
+    const call = g.pc.devices.call;
+    let asked = false;
+    g.pc.devices.call = async (m, method, params) => { if (method !== 'code.state') return call(m, method, params); asked = true; await new Promise((r) => { setTimeout(r, 20); }); return { version: 1, doing: 'freezing', began: true }; };
+    void g.ask({ async: true, ...(args.source_dir ? { source_dir: clone } : {}) });
+    await until('its app is asked', () => asked);
+    const runs = path.join(g.pc.hubData, PLAYTESTS_SCRIPTED_RUNS_FILE);
+    await until('the run is on the disk', () => fs.existsSync(runs) && Object.keys(JSON.parse(fs.readFileSync(runs, 'utf8')).waiting).length === 1);
+    const [run] = g.feature.runs.list();
+    g.feature.updateHeld();
+    g.feature.drain();
+    await g.feature.stop();
+
+    g.pc.devices.call = call;
+    const opened = [];
+    const next = setup({ projects: g.projects, devices: g.pc.devices, dataDir: g.pc.hubData, ids: 'next', open: async () => { opened.push(1); } });
+    await next.feature.start();
+    await until('it ended', () => next.feature.runs.list().find((r) => r.id === run.id)?.state !== 'running');
+    const answer = next.feature.runs.answer(run.id);
+    if (said) {
+      assert.deepEqual([next.feature.runs.list()[0].state, opened.length], ['untested', 0]);
+      assert.match(JSON.stringify(answer.error ?? answer.games?.[0]?.error).replaceAll('\\\\', '\\').slice(1), said);
+    } else {
+      assert.equal(next.feature.runs.list()[0].state, 'passed', JSON.stringify(answer).slice(0, 400));
+      assert.equal(answer.code.machine, 'den_pc', 'the project there, as it is now');
+      assert.match(JSON.stringify(answer.code.changed_since_call), /restart/);
+    }
+    await next.feature.stop();
+  }
+});
+
+test('run_playtest: what the gateway notes about a folder is not a caller\'s to say', async (t) => {
+  const g = gateway(t);
+  const { value } = await g.ask({ code_on: 'den_pc', in_repo: { file: 'default.project.json', origin: '' }, staged_inside: true });
+  assert.equal(value.ok, true, value.error);
+  assert.deepEqual([value.code_on, value.code.machine, g.pc.calls.length], [undefined, undefined, 0], "the hub's own folder, as ever");
+});
+
+test("run_playtest: a project of the hub's with a folder on the caller's PC: source_dir is read there, staged_dir comes over", async (t) => {
+  const g = gateway(t, { caller: 'den_pc' });
+  const home = path.dirname(g.project.projectPath);
+  const [origin, clone, staged] = ['origin.git', 'clone', 'staged'].map((n) => path.join(g.root, n));
+  git(g.root, 'init', '--quiet', '--bare', '-b', 'main', origin);
+  git(home, 'init', '--quiet', '-b', 'main');
+  git(home, 'remote', 'add', 'origin', origin);
+  git(home, 'add', path.basename(g.project.projectPath), 'src');
+  git(home, 'commit', '--quiet', '-m', 'first');
+  git(home, 'push', '--quiet', 'origin', 'main');
+  git(g.root, 'clone', '--quiet', origin, clone);
+  put(clone, { 'src/New.lua': 'return 1\n' });
+  const source = await g.ask({ source_dir: clone });
+  assert.equal(source.value.ok, true, source.value.error);
+  assert.deepEqual([source.value.code.source, source.value.code.machine], ['source_dir', 'den_pc']);
+  assert.deepEqual([source.value.code_on, source.value.code_folder], ['den_pc', clone]);
+  const plain = await g.ask({});
+  assert.ok(plain.value.code_on && plain.value.code_on !== 'den_pc', 'a name that is only the hub\'s: the answer says the hub\'s folder was tested');
+  assert.equal(plain.value.code_folder, home);
+
+  put(staged, { 'staged.json': JSON.stringify({ code: 'code' }), [`code/${path.relative(home, g.repo.server).replaceAll('\\', '/')}/Units/Extra.lua`]: 'return {}\n' });
+  const over = await g.ask({ staged_dir: staged });
+  assert.equal(over.value.ok, true, over.value.error);
+  assert.deepEqual(g.copied, [staged]);
+  assert.deepEqual([over.value.code.machine, over.value.code.staged.folder], [undefined, staged], 'as its caller wrote it');
 });

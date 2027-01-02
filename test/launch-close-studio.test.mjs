@@ -16,7 +16,7 @@ async function setup(o = {}) {
   if (o.launches) fs.writeFileSync(path.join(w.dataDir, 'launches.json'), JSON.stringify({ version: 1, records: o.launches(w.clock.now()) }));
   w.router.mode = o.mode ?? 'full'; // these tests are about what the gateway does in full mode; observe mode: test/testcopies-sweep.test.mjs
   const holders = new Map();
-  const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, sleep: w.clock.sleep, findUniverse: async (id) => id, playtestHolder: (id) => holders.get(id) ?? null, ...(o.stillOpen ? { stillOpen: o.stillOpen } : {}) } });
+  const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, sleep: w.clock.sleep, findUniverse: async (id) => id, playtestHolder: (id) => holders.get(id) ?? null, ...(o.stillOpen ? { stillOpen: o.stillOpen } : {}), ...(o.processOf ? { processOf: o.processOf } : {}) } });
   const tool = (name) => launch.tools.find((t) => t.name === name);
   const close = async (args) => (await tool('close_studio').handler(args)).structuredContent;
   const open = async (args) => (await tool('open_place').handler(args)).structuredContent;
@@ -65,6 +65,18 @@ test('a window the gateway opened: nothing edited since its baseline closes; an 
   assert.equal(ok.opened_by_gateway, true);
   assert.equal(ok.unsaved_work, 'none');
   assert.equal(s.launch.launcher.openedAs(opened.target_studio_id).outcome, 'closed');
+});
+
+test('the step the gateway\'s own look after a save leaves is no edit: saved at "Assistant 6", closed at "Assistant 7" (2027-01-01)', async () => {
+  const s = await setup();
+  const id = (await s.open({ machine: 'win', place_id: 5 })).target_studio_id;
+  await s.launch.baselines.pending(id);
+  const w = s.studios.get(id);
+  w.undo = 'Assistant 6';
+  const look = s.studios.editState.bind(s.studios);
+  s.studios.editState = async (fullId) => { const read = await look(fullId); w.undo = 'Assistant 7'; return read; };
+  await savePlace(s, id);
+  assert.equal((await s.close({ target_studio_id: id })).closed, true);
 });
 
 /** An agent's save_place, as the router tells the launch feature of it. */
@@ -118,6 +130,27 @@ test('never during a playtest: Play mode or a held turn', async () => {
   const held = await s.close({ target_studio_id: a.target_studio_id });
   assert.equal(held.reason, 'playtest_running');
   assert.match(held.error, /An agent \(agent 7\) holds a playtest turn/);
+});
+
+test('a window that still answers is never called closed, whatever process it runs in now', async () => {
+  let pid = 0;
+  const s = await setup({ processOf: async () => (pid ? { pid } : { problem: 'unknown' }) });
+  const a = await s.open({ machine: 'win', place_id: 5 });
+  const { processes } = s.hosts.get('win');
+  processes.clear();
+  const other = s.hosts.get('win').addProcess({ placeId: 9 }, 100);
+  const own = s.hosts.get('win').addProcess({}, 100);
+
+  const r = await s.close({ target_studio_id: a.target_studio_id });
+  assert.equal(r.status, 'failed', JSON.stringify(r));
+  assert.equal((await s.open({ machine: 'win', place_id: 5 })).target_studio_id, a.target_studio_id, 'still its own open window');
+
+  pid = other; // a process that shows another place is never ended for it
+  assert.equal((await s.close({ target_studio_id: a.target_studio_id })).status, 'failed');
+  pid = own;
+  const done = await s.close({ target_studio_id: a.target_studio_id });
+  assert.equal(done.closed, true, JSON.stringify(done));
+  assert.deepEqual(s.hosts.get('win').stops.map((x) => x.pid), [own]);
 });
 
 test('two processes are never guessed between, and a file that only looks like a test copy is the user\'s own; a real copy\'s processes all close', async () => {

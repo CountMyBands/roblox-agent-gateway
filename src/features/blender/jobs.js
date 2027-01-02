@@ -19,6 +19,7 @@ import { sleep as realSleep } from '../../core/sleep.js';
 import { refusalFault } from '../../core/fault.js';
 import { safeRelative } from '../../devices/blenderHost.js';
 import { SAVE_SCENE } from '../../devices/blenderSession.js';
+import { isInside } from '../transfer/insert.js';
 import { inTheWay, pickBlenderMachines } from './pick.js';
 import { APP_UPDATE_WAIT_MAX_MS } from '../../constants/app.js';
 import { DEVICES_LINK_CHUNK_BYTES } from '../../constants/devices.js';
@@ -60,7 +61,7 @@ const RESTARTED = 'the gateway restarted while it ran: run it again';
  *
  * @typedef {{files: import('./files.js').SentFile[], script: string, blend: string|null, args: string[], timeoutSeconds: number}} Work
  * @typedef {{ok: boolean, result: *, printed: string, error: string|null, renderedOn: string[]}} StepAnswer
- * @typedef {{n: number, answer: StepAnswer|null, files: JobFile[], broke: boolean, told: boolean, going: Promise<void>}} Step  told: its agent has its answer; files: those it made or changed; broke: it never ran to its end (the link, the machine), so its error is not its agent's
+ * @typedef {{n: number, answer: StepAnswer|null, files: JobFile[], broke: boolean, told: boolean, going: Promise<void>, sends: import('./files.js').SentFile[]}} Step  sends: the hub's files it takes along; told: its agent has its answer; files: those it made or changed; broke: it never ran to its end (the link, the machine), so its error is not its agent's
  * @typedef {{job: Job, work: Work, cancelled: boolean, closing: string|null, usedAt: number, step: Step|null, steps: number, leaving: {why: string, update: boolean, save: Step}|null, unsaved: {why: string, at: number}|null, awaySince: number|null, fetched: Map<string, string>, ended: Promise<void>, finish: () => void}} Live
  *   closing: a kept one is to be closed, and why ('' for its agent's own wish); usedAt: its last call; step: its agent's newest,
  *   steps: how many it got; leaving: its scene is being saved, then it closes; unsaved: why that failed last, for an update; awaySince: since when its machine is not connected;
@@ -287,7 +288,7 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
   function nextStep(l, o) {
     l.steps += 1;
     /** @type {Step} */
-    const step = { n: l.steps, answer: null, files: [], broke: false, told: false, going: Promise.resolve() };
+    const step = { n: l.steps, answer: null, files: [], broke: false, told: false, going: Promise.resolve(), sends: o.files };
     step.going = carryStep(l, step, o);
     return step;
   }
@@ -336,7 +337,7 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
       return;
     }
     const file = path.join(folderOf(job.id), BLENDER_OUT_FOLDER, BLENDER_CLOSED_SCENE);
-    l.closing = `${why}; ${saved ? fill(BLENDER_SCENE_SAVED_TEXT, { file }) + (job.via ? '' : BLENDER_SCENE_REOPEN_TEXT) : fill(BLENDER_SCENE_LOST_TEXT, { why: failed })}`;
+    l.closing = `${why}; ${saved ? fill(BLENDER_SCENE_SAVED_TEXT, { file }) + BLENDER_SCENE_REOPEN_TEXT : fill(BLENDER_SCENE_LOST_TEXT, { why: failed })}`;
     if (update) activity.event({ type: 'blender', machine, message: `Closed ${nameOf(job)} for an update: ${job.purpose ?? job.id}` });
   }
 
@@ -502,6 +503,8 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
     look, findOn, versionsOn, saidOn, lastSaidOn, ask, isHub, passing, pick, busy, get, prune, folderOf, logFileOf,
     /** The Blenders open on a machine that no job started. @param {string} machine @returns {OpenThere[]} */
     othersOn: (machine) => { const o = others.get(machine); return o && o.link === linkOf(machine) ? o.open : []; },
+    /** Whether a job or step still sends files from this folder of the hub. @param {string} folder */
+    readsFrom: (folder) => [...live.values()].some((l) => [...(['waiting', 'sending'].includes(l.job.state) ? l.work.files : []), ...(l.step && !l.step.answer ? l.step.sends : [])].some((f) => f.file !== undefined && isInside(folder, f.file))),
     /** Gives a kept-open Blender its next step. @param {Live} l @param {{code: string, picture: string|null, files: import('./files.js').SentFile[]}} o picture: the name its picture gets @returns {Step} */
     step(l, o) {
       l.usedAt = now();

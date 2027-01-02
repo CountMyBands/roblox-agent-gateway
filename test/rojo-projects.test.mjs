@@ -112,6 +112,29 @@ test("projects.find and list say which machine a project's files are on and the 
   } finally { await w.feature.stop?.(); }
 });
 
+test("a project's name or path means the one on the caller's PC, however it is spelled, and never quietly another PC's", async () => {
+  const dataDir = (await createRojoWorld()).dataDir;
+  const at = (...to) => path.join(dataDir, 'repos', ...to, 'default.project.json');
+  const shared = at('Hollow-Game');
+  const rows = [
+    // The hub's answers to 'Hollow Game' by its folder alone; the other PC's by its very name, and it has another at the same path.
+    { id: 'hubs', name: 'Arena', projectPath: shared }, { id: 'theirs', name: 'Hollow Game', projectPath: at('elsewhere'), host: 'agent' },
+    { id: 'theirs-too', name: 'Jungle Base', projectPath: shared, host: 'agent' }, { id: 'hub-only', name: 'Sim', projectPath: at('sim') },
+  ];
+  for (const { projectPath, name, host } of rows) if (!host) { fs.mkdirSync(path.dirname(projectPath), { recursive: true }); fs.writeFileSync(projectPath, JSON.stringify({ name, tree: {} })); }
+  fs.writeFileSync(path.join(dataDir, 'rojo-projects.json'), JSON.stringify({ projects: rows.map((r, i) => ({ ...r, port: ROJO_PORTS_FIRST + i })) }));
+  const w = await createRojoWorld({ machines: [{ id: 'win' }, { id: 'agent', remote: true }], dataDir });
+  await w.feature.start?.();
+  try {
+    const idOf = (query, near) => { const found = w.feature.projects.find(query, near); return found.project?.id ?? found.error; };
+    assert.deepEqual([idOf('Hollow Game', null), idOf('Hollow Game', 'agent')], ['hubs', 'theirs']);
+    assert.deepEqual([idOf(shared, null), idOf(shared, 'agent')], ['hubs', 'theirs-too']);
+    assert.deepEqual([idOf('theirs', null), idOf('hubs', 'agent')], ['theirs', 'hubs'], 'an id is always that one');
+    assert.deepEqual([idOf('Sim', 'agent'), idOf('Jungle Base', null)], ['hub-only', 'theirs-too'], 'a name only one PC has');
+    assert.match(idOf(at('sim'), 'agent'), /No Rojo project matches .* on 'agent', the PC this agent runs on/, "the hub's path is not its own");
+  } finally { await w.feature.stop?.(); }
+});
+
 // ------------------------------------------------------------ the plugin API
 
 /** The machine secret requests carry (a test issues one per world). */

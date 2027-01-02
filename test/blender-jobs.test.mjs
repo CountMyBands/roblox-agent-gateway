@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createFilesHost } from '../src/devices/filesHost.js';
 import { safeRelative } from '../src/devices/blenderHost.js';
 import { createJobs } from '../src/features/blender/jobs.js';
 import { APP_UPDATE_WAIT_MAX_MS } from '../src/constants/app.js';
@@ -61,7 +62,7 @@ test('where a job may run: only where Can open Blender is on, never in Off mode,
   } finally { await x.close(); }
 });
 
-test('an agent on a paired device uses its own machine only, and never names files on the hub', async () => {
+test('an agent on a paired device uses its own machine only, and has to have an app that can send its files', async () => {
   laptop.does(exports);
   x.gw.store.set({ by: 'test', ...allow('win') });
   const own = await x.call('run_blender', { script: 'x' }, 'laptop');
@@ -71,7 +72,7 @@ test('an agent on a paired device uses its own machine only, and never names fil
   assert.match(other.error, /Can run Blender on other machines|own machine/);
   const secret = path.join(tmpDir(), 'secret.txt');
   fs.writeFileSync(secret, 'x');
-  assert.match((await x.call('run_blender', { script: 'x', files: [secret] }, 'laptop')).error, /only agents on the hub/);
+  assert.match((await x.call('run_blender', { script: 'x', files: [secret] }, 'laptop')).error, /app there is too old to read it/);
   // Nor another agent's job.
   const hubs = await x.call('run_blender', { script: 'x', machine: 'win' });
   assert.equal(hubs.machine, 'win', hubs.text);
@@ -81,6 +82,46 @@ test('an agent on a paired device uses its own machine only, and never names fil
   assert.equal((await x.call('run_blender', { script: 'x', machine: 'win' }, 'laptop')).machine, 'win');
   x.gw.store.set({ by: 'test', ...others, value: false });
   x.gw.store.set({ by: 'test', ...allow('win', false) });
+});
+
+test('an agent on a paired PC sends its own files and gets the results there; while the job waits for room its files stay', async () => {
+  const appData = tmpDir();
+  const filesHost = createFilesHost({ dataDir: appData });
+  const art = tmpDir();
+  const script = path.join(art, 'job.py');
+  fs.writeFileSync(script, 'print("mine")');
+  fs.mkdirSync(path.join(art, 'tex'));
+  fs.writeFileSync(path.join(art, 'tex', 'a.png'), crypto.randomBytes(CHUNK + 3));
+  /** @type {*[]} */ const cwd = [];
+  /** @type {*} */ let held = null;
+  const blender = fakeBlender({ do: (p) => { if (held === true) { held = p; return; } cwd.push(fs.readdirSync(p.cwd, { recursive: true }).map((f) => String(f).split(path.sep).join('/')).sort()); fs.writeFileSync(path.join(p.out, 'cube.fbx'), 'a cube'); p.say('done\n'); p.end(0); } });
+  const x = await withLaptop({ blender, filesHost, values: [allow('laptop'), mode('laptop', 'both'), slots('laptop', 2)] });
+  const copies = () => { const d = path.join(x.dataDir, 'from-machines', 'laptop'); return fs.existsSync(d) ? fs.readdirSync(d) : []; };
+  try {
+    await waitFor(() => x.gw.devices.offers('laptop', 'files.stat').ok, 5000, 'its files');
+    const r = await x.call('run_blender', { script_file: script, files: [path.join(art, 'tex')] }, 'laptop');
+    assert.equal(r.ok, true, r.text);
+    assert.ok(['job.py', 'tex', 'tex/a.png'].every((f) => cwd[0].includes(f)), cwd[0].join());
+    const there = path.join(fs.realpathSync.native(appData), 'results', 'blender', r.job);
+    assert.deepEqual([r.files_on, r.folder, r.files[0].path, r.log_file], ['laptop', path.join(there, 'out'), path.join(there, 'out', 'cube.fbx'), path.join(there, 'log.txt')]);
+    assert.equal(fs.readFileSync(r.files[0].path, 'utf8'), 'a cube');
+    assert.deepEqual(copies(), []);
+    // No room: the call ends, the job still has to send its files.
+    held = true;
+    await x.call('run_blender', { script: 'x', wait_seconds: 0 });
+    await waitFor(() => held !== true, 5000, 'the job before it');
+    const waits = await x.call('run_blender', { script_file: script, wait_seconds: 0 }, 'laptop');
+    assert.equal(waits.state, 'waiting', waits.text);
+    assert.equal(copies().length, 1);
+    x.gw.features.files.sweep();
+    assert.equal(copies().length, 1, 'still needed');
+    const { end } = held;
+    held = null;
+    end(0);
+    assert.equal((await x.call('blender_result', { job: waits.job, wait_seconds: 20 }, 'laptop')).state, 'done');
+    x.gw.features.files.sweep();
+    assert.deepEqual(copies(), []);
+  } finally { await x.close(); filesHost.close(); }
 });
 
 test('a job takes blender.slots test slots: the next one waits for room, Devices counts and lists it, and Stop ends it', async () => {

@@ -6,7 +6,6 @@ import './temp.mjs';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createGateway } from '../src/core/gateway.js';
 import { startDevice } from '../src/devices/index.js';
@@ -14,7 +13,7 @@ import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import { TOOLS_PLAIN_NAMES } from '../src/constants/tools.js';
-import { MOCK, mockMachine, testDeps, textOf, tmpDir, waitFor } from './helpers.mjs';
+import { MOCK, mcpClient, mockMachine, testDeps, textOf, tmpDir, waitFor } from './helpers.mjs';
 
 const CODE = '424242';
 const HUB_STUDIO = 'win:alpha';
@@ -39,7 +38,7 @@ const SAME = [
 
 /** @param {string} url */
 async function agentAt(url) {
-  const client = new Client({ name: 'claude-code', version: '1.0.0' });
+  const client = mcpClient({ name: 'claude-code', version: '1.0.0' });
   await client.connect(new StreamableHTTPClientTransport(new URL(url)));
   return client;
 }
@@ -61,6 +60,9 @@ before(async () => {
   assert.equal(issued.status, 201);
   await app.client.pair({ hubUrl: gw.devices.base, code: CODE });
   await waitFor(() => gw.backends.get('imac')?.state === 'connected', 20000, 'the paired PC');
+  // With its switches on: what an agent on a PC without them is refused is test/device-switches.test.mjs's.
+  const on = await fetch(`${gw.url.replace(/\/mcp$/, '')}/api/settings`, { method: 'POST', headers: { [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken(), 'content-type': 'application/json' }, body: JSON.stringify({ rule: 'devices.canChangeSettings', scope: 'machine', target: 'imac', value: true }) });
+  assert.equal(on.status, 200);
   agents = { hub: await agentAt(gw.url), paired: await agentAt(app.agentMcp.url) };
 });
 

@@ -7,6 +7,8 @@
 import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { createFeature as createLaunch } from '../src/features/launch/index.js';
 import { createStudioAccess } from '../src/features/launch/studios.js';
@@ -24,7 +26,7 @@ async function setup(o = {}) {
   /** A launch feature on this world: the first, and the one a restarted gateway makes on the same files. */
   const make = () => createLaunch({
     ...w, now: w.clock.now,
-    deps: { placeHost: w.placeHost, studios: w.studios, signIn: signIn.watch, sleep: w.clock.sleep, findUniverse: async (id) => id * 10, ...o.deps?.(w) },
+    deps: { placeHost: w.placeHost, studios: w.studios, signIn: signIn.watch, sleep: w.clock.sleep, findUniverse: async (id) => id * 10, ...(typeof o.deps === 'function' ? o.deps(w) : o.deps) },
   });
   const launch = make();
   const open = async (args) => (await launch.tools.find((t) => t.name === 'open_place').handler(args)).structuredContent;
@@ -90,24 +92,89 @@ test("studio.launch.placesAgentsCantOpen: agents' open_place refuses a listed pl
   assert.equal((await s.open({ machine: 'agent', place_id: 7 })).status, 'connected');
 });
 
-test("machines.mode: agents' open_place opens nothing on a machine in Playtest or Off mode; Developer and Both open; the user's clicks and test copies are never held (the user 2026-12-19)", async () => {
-  const s = await setup({ values: { machines: { agent: { 'machines.mode': 'playtest' } } } });
-  const held = await s.open({ machine: 'agent', place_id: 7 });
-  assert.equal(held.status, 'refused');
-  assert.match(held.message, /^.+ is in Playtest mode, so agents' open_place does not open Studio there\. Open it on .+ instead\./);
-  assert.doesNotMatch(held.message, /\{|\}/, 'every placeholder filled');
-  assert.equal(s.decisions().at(-1).rule, 'machines.mode');
-  assert.equal(s.hosts.get('agent').launches.length, 0, 'nothing launched');
-  // The user's own click and a test copy still open there.
-  assert.equal((await s.launch.launcher.open({ machine: 'agent', place_id: 7 }, { byUser: true, userClick: true })).status, 'connected');
-  assert.equal((await s.launch.launcher.open({ machine: 'agent', place_id: 8 }, { testCopy: true })).status, 'connected');
-  // Off holds agents too; Developer and Both open, read on each call.
-  s.rules.useValues({ machines: { agent: { 'machines.mode': 'off' } } });
-  assert.match((await s.open({ machine: 'agent', place_id: 9 })).message, /is in Off mode/);
-  for (const mode of ['developer', 'both']) {
-    s.rules.useValues({ machines: { agent: { 'machines.mode': mode } } });
-    assert.equal((await s.open({ machine: 'agent', place_id: mode === 'both' ? 10 : 11 })).status, 'connected', mode);
+/** Three machines: the hub someone works on, closed to agents' places, and two others. now: what is known of each (machineNow). */
+async function fleet(now = {}, o = {}) {
+  const known = { connected: true, person: false, freeBytes: 32 * 1024 ** 3, taken: 0 };
+  const s = await setup({
+    machines: [{ id: 'win' }, { id: 'agent', os: 'mac', remote: true }, { id: 'igloo', remote: true }],
+    values: { machines: { win: { 'machines.mode': 'developer', 'studio.launch.agentsMayOpen': false }, agent: { 'machines.mode': 'playtest' }, igloo: { 'machines.mode': 'developer' } } },
+    deps: { machineNow: (id) => ({ ...known, ...(id === 'win' ? { person: true } : {}), ...now[id] }) }, ...o,
+  });
+  return { ...s, opened: () => ['win', 'agent', 'igloo'].filter((id) => s.hosts.get(id).launches.length) };
+}
+
+test('open_place without a machine opens where nobody works, hands back a place that is already open, and never turns to a PC in use (the user 2027-01-01)', async () => {
+  const s = await fleet();
+  const r = await s.open({ place_id: 7 });
+  assert.deepEqual([r.status, r.machine], ['connected', 'agent'], r.message);
+  const again = await s.open({ place_id: 7 });
+  assert.equal(again.target_studio_id, r.target_studio_id, 'the same window, not a second one');
+  assert.deepEqual(s.opened(), ['agent']);
+  // Someone sits down there: the next place goes to the other one.
+  const two = await fleet({ agent: { person: true } });
+  assert.equal((await two.open({ place_id: 7 })).machine, 'igloo');
+  // Nobody is free: it says so and opens nothing, above all not on the hub.
+  const none = await fleet({ agent: { taken: 9 }, igloo: { person: true } });
+  const busy = await none.open({ place_id: 7, wait_seconds: 20 });
+  assert.deepEqual([busy.ok, busy.status], [false, 'busy']);
+  assert.match(busy.message, /'agent': 9 of 3 in use; 'igloo': someone is using it/);
+  assert.deepEqual(none.opened(), []);
+});
+
+test('open_place waits for a machine to get free, and two calls at once do not take the same last room', async () => {
+  const igloo = { person: true };
+  const s = await fleet({ agent: { connected: false }, igloo });
+  const waiting = s.open({ place_id: 7 });
+  setImmediate(() => { igloo.person = false; });
+  assert.equal((await waiting).machine, 'igloo');
+  const tight = await fleet({ agent: { freeBytes: 8 * 1024 ** 3 }, igloo: { freeBytes: 8 * 1024 ** 3 } });
+  const both = await Promise.all([tight.open({ place_id: 7 }), tight.open({ place_id: 8 })]);
+  assert.deepEqual(both.map((r) => r.machine).sort(), ['agent', 'igloo']);
+});
+
+test('a PC that is off for agents, or that someone uses, opens a place only with the user\'s own words; the user\'s clicks and test copies are never held', async () => {
+  const s = await fleet({ igloo: { person: true } });
+  for (const machine of ['win', 'igloo']) {
+    const held = await s.open({ machine, place_id: 7 });
+    assert.equal(held.status, 'refused');
+    assert.match(held.message, /Leave out machine/);
+    assert.doesNotMatch(held.message, /\{|\}/, 'every placeholder filled');
   }
+  assert.deepEqual(s.opened(), []);
+  assert.equal((await s.open({ machine: 'win', place_id: 7, user_asked: 'open it on my PC' })).status, 'connected');
+  assert.ok(s.activity.list().some((e) => /because the user asked, the agent says: "open it on my PC"/.test(e.message)), 'Activity has the words');
+  assert.equal((await s.open({ machine: 'win', place_id: 7 })).status, 'connected', 'open already: nothing new opens');
+  assert.equal((await s.launch.launcher.open({ machine: 'win', place_id: 8 }, { byUser: true, userClick: true })).status, 'connected');
+  assert.equal((await s.launch.launcher.open({ machine: 'win', place_id: 9 }, { testCopy: true })).status, 'connected');
+  s.rules.useValues({ machines: { win: { 'machines.mode': 'off' } } });
+  assert.match((await s.open({ machine: 'win', place_id: 10, user_asked: 'open it on my PC' })).message, /is in Off mode/);
+});
+
+test('a place closed to agents on one machine is not opened on another by itself', async () => {
+  const s = await fleet();
+  s.rules.useValues({ machines: { win: { 'studio.launch.agentsMayOpen': false, 'studio.launch.placesAgentsCantOpen': ['7'] } } });
+  assert.match((await s.open({ place_id: 7 })).message, /Places agents can't open list/);
+  assert.deepEqual(s.opened(), []);
+});
+
+test('a file on the hub is sent to the machine that was picked, once per version, and the answer says it is a copy', async () => {
+  const s = await fleet();
+  const file = path.join(s.dataDir, 'My Bench (r4).rbxl');
+  fs.writeFileSync(file, 'one');
+  const r = await s.open({ file });
+  assert.deepEqual([r.status, r.machine], ['connected', 'agent'], r.message);
+  assert.match(r.note, /copy of .*My Bench \(r4\)\.rbxl on 'agent'\. Saving there does not change your file/);
+  const sent = s.hosts.get('agent').launches[0].spec.file;
+  assert.match(sent, /rag-open-my-bench-r4-[0-9a-f]{12}\.rbxl$/);
+  assert.equal(String(s.hosts.get('agent').files.get(sent)), 'one');
+  assert.equal((await s.open({ file: file.replace(/\\/g, '/') })).target_studio_id, r.target_studio_id);
+  assert.match((await s.open({ file: path.join(s.dataDir, 'gone.rbxl') })).message, /There is no file at/);
+  assert.equal(s.hosts.get('agent').launches.length, 1);
+});
+
+test('a one-PC install opens places on that PC, whoever is at it', async () => {
+  const s = await setup({ machines: [{ id: 'win' }], deps: { machineNow: () => ({ connected: true, person: true, overloaded: true, freeBytes: 1, taken: 3 }) } });
+  assert.deepEqual([(await s.open({ place_id: 7 })).machine, (await s.open({ machine: 'win', place_id: 8 })).status], ['win', 'connected']);
 });
 
 test('launches are persisted: a restarted launcher still knows the windows it opened and keeps the gap', async () => {

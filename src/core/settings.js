@@ -121,7 +121,7 @@ export function createSettings({ rules, store, activity, machines, onRulesChange
 
   /** The rule, or a not-found error that points at settings_list. @param {*} id @returns {RuleDef} */
   function defOf(id) {
-    if (typeof id !== 'string' || !id) throw statusError('Name the setting (rule id, e.g. from settings_list).', BAD_REQUEST);
+    if (typeof id !== 'string' || !id) throw statusError('Name the setting in rule, e.g. {"rule": "playtests.order"}. settings_list has every id.', BAD_REQUEST);
     try { return rules.def(id); } catch { throw statusError(`No setting '${id}'. settings_list names them all.`, NOT_FOUND); }
   }
 

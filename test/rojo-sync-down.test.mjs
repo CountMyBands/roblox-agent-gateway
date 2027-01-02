@@ -14,8 +14,11 @@ import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';
+import { createFeature as createStudios } from '../src/features/studios/index.js';
 import { ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_SECRET_HEADER, ROJO_SYNC_DOWN_ALERT_MS, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_PLAY_CHECK_MS, ROJO_SYNC_REATTACH_TRIES } from '../src/constants/rojo.js';
+import { waitFor } from './helpers.mjs';
 
 const HARBOR_PLACE = 100000000000001;
 const JB_PLACE = 100000000000002;
@@ -146,6 +149,48 @@ test('codeWarning: null when a window of the place syncs the project; why not ot
   assert.equal(await w.feature.sync.codeWarning(w.jb.id, []), "No Studio on the hub has Jungle Base's place open, so this copy is the place as it was last saved, which may be old code.");
   assert.equal(await w.feature.sync.codeWarning(w.lab.id, []), null);
   assert.equal(await w.feature.sync.codeWarning('no-such-project', []), null);
+});
+
+test('a connect keeps its lease for as long as it runs, whatever the plugin reports meanwhile; one that fails lets it go', async (t) => {
+  const w = await world(t);
+  const target = { fullId: 'win:jb', machine: 'win' };
+  const port = w.feature.manager.port();
+  const secret = await w.feature.pluginSecrets.issue('win');
+  /** @param {string|null} connected @param {string} status */
+  const says = async (connected, status) => {
+    const { body } = await postPlugin(port, 'report', { session: 's-jb', machine: 'win', placeId: JB_PLACE, place: 'Jungle Base', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, connected, status }, secret);
+    await settle();
+    return body.action;
+  };
+  const holder = () => w.feature.leases.holderOf(w.jb.id)?.studioId ?? null;
+  /** @param {string} [error] */
+  const slowConnect = async (error) => {
+    await w.feature.sync.disconnect({ target, timeoutSeconds: 5 });
+    assert.equal(holder(), null);
+    /** @type {() => void} */
+    let finish = () => {};
+    w.win.hold = new Promise((r) => { finish = () => r(undefined); });
+    w.win.connectError = error;
+    const project = w.feature.servers.find(w.jb.id).project;
+    const done = w.feature.sync.connect({ target, project, timeoutSeconds: 280 });
+    await settle();
+    assert.equal(await says(w.jb.id, 'Connecting'), 'keep');
+    w.clock.advance((ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS + 1) * 1000);
+    assert.equal(await says(w.jb.id, 'Connecting'), 'keep');
+    assert.equal(holder(), 'win:jb', 'its first sync is still running past the grace');
+    assert.equal(await says(null, 'NotConnected'), 'keep');
+    assert.equal(holder(), 'win:jb', "the panel's Settings page is open: the plugin names no project, the transfer still runs");
+    finish();
+    return done;
+  };
+  const before = w.connects();
+  assert.equal((await slowConnect()).error, undefined);
+  assert.equal(await says(w.jb.id, 'Connected'), 'keep');
+  assert.equal(holder(), 'win:jb');
+  assert.equal(w.connects(), before + 1, 'nothing reconnected it meanwhile');
+
+  assert.match((await slowConnect('Target is not reachable')).error ?? '', /not reachable/);
+  assert.equal(holder(), null, 'the connect failed: its lease goes');
 });
 
 test('a connect that never reached Connected is not a drop: the lease goes and nothing reconnects it (QA 2026-12-06)', async (t) => {
@@ -440,4 +485,59 @@ test('after a restart, a sync restored onto the wrong window re-attaches to its 
   assert.equal(rep.body.studioId, 'win:jb');
   assert.equal(rep.body.action, 'keep', `the running sync is kept, not cut: ${rep.body.why ?? ''}`);
   assert.equal(w.feature.leases.holderOf(jb.id)?.studioId, 'win:jb', 'the binding is back on its own window');
+});
+
+// 2027-01-02 03:43Z: a person pressed Connect in a Studio reopened seconds before. Its window was listed, but it was still
+// loading its place and the read of it unanswered: the Connect was refused, and the project stayed without a sync.
+test('Connect in a window that is still loading its place waits for that window to say which it has, then syncs there; it never goes to another one', async (t) => {
+  const report = (placeId) => ({ content: [{ type: 'text', text: JSON.stringify({ placeId, universeId: 1, creatorId: 1, creatorType: 'User', name: 'Jungle Base', isEdit: true }) }], isError: false });
+  /** Two Studios still loading on one machine, each listed with no name; answer() and giveUp() end the calls one of them has open. */
+  const setup = async (tt) => {
+    const w = await createRojoWorld({ managerPort: 0 });
+    const open = { jb: [], other: [] };
+    const win = w.router.backends.get('win');
+    win.tools.push({ name: 'list_roblox_studios', inputSchema: { type: 'object', properties: {} } });
+    win.call = async (tool, args) => {
+      if (tool === 'list_roblox_studios') return { content: [{ type: 'text', text: JSON.stringify({ studios: [{ id: 'jb' }, { id: 'other' }] }) }], isError: false };
+      return new Promise((resolve, reject) => { open[args.studio_id].push({ resolve, reject }); });
+    };
+    const real = createStudios({ rules: w.rules, activity: w.activity, router: w.router, machines: w.router.backends, deps: {} });
+    for (const name of ['snapshot', 'refreshMachine', 'readPlaces']) w.studios[name] = real.studios[name];
+    const jb = w.feature.api.add({ projectPath: w.project('jungle-base', { name: 'Jungle Base', servePlaceIds: [JB_PLACE] }) }).project;
+    await w.feature.start();
+    tt.after(async () => { real.stop(); await w.feature.stop(); });
+    const secret = await w.feature.pluginSecrets.issue('win');
+    let ended = false;
+    const pressed = postPlugin(w.feature.manager.port(), 'connect', {
+      session: 's-new', machine: 'win', placeId: JB_PLACE, place: 'Jungle Base', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, project: jb.id,
+    }, secret).finally(() => { ended = true; });
+    await waitFor(() => open.jb.length && open.other.length);
+    return {
+      w, jb, pressed, ended: () => ended, open,
+      answer: async (id, placeId) => { for (const c of open[id].splice(0)) c.resolve(report(placeId)); await settle(); },
+      giveUp: async (id) => { for (const c of open[id].splice(0)) c.reject(new McpError(ErrorCode.RequestTimeout, 'Request timed out')); await settle(); },
+    };
+  };
+
+  await t.test('the first read goes unanswered, the next one is answered: one press is enough', async (tt) => {
+    const s = await setup(tt);
+    await s.giveUp('jb');
+    await waitFor(() => s.open.jb.length);
+    assert.equal(s.ended(), false, 'not refused while its window still loads');
+    await s.answer('jb', JB_PLACE);
+    const { body } = await s.pressed;
+    assert.equal(body.ok, true, JSON.stringify(body));
+    assert.equal(body.studioId, 'win:jb', 'at once, though the other window has not answered');
+    assert.equal(s.w.feature.leases.holderOf(s.jb.id)?.studioId, 'win:jb');
+  });
+
+  await t.test('neither window has the place (its own is not listed at all): refused, and nothing syncs', async (tt) => {
+    const s = await setup(tt);
+    await s.answer('other', HARBOR_PLACE);
+    assert.equal(s.ended(), false, 'the last one not read is not taken for it');
+    await s.answer('jb', HARBOR_PLACE);
+    const { body } = await s.pressed;
+    assert.equal(body.reason, 'rojo.ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY');
+    assert.equal(s.w.feature.leases.holderOf(s.jb.id), null);
+  });
 });

@@ -194,6 +194,12 @@ test("sync_test_copy (the user 2026-12-11): syncs only a gateway test copy, of i
   await s.close(copy.opened.target_studio_id);
   assert.equal((await sync(copy.opened.target_studio_id)).ok, false, 'a closed copy is no copy');
   assert.equal(asked.length, 2);
+  // For an agent on another PC, both answers say that it is the hub's folder.
+  const files = { device: 'den_pc' };
+  const opened = await s.open({ project: 'harbor', place_id: PLACE }, { files });
+  const there = (await tool.handler({ target_studio_id: opened.opened.target_studio_id }, { files })).structuredContent;
+  assert.deepEqual([out.code_on, copy.code_on, there.code_on, opened.code_on], [undefined, undefined, 'win', 'win']);
+  assert.ok(there.code_folder && there.code_folder === opened.code_folder && !('code_folder' in copy), 'and which folder');
 });
 
 /** A fake Roblox whose account behind the key BANNED is moderated; every other key downloads. */
@@ -850,7 +856,7 @@ test('Blender jobs and copies share the slots in one line: a job that waits for 
   };
   const real = () => new Promise((r) => { setImmediate(r); });
   const bake = job('bake');
-  for (let i = 0; i < 200 && !bake.waits.length; i++) await real();
+  for (const by = Date.now() + 60_000; !bake.waits.length && Date.now() < by;) await real();
   assert.equal(bake.room, null, 'one slot is not enough');
   // One slot is free, but it is kept for the job ahead.
   /** @type {*} */

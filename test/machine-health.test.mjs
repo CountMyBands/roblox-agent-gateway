@@ -239,7 +239,7 @@ test('a run waits for its copy as long as the launch may take: one that connects
   const s = await setup(t);
   s.host.plan.connectAfterMs = 150_000;
   for (let i = 0; i < 3; i++) {
-    const r = await s.run({ suites: [], unit: true });
+    const r = await s.run({ suites: [], unit: true, again: true });
     assert.equal(r.verdict, 'passed', JSON.stringify(r));
   }
   assert.equal(s.host.launches.length, 3, 'one Studio each');

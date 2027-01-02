@@ -86,6 +86,9 @@ export function inUseText({ open, starting, players, other = 0, waiting = 0, ble
   ].filter(Boolean).join(', ');
 }
 
+/** What holds a machine's slots behind its count, or nothing when that is not known. @param {string} text inUseText's */
+export const inBrackets = (text) => (text ? ` (${text})` : '');
+
 /**
  * Devices rows for run_playtest's copy shares (its holds): a share still starting before the test copies list it
  * ("Starting", one slot), and the room a multi-client copy keeps for its server and players ("players", weight - 1

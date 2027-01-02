@@ -1,6 +1,7 @@
 // The dashboard's files as the gateway serves them (serveDashboard, src/core/server.js): without opening them, which
 // fails inside app.asar while Electron cannot rename in the temp folder, and otherwise as express.static did. And
 // npm run update's question whether the dashboard loads (scripts/dashboard-check.mjs).
+import './temp.mjs';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

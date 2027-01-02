@@ -13,8 +13,9 @@ import { FakeClock, FakePlaceHost, FakeStudios } from '../src/machines/placeHost
 import { fakeProvider, fakeRoblox, writePng } from './uploads-fakes.mjs';
 import { PROBLEMS_FILE, PROBLEMS_TEXT_CHARS } from '../src/constants/app.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
-import { PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS } from '../src/constants/playtests.js';
-import { ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_TIMEOUT_SECONDS } from '../src/constants/rojo.js';
+import { HEALTH_FORWARD_TIMEOUT_MAX_MS } from '../src/constants/health.js';
+import { PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS } from '../src/constants/playtests.js';
+import { ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_FIRST_SYNC_SECONDS } from '../src/constants/rojo.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
 
 const PLACE = { placeId: 555, universeId: 777, creatorId: 999, creatorType: 'Group', name: 'Hollow Game' };
@@ -311,7 +312,7 @@ test('rojo_connect: one window at a time; a second window is refused naming the 
   assert.deepEqual(g.gw.features.rojo.rojoProjectsOf('win:other'), [projectId]);
   const script = sent.win.filter((c) => c.tool === 'execute_luau').at(-1);
   assert.match(script.code, /local action = "connect"/);
-  assert.equal(script.timeoutMs, (ROJO_CONNECT_TIMEOUT_SECONDS + ROJO_CONNECT_CALL_MARGIN_SECONDS) * 1000, 'the Studio call gets timeout_seconds + the margin, through router.forward');
+  assert.equal(script.timeoutMs, (ROJO_FIRST_SYNC_SECONDS + ROJO_CONNECT_CALL_MARGIN_SECONDS) * 1000, 'the Studio call gets timeout_seconds + the margin, through router.forward');
 
   // A second window, without takeover: refused, naming the holder; nothing runs.
   let sentBefore = sent.win.length;
@@ -399,7 +400,7 @@ test('run_playtest: units in Edit with their own limit, suites in Play, and the 
   const units = sent.agent.find((c) => c.tool === 'execute_luau' && c.code.includes('RunUnits'));
   const unitPoll = sent.agent.find((c) => c.tool === 'execute_luau' && c.code.includes('UNITS_NOT_STARTED'));
   assert.equal(units.timeoutMs, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS, 'the unit start reached the machine with its own limit, not health.callTimeoutMs');
-  assert.equal(unitPoll.timeoutMs, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, 'so did the poll that read the unit report');
+  assert.equal(unitPoll.timeoutMs, Math.min(PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, HEALTH_FORWARD_TIMEOUT_MAX_MS), 'the poll may wait as long as the units still have, up to the longest any call may');
   assert.deepEqual(sent.agent.filter((c) => c.tool === 'start_stop_play').length, 2, 'Play started and stopped');
 
   const playtests = await g.api('GET', '/playtests');

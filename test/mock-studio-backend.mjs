@@ -21,7 +21,7 @@
 //   MOCK_HARNESS=1     execute_luau answers run_playtest's harness protocol (inject, units in
 //                      Edit, ready/request/poll on the Server only in Play, console logs), as a
 //                      Studio with the Framework PlayTest harness would; one unit and one suite pass
-//   MOCK_TOOLS_AFTER_MS lists no tools until this many ms after start, then says so (tools/list_changed),
+//   MOCK_TOOLS_AFTER_MS lists no tools until this many ms after it was first asked, then says so (tools/list_changed),
 //                      as Studio MCP does until a Studio has connected to it
 //   MOCK_LIST_CHANGED_SILENT=1 with MOCK_TOOLS_AFTER_MS: never says so (the gateway must ask again by itself)
 //   MOCK_ROJO=1        execute_luau answers rojo_connect's plugin script as the Rojo Multiplex
@@ -122,15 +122,17 @@ const tools = [
 
 const server = new Server({ name: 'mock-studio-backend', version: '1.0.0' }, { capabilities: { tools: { listChanged: true } } });
 const toolsAfter = Number(process.env.MOCK_TOOLS_AFTER_MS || 0);
-const startedAt = Date.now();
+/** When the tools were first asked for (0: not yet). Counted from there, not from the start: on a busy PC the gateway's first ask comes late. */
+let firstAskedAt = 0;
 
 server.setRequestHandler(ListToolsRequestSchema, async () => {
-  if (toolsAfter && Date.now() - startedAt < toolsAfter) return { tools: [] };
+  if (toolsAfter && !firstAskedAt) {
+    firstAskedAt = Date.now();
+    if (process.env.MOCK_LIST_CHANGED_SILENT !== '1') setTimeout(() => { void server.sendToolListChanged().catch(() => {}); }, toolsAfter + 10);
+  }
+  if (toolsAfter && Date.now() - firstAskedAt < toolsAfter) return { tools: [] };
   return { tools: JUNK ? [...tools, { description: 'a tool with no name' }] : tools };
 });
-if (toolsAfter && process.env.MOCK_LIST_CHANGED_SILENT !== '1') {
-  setTimeout(() => { void server.sendToolListChanged().catch(() => {}); }, toolsAfter + 10);
-}
 
 server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
   const args = params.arguments || {};
