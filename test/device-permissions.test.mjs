@@ -44,7 +44,7 @@ test('no route is hidden behind "hub only": each names a permission', () => {
   const api = read('../src/core/api.js');
   assert.doesNotMatch(api, /need\('hub'/);
   for (const m of api.matchAll(/need\('([^']+)'/g)) assert.ok(m[1] === 'any' || DEVICES_PERMISSIONS.includes(m[1]), m[1]);
-  // The Settings page shows every one, on every machine but the hub.
+  // The Settings page knows every one, for a machine nobody in particular uses.
   const settings = read('../dashboard/views/settings.js');
   const rows = /const PERMISSION_ROWS = \[([^\]]*)\]/.exec(settings)?.[1].match(/devices\.\w+/g) ?? [];
   assert.deepEqual([...rows].sort(), [...DEVICES_PERMISSIONS].sort());

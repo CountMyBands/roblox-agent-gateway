@@ -2,6 +2,7 @@
 // The registry holds every declared rule and answers "what is this rule's
 // value here, and why". Values come in layers; the last layer that sets a
 // value wins, and the answer always says which layer that was:
+// (A permission of a machine whose person is known is that person's: usePeople.)
 //   default (the rule's definition; on the hub machine its hubDefault, when it
 //   has one) → preset → user (global) → machine → place
 // Values nobody changes are not rules; they are constants in src/constants/.
@@ -20,7 +21,7 @@ import { checkValue } from './define.js';
  *
  * @typedef {object} Effective
  * @property {*} value
- * @property {'default'|'hub default'|'preset'|'user'|'machine'|'place'} from
+ * @property {'default'|'hub default'|'preset'|'user'|'machine'|'place'|'person'} from  person: whoever uses the machine (usePeople)
  * @property {*} default        this machine's default: the hubDefault on the hub, else the rule's default
  * @property {boolean} changed  differs from that default
  */
@@ -38,6 +39,8 @@ export class Registry {
     this.reads = new Set();
     /** @type {() => string|null} the hub machine's id, for hubDefault (setHub) */
     this.hubId = () => null;
+    /** @type {{has: (id: string, machine: string) => boolean|undefined, refusal: (id: string, machine: string) => string|null, off: (id: string, machine: string) => string|null}|null} who uses a machine, and what they may do (usePeople) */
+    this.people = null;
     /** @type {Set<() => void>} told after the values change (useValues): what reads them may now differ */
     this.valueListeners = new Set();
     for (const r of rules) this.add(r);
@@ -66,6 +69,20 @@ export class Registry {
   /** Where the hub is (router.hub()), so a rule's hubDefault applies on it. @param {() => string|null} fn */
   setHub(fn) {
     this.hubId = fn;
+  }
+
+  /**
+   * Permissions belong to people (src/core/people.js): a machine's is whatever the person who uses it has, and its own value
+   * counts only while has() answers undefined. Asked here, so that no check of a permission can miss it.
+   * @param {NonNullable<Registry['people']>} people
+   */
+  usePeople(people) {
+    this.people = people;
+  }
+
+  /** Why a machine lacks a permission, for Activity: its person's, by name, or its own switch. @param {string} id @param {string} machine */
+  offFor(id, machine) {
+    return this.people?.off(id, machine) ?? `the hub has '${this.def(id).title}' off for it`;
   }
 
   /** @param {Record<string, *>} preset */
@@ -113,6 +130,8 @@ export class Registry {
       const p = this.values.places?.[ctx.place];
       if (p && Object.hasOwn(p, id)) { value = p[id]; from = 'place'; }
     }
+    const may = ctx.machine ? this.people?.has(id, ctx.machine) : undefined;
+    if (may !== undefined) { value = may; from = 'person'; }
     return { value, from, default: base, changed: !sameValue(value, base) };
   }
 
@@ -120,6 +139,8 @@ export class Registry {
   get(id, ctx) {
     const r = this.def(id);
     this.reads.add(id);
+    const may = ctx?.machine ? this.people?.has(id, ctx.machine) : undefined;
+    if (may !== undefined) return may;
     if (ctx?.place && r.scopes.includes('place')) {
       const p = this.values.places?.[ctx.place];
       if (p && Object.hasOwn(p, id)) return p[id];

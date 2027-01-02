@@ -68,7 +68,9 @@
 .set-link { text-decoration: none; }
 .set-link:hover { background: var(--raised); }
 
-/* Agent access */
+/* People */
+.set-pick.set-person { font-family: inherit; }
+.acc-intro { margin: 0 2px; color: var(--muted); font-size: 12.5px; line-height: 19px; }
 .acc-why { color: var(--ink); line-height: 20px; }
 .acc-machines { align-items: flex-start; }
 .acc-chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
