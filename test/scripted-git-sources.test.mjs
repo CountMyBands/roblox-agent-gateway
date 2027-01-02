@@ -194,6 +194,19 @@ test('source_dir: a conflict with main, committed or not, ends the run, naming t
   await assert.rejects(r.sources.freeze({ id: 'r5', project: r.project, sourceDir: r.dataDir }), (e) => e.fault === 'yours' && /not a git checkout/.test(e.message));
 });
 
+test('change: a new link reaches the copy, and a deleted link leaves the file it led to', async () => {
+  const r = repos();
+  git(r.kim, 'config', 'core.symlinks', 'false');
+  put(r.root, { target: 'Hud.lua' });
+  git(r.kim, 'update-index', '--add', '--cacheinfo', `120000,${git(r.kim, 'hash-object', '-w', path.join(r.root, 'target'))},src/Gone.lua`);
+  git(r.kim, 'commit', '--quiet', '-m', 'link');
+  git(r.kim, 'push', '--quiet');
+  fs.symlinkSync('Hud.lua', path.join(r.home, 'src', 'New.lua'), 'file');
+  const run = await r.sources.freeze({ id: 'r1', project: r.project, change: ['src/New.lua', 'src/Gone.lua'] });
+  const there = (name) => fs.existsSync(path.join(run.repoDir, 'src', name));
+  assert.deepEqual(['New.lua', 'Hud.lua', 'Gone.lua'].map(there), [true, true, false]);
+});
+
 test("source_dir: a linked repo beside the worktree is the one tested, its unfinished work included; with none there, the project folder's, and the answer says so", async () => {
   const r = repos();
   // The game reaches a shared framework through committed links out of its folder.

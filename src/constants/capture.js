@@ -158,7 +158,7 @@ export const IMAGES_SAVE_IMAGE_SOURCE_MUST_BE_SAVED = true;
 /**
  * Image types save_image writes.
  *
- * Why: Only image files, and the extension must match the image format.
+ * Why: Only image files. A name whose extension does not match the image gets the one that does.
  * v2: lib/saved-images.js:16,116-119
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: save_image

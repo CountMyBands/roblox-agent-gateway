@@ -2641,9 +2641,10 @@ test("PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES: a copy whose machine stops answerin
       return target === lostOn && s.sent.get(target)?.names?.includes('Hud') ? timedOut(target) : undefined;
     },
   });
-  const { value } = await s.run({ project: 'Game', suites: ['Round', 'Hud'], unit: true, copies: 1 });
+  const { value } = await s.run({ project: 'Game', suites: ['Round', 'Hud'], unit: true, copies: 1, clip: true });
   assert.equal(value.ok, true, JSON.stringify(value));
   assert.equal(value.error, undefined);
+  assert.equal(value.clip, 'C:/clips/a.mp4', 'the clip asked for is of the copy that took over');
   assert.deepEqual([value.suites.passed, value.suites.failed], [2, 0], 'Round from the lost copy, Hud from the new one');
   assert.equal(value.units.passed, 2, 'the units that ran in the lost copy keep their results');
   const [first, second] = opens(s);
@@ -2927,6 +2928,10 @@ test('overrides: set in the copy before the harness, echoed (key, old, new) in t
   assert.match(d.summary, /ReplicatedStorage\.Common\.Shared\.Settings set in agent:copy2 for this run only: Body\.Machine false -> true, Speed false -> 12$/);
   const record = s.feature.runs.list()[0];
   assert.deepEqual(record.overrides, value.overrides);
+  // Left out in the next run: the same module, and the answer names it (54 refused runs in two days, 2027-01-01).
+  const next = (await s.run({ project: 'Game', overrides: { Speed: 9 } })).value;
+  assert.equal(next.ok, true, JSON.stringify(next));
+  assert.equal(next.overrides_module, 'ReplicatedStorage.Common.Shared.Settings');
 });
 
 test('overrides: a key that does not resolve fails the run before Units and Play; a bad request answers before any copy opens', async () => {

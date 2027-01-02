@@ -60,6 +60,14 @@ export const TOOLS_LEGACY_HIDDEN = Object.freeze(['set_active_studio']);
 export const TOOLS_REQUIRE_TARGET_STUDIO_ID = true;
 
 /**
+ * Studio tools that read Roblox's own guides, the same in every Studio: target_studio_id may be left out, and any open
+ * Studio answers, one on the hub only when no other machine has one.
+ *
+ * Why: get_best_practices was refused 16 times in two days (2026-12-31) for an id that changes nothing in its answer.
+ */
+export const TOOLS_ANY_STUDIO = Object.freeze(['get_best_practices', 'list_roblox_skills', 'get_roblox_skill']);
+
+/**
  * What agents are told when TOOLS_REQUIRE_TARGET_STUDIO_ID acts; {placeholders} are filled in at runtime.
  * Was the agentText of the fixed rule tools.requireTargetStudioId.
  */
@@ -321,7 +329,7 @@ export const TOOLS_INTENT_REQUIRED = true;
  * What agents are told when TOOLS_INTENT_REQUIRED acts; {placeholders} are filled in at runtime.
  * Was the agentText of the rule tools.intent.required.
  */
-export const TOOLS_INTENT_REQUIRED_TEXT = "One specific sentence on why you make this call, shown to the user in History, e.g. 'Check the door opens'.";
+export const TOOLS_INTENT_REQUIRED_TEXT = "One specific sentence on why you make this call, shown to the user in Activity, e.g. 'Check the door opens'.";
 
 /**
  * Gateway tools that name their machine in a `machine` argument rather than a target_studio_id.

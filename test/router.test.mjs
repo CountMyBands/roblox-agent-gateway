@@ -140,6 +140,14 @@ test('a missing or unprefixed target_studio_id is refused naming TOOLS_REQUIRE_T
   assert.equal((await decisions('tools.TOOLS_REQUIRE_TARGET_STUDIO_ID')).at(-1).detail.given, 'alpha');
 });
 
+test("Roblox's guides are read without naming a Studio, and a tool nobody has is called that", async () => {
+  for (const given of [undefined, 'test-mac']) {
+    const r = await g.call('list_roblox_skills', { target_studio_id: given });
+    assert.equal(r.isError, false, textOf(r));
+  }
+  assert.match(textOf(await g.call('machine_look', {})), /There is no tool 'machine_look' here/);
+});
+
 test('a tool the target machine does not offer is refused', async () => {
   const r = await g.call('get_console_output', { target_studio_id: 'main-pc:alpha' });
   assert.equal(r.isError, true);

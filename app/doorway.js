@@ -49,6 +49,7 @@ export const TOKEN_HEADER = 'x-doorway-token';
 export const UPDATE_HOLD = 'update';
 
 const OK = 200; // not-a-rule: HTTP status
+const ACCEPTED = 202; // not-a-rule: HTTP status
 const BAD_REQUEST = 400; // not-a-rule: HTTP status
 const UNAUTHORIZED = 401; // not-a-rule: HTTP status
 const NOT_FOUND = 404; // not-a-rule: HTTP status
@@ -154,6 +155,10 @@ export function createDoorway(options) {
   const servers = [];
   /** @type {NodeJS.Timeout|null} */
   let orphanTimer = null;
+  /** Calls waiting here, by their session and request id, each with what drops it. @type {Map<string, () => boolean>} */
+  const waiting = new Map();
+  /** @param {http.IncomingMessage} req @param {*} id @returns {string|null} null without a session: another client's call could have the same id */
+  const waitingKey = (req, id) => (req.headers['mcp-session-id'] && id !== undefined && id !== null ? `${req.headers['mcp-session-id']}|${JSON.stringify(id)}` : null);
   /** Answers the doorway opened as a stream itself (a call held for an update); what follows goes out as SSE events. */
   const streams = new WeakSet();
 
@@ -367,7 +372,14 @@ export function createDoorway(options) {
     const tool = String(rpcOf(body)?.params?.name ?? req.url);
     const gate = route.gated && req.method === 'POST' && String(req.url).split('?')[0] === '/mcp';
     const names = gate ? machinesIn(body) : [];
+    // A client that gave up says so in a message of its own and keeps the call's connection open: a call still waiting
+    // here then never runs, with nobody left to hear its answer. One already with the gateway is the gateway's to cancel.
+    const rpc = gate ? rpcOf(body) : null;
+    if (rpc?.method === 'notifications/cancelled' && waiting.get(waitingKey(req, rpc.params?.requestId) ?? '')?.()) { res.writeHead(ACCEPTED); res.end(); return; }
+    const key = rpc?.method === 'tools/call' ? waitingKey(req, rpc.id) : null;
     let gone = false;
+    const drop = () => { if (trying) return false; gone = true; log(`dropped ${tool}: its client gave up while it waited`); res.destroy(); return true; };
+    if (key) waiting.set(key, drop);
     res.on('close', () => { if (!res.writableFinished) gone = true; });
     let counted = false;
     const hold = () => { if (!counted) { counted = true; held++; } };
@@ -380,8 +392,8 @@ export function createDoorway(options) {
           // Back from a restart: heard here first, so the calls held through it wait for their machines too.
           if (state !== 'up' && await machinesNow()) markUp();
           await machinesBack(names, deadline, () => gone, hold);
-          if (gone) return;
         }
+        if (gone) return;
         trying = true;
         const outcome = await attempt(route, req, res, body).finally(() => { trying = false; });
         if (outcome.sent) {
@@ -420,6 +432,7 @@ export function createDoorway(options) {
       }
     } finally {
       stopKeepAlive?.();
+      if (key && waiting.get(key) === drop) waiting.delete(key);
       if (counted) held--;
     }
   }
