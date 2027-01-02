@@ -133,6 +133,32 @@ test('the kept machine changes when agents open copies of their own there and le
   await w.end(duel, ...solos);
 });
 
+test('when the kept machine drops off, another is kept in its place, and comes free for the multiplayer run however many small ones wait behind it', async () => {
+  const here = ['left', 'right'];
+  const w = world({ sizes: { left: 4, right: 4 }, here });
+  const solos = [];
+  for (let i = 0; i < 4; i++) { solos.push(await w.solo(`solo ${i}`)); await until(() => w.opened().length === i + 1); await settle(); }
+  const duel = await w.duel('duel');
+  for (let i = 4; i < 20; i++) solos.push(await w.solo(`solo ${i}`));
+  await until(() => w.opened().length === 8);
+  await settle();
+  assert.equal(w.s.feature.summary().machines.find((m) => m.machine === 'right').running, 4);
+
+  here.splice(0, 1);
+  w.s.feature.machinesChanged();
+  const right = w.opened().flatMap((m, i) => (m === 'right' ? [`right:copy${i + 1}`] : []));
+  for (const [i, target] of right.slice(0, 3).entries()) {
+    w.finish(target);
+    await until(() => w.s.feature.summary().machines.find((m) => m.machine === 'right').running === 3 - i || w.opened().length > 8);
+    await settle();
+  }
+  await until(() => w.opened().length === 9);
+  assert.equal(w.went()[8], 'duel on right', 'sixteen small runs wait behind it, and none took a place there');
+  here.unshift('left');
+  w.s.feature.machinesChanged();
+  await w.end(duel, ...solos);
+});
+
 test('a multiplayer run goes to the big machine as soon as its places are free there', async () => {
   let theirs = 2;
   const w = world({ others: (m) => (m === 'big' ? theirs : 0) });
