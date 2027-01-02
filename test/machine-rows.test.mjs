@@ -1,6 +1,7 @@
 // The per-machine row fields built in one place (router.js machineBasics / machineNamed) and the shapes built from
 // them: the test-copy pick's machines, the app's tray. Keys and their order are what the dashboard, the tray and the
 // agents read, so they must not move. No machines: a fake backend list only.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { machineBasics, machineNamed } from '../src/core/router.js';
