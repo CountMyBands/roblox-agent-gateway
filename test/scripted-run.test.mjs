@@ -1933,6 +1933,19 @@ test('run_playtest cancel: a running run has Play stopped and its copy closed on
   assert.equal(s.feature.summary().running, 0, 'its slot is free');
 });
 
+test('run_playtest cancel with the run\'s idempotency_key, from another session: a running run has Play stopped and its copy closed', async () => {
+  const { projects } = oneProject(tmp(), { serverSuites: ['Round'], clientSuites: [] });
+  let polls = 0;
+  const s = setup({ projects, studio: (kind) => (kind === 'poll' ? new Promise((r) => { polls += 1; setTimeout(() => r('PENDING'), 2); }) : undefined) });
+  const call = async (args, callCtx) => JSON.parse(textOf(await s.feature.tools[0].handler(args, callCtx)));
+  const started = await call({ project: 'Game', copies: 1, idempotency_key: 'k-9' }, { session: 'before' });
+  await until(() => polls > 0);
+  const out = await call({ project: 'Game', cancel: started.run, idempotency_key: 'k-9' }, { session: 'after' });
+  assert.deepEqual([out.cancelled, out.closing], ['running', ['agent:copy1']]);
+  await until(() => s.feature.runs.list()[0].state !== 'running' && s.closed.includes('agent:copy1'));
+  assert.ok(s.calls.some((c) => c.tool === 'start_stop_play' && c.args.is_start === false), 'Play stopped');
+});
+
 test('the user closes a run\'s copy from the dashboard (takeCopy): its share ends there with what answered, no fresh copy opens, the run never closes it again, and its slot waits for the close (PLAYTESTS_SCRIPTED_COPY_TAKEN_TEXT, the user 2027-01-01)', async () => {
   const { projects } = oneProject(tmp(), { serverSuites: ['Bank', 'Round', 'Shop'], clientSuites: [] });
   let polls = 0;

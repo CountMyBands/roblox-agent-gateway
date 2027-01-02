@@ -125,6 +125,37 @@ test('a run in line is cancelled while the update waits, and in the next gateway
   assert.deepEqual(n.opened(), []);
 });
 
+// 2027-01-02 04:11Z: an agent's session had changed, and it could not end the runs it had started itself.
+test('an agent whose session changed ends its own run in line with the key it started it with, before and after a restart; another agent can not, and is never shown the key', async () => {
+  const g = gateway();
+  await g.fill();
+  const [a, b] = [await g.call({ idempotency_key: 'key-a' }, { intent: 'A' }), await g.call({ idempotency_key: 'key-b' }, { intent: 'B' })];
+  await until(() => Object.keys(g.kept().waiting).length === 2);
+  const end = async (x, args, session) => JSON.parse(textOf(await x.s.feature.tools[1].handler({ cancel: true, ...args }, { session })));
+  for (const args of [{ run: a.run }, { run: a.run, idempotency_key: 'key-b' }]) {
+    const refused = await end(g, args, 'other');
+    assert.equal(refused.verdict, 'refused');
+    assert.equal(refused.error, `Only the session that started ${a.run} may cancel it. If it is your run, send the idempotency_key you started it with.`);
+  }
+  // Everything another agent can read: a run's state, the same key with other arguments, the list of runs, History.
+  const seen = [await g.call({ result_of: a.run, wait_seconds: 0 }, { session: 'other' }), await g.call({ idempotency_key: 'key-a', suites: ['Round'] }), g.s.feature.runs.list(), g.s.activity.list()];
+  assert.doesNotMatch(JSON.stringify(seen), /key-[ab]/);
+  assert.equal((await end(g, { run: a.run, idempotency_key: 'key-a' }, 'mine-again')).cancelled, 'queued');
+  assert.match((await g.result(a.run)).reason, /^Cancelled/);
+  g.hold();
+  g.end();
+  await g.stop();
+
+  let full = true;
+  const n = await next(g, { machines: () => ['agent'], others: () => (full ? 99 : 0), clients: { sessions: new Map([['mine', {}], ['other', {}]]), list: () => [] } });
+  await until(() => n.s.feature.summary().inLine === 1);
+  assert.equal((await end(n, { run: b.run, idempotency_key: 'key-a' }, 'other')).verdict, 'refused');
+  assert.equal((await end(n, { run: b.run, idempotency_key: 'key-b' }, 'mine-again')).cancelled, 'queued');
+  assert.match((await n.result(b.run)).reason, /^Cancelled/);
+  full = false;
+  assert.deepEqual(n.opened(), []);
+});
+
 test('after a crash: runs in line go on, a run that had a copy is cut off, and one whose kept files are damaged says so', async () => {
   const g = gateway();
   await g.fill();
