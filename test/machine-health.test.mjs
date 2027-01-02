@@ -370,7 +370,7 @@ test('a run waits for its copy as long as the launch may take: one that connects
   const s = await setup(t);
   s.host.plan.connectAfterMs = 150_000;
   for (let i = 0; i < 3; i++) {
-    const r = await s.run({ suites: [], unit: true });
+    const r = await s.run({ suites: [], unit: true, again: true });
     assert.equal(r.verdict, 'passed', JSON.stringify(r));
   }
   assert.equal(s.host.launches.length, 3, 'one Studio each');
@@ -405,7 +405,7 @@ test('gateway_status shows how long a machine\'s last test copies took to open, 
   assert.equal((await row('agent')).recentCopyOpenings, undefined, 'none yet');
   for (const seconds of [150, 20, 30, 40, 60, 90]) {
     s.host.plan.connectAfterMs = seconds * 1000;
-    assert.equal((await s.run({ suites: [], unit: true })).verdict, 'passed');
+    assert.equal((await s.run({ suites: [], unit: true, again: true })).verdict, 'passed');
     await s.clock.sleep(MINUTE);
   }
   const { recentCopyOpenings: rows } = await row('agent');
@@ -413,7 +413,7 @@ test('gateway_status shows how long a machine\'s last test copies took to open, 
   assert.ok(rows.every((/** @type {*} */ r, /** @type {number} */ i) => !i || r.at < rows[i - 1].at));
   assert.equal((await row('home')).recentCopyOpenings, undefined, 'each machine its own');
   broken(s.host);
-  await s.run({ suites: [], unit: true });
+  await s.run({ suites: [], unit: true, again: true });
   assert.equal((await row('agent')).recentCopyOpenings[0].connected, false);
   // A refusal started nothing.
   fixed(s.host);

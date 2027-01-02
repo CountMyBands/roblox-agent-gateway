@@ -197,21 +197,16 @@ test('an old run whose copy was lost still goes before the runs asked for after 
   await w.end(old, second, third);
 });
 
-test("a run's later part keeps the run's place: its two-player part goes before runs asked for after it", async () => {
-  let theirs = 3;
-  const w = world({ sizes: { big: 3, small: 1 }, others: (m) => (m === 'big' ? theirs : 0) });
+test("a run that lost its copy keeps its place: it goes before runs asked for after it", async () => {
+  const w = world({ sizes: { big: 3, small: 1 } });
   const first = await w.both('first');
   await until(() => w.went().length === 1);
   const after = await w.duel('after');
-  // Its one-player part is lost and comes back: beside its other part, ahead of the later run.
-  w.lose('small:copy1');
-  await until(() => w.s.feature.summary().inLine === 3);
-  assert.equal((await w.state(after)).queue.position, 3);
-  theirs = 0;
-  w.s.feature.machinesChanged();
+  w.lose('big:copy1');
   await until(() => w.went().length === 2);
   await settle();
-  assert.deepEqual(w.went(), ['first on small', 'first on big']);
+  assert.deepEqual(w.went(), ['first on big', 'first on big']);
+  assert.equal((await w.state(after)).queue.position, 1);
   await w.end(first, after);
   assert.equal(w.went().at(-1), 'after on big');
 });

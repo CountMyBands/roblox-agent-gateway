@@ -406,6 +406,26 @@ export const PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS = true;
 export const PLAYTESTS_SCRIPTED_PACKED_TEXT = 'Ran in {copies} instead of {asked} because {why}; the suites meant for each of the {asked} copies still ran in a fresh Play session of their own, one after another.';
 
 
+/**
+ * Most runs that play in one copy. A run whose code, place and settings are those of a run still waiting for its copy, or
+ * opening it, adds its suites there, each run's in Play sessions of their own, and gets its own results.
+ *
+ * Why: agents send several run_playtest calls for the same code at once, each opening a Studio for a suite or two: 85 of
+ *   the 1,512 windows opened on 2027-01-01. More runs than this in one copy would keep the last one waiting too long.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_RUNS_IN_ONE_COPY = 4;
+/** How much of a session id's hash the pipeline log's run lines carry: enough to tell which runs one agent started. */
+export const PLAYTESTS_SCRIPTED_SESSION_MARK_CHARS = 8;
+/** What the answer of a run that shared its copy says (notes); {runs}: the others. */
+export const PLAYTESTS_SCRIPTED_SHARED_COPY_TEXT = 'It shared its test copy with {runs} (same code and settings): console errors may come from their suites.';
+/** What a run waiting in another run's copy says it is doing; {run}: that run, {doing}: what that one is doing. */
+export const PLAYTESTS_SCRIPTED_SHARING_COPY_TEXT = 'playing in the copy of {run}, which tests the same code: {doing}';
+/**
+ * What the answer of a run that opened nothing says (repeat_note): an earlier run, {run}, ended {minutes} min ago with the
+ * same tests, settings, code and place, every one of them answered, and its answer is given again.
+ */
+export const PLAYTESTS_SCRIPTED_REPEAT_TEXT = 'Nothing ran again: {run} ran these tests on this same code and place {minutes} min ago, and this is its answer. Give again: true to run them once more.';
 
 /**
  * How long a multi-client session's server and clients get to close by themselves after the test ends, before the
