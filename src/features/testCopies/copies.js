@@ -881,7 +881,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   /** Why each machine that only failed too often takes no copy now (playtests.takeOutFailingMachines): runs wait for its trial. @returns {string[]} */
   const machinesOut = () => pickNow(false).skipped.filter((/** @type {import('../../core/playtestPick.js').Skipped} */ s) => s.decision.rule === 'playtests.takeOutFailingMachines').map((/** @type {{reason: string}} */ s) => s.reason);
 
-  /** Every machine in Playtest or Both mode that takes no copy now, and why, for the texts of runs that wait. @returns {{machine: string, reason: string}[]} */
+  /** Every machine in Playtests or Both mode that takes no copy now, and why, for the texts of runs that wait. @returns {{machine: string, reason: string}[]} */
   const machinesAway = () => pickNow(false).skipped.map((/** @type {{machine: string, reason: string}} */ s) => ({ machine: s.machine, reason: s.reason }));
 
   /** Where a copy could go from what is known now, room left aside. @param {boolean} trial @returns {import('../../core/playtestPick.js').Pick} */

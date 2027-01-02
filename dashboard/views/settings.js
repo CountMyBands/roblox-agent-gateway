@@ -1958,7 +1958,8 @@ export async function mount(ctx) {
       const hlEl = colEl?.querySelector(`[data-rule="${CSS.escape(st.highlight)}"]`);
       if (hlEl) { st.didScrollHl = true; hlEl.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
     }
-    if (st.focusSearch) { st.focusSearch = false; searchInputEl?.focus(); return; }
+    // Never on a touch screen: its keyboard would cover the page.
+    if (st.focusSearch) { st.focusSearch = false; if (!window.matchMedia('(pointer: coarse)').matches) { searchInputEl?.focus(); return; } }
     const dlg = dialogHostEl?.querySelector('.hub-dlg');
     if (dlg && !hadDialog) { /** @type {HTMLElement} */ (dlg.querySelector('[data-autofocus]'))?.focus(); return; }
     if (st.focusAdd) { st.focusAdd = false; /** @type {HTMLElement|null} */ (colEl?.querySelector('.set-add'))?.focus(); return; }

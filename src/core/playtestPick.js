@@ -5,7 +5,7 @@
 // caller records the Decisions (activity.decide) and opens the copy on the
 // first candidate.
 //
-//   Some machine allows playtests (its Mode, machines.mode, is Playtest or Both):
+//   Some machine allows playtests (its Mode, machines.mode, is Playtests or Both):
 //     a named machine must be one of them; with none named, every allowed
 //     machine that is connected, is signed in and has room
 //     under testCopies.maxPerMachine is a candidate: in playtests.order when
@@ -103,7 +103,7 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
     return refuse({ rule: 'machines.enabled', machine: name, summary: `Refused a test copy on '${name}': no enabled machine has that name`, detail: { machine: name, known: byId.has(name) } });
   }
   if (!allowed.length) {
-    return refuse({ rule: 'machines.mode', summary: `Refused a test copy${name ? ` on '${name}'` : ''}: no machine is in Playtest or Both mode`, agentText: PLAYTESTS_NONE_ALLOWED_TEXT, detail: { machine: name } });
+    return refuse({ rule: 'machines.mode', summary: `Refused a test copy${name ? ` on '${name}'` : ''}: no machine is in Playtests or Both mode`, agentText: PLAYTESTS_NONE_ALLOWED_TEXT, detail: { machine: name } });
   }
   if (name && !allowed.some((m) => m.id === name)) {
     return refuse({

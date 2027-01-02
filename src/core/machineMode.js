@@ -19,7 +19,7 @@ export function machineMode(rules, machine) {
   return rules.get(MODE_RULE, { machine });
 }
 
-/** Whether agents' test copies and playtests go to this machine (Playtest or Both). @param {{get: (id: string, ctx?: *) => *}} rules @param {string} machine */
+/** Whether agents' test copies and playtests go to this machine (Playtests or Both). @param {{get: (id: string, ctx?: *) => *}} rules @param {string} machine */
 export function playtestsHere(rules, machine) {
   return MACHINES_MODE_PLAYTESTS.includes(machineMode(rules, machine));
 }

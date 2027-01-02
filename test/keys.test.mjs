@@ -42,7 +42,7 @@ async function setup(byKey = { [SECRET]: { body: GOOD } }, o = {}) {
   let now = Date.parse('2026-12-05T12:00:00Z');
   const u = await makeUploads({ now: () => now, ...o });
   const intro = introspection(byKey);
-  const keys = createKeys({ uploads: u.feature, secrets: u.secrets, dataDir: path.join(u.dataDir, 'uploads'), activity: u.activity, fetch: intro.fetch, now: () => now });
+  const keys = createKeys({ uploads: u.feature, secrets: u.secrets, dataDir: path.join(u.dataDir, 'uploads'), activity: u.activity, rules: u.rules, fetch: intro.fetch, now: () => now });
   return { u, keys, intro, tick: (ms) => { now += ms; } };
 }
 
@@ -553,6 +553,9 @@ test("the screening endpoint keys (Codex, Claude Code): set, replaced and remove
   const { u, keys } = await setup();
   let view = await keys.list();
   assert.deepEqual(view.screeningEndpoints, { codex: { set: false }, claude: { set: false } });
+  u.rules.useValues({ global: { 'screening.codexEndpoint': 'https://proxy.example/v1' } });
+  assert.deepEqual((await keys.list()).screeningEndpoints.codex, { set: false, address: true }, 'the page shows where its key goes');
+  u.rules.useValues({});
   view = await keys.screeningEndpoint.set('codex', '  sk-endpoint-VALUE  ');
   assert.equal(view.screeningEndpoints.codex.set, true);
   assert.ok(view.screeningEndpoints.codex.setAt);

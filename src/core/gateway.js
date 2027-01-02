@@ -515,7 +515,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   });
   const U = uploads;
   // The Keys tab: every secret in one place (the keys and cookie stay on the uploads account).
-  const keys = createKeys({ uploads: U, secrets, dataDir: path.join(dataDir, 'uploads'), activity, ...shared, ...(deps.now ? { now: deps.now } : {}), ...fd.keys });
+  const keys = createKeys({ uploads: U, secrets, dataDir: path.join(dataDir, 'uploads'), activity, rules, ...shared, ...(deps.now ? { now: deps.now } : {}), ...fd.keys });
   keysFeature = keys;
 
   // 9. copy_instance / paste_instance / insert_instance and their relay.

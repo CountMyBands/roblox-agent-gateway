@@ -79,7 +79,7 @@ export function setup({ ids = 'id', projects, open, studio, now, turn, dataDir, 
       // fits(machine): the copies its memory has room for, null when not known.
       ...(fits ? { fits } : {}),
       ...(others ? { openCount: (m, o) => (o?.others ? others(m) : 0) } : {}),
-      // away(): the machines in Playtest or Both mode that take no copy now, and why (copies.machinesAway).
+      // away(): the machines in Playtests or Both mode that take no copy now, and why (copies.machinesAway).
       ...(away ? { machinesAway: () => away() } : {}),
       // saveFirst(project): the hub save a run starts as it joins the line (copies.saveFirst).
       ...(saveFirst ? { saveFirst: (project) => { calls.push({ tool: 'saveFirst', project }); return saveFirst(project); } } : {}),

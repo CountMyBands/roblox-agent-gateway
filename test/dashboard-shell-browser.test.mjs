@@ -163,6 +163,7 @@ for (const [name, width, height] of /** @type {[string, number, number][]} */ ([
         if (hash.startsWith('#/settings/')) {
           const [l, , r] = await small.eval(box('.set-nav-i.on'));
           assert.ok(l >= 0 && r <= width, `${hash}: the open page's name is in view`);
+          assert.ok(await small.eval(`document.querySelector('.set-search input').offsetWidth > 100`), `${hash}: Search is there, the only way to a setting no page shows`);
         }
       }
       if (width < 600) {

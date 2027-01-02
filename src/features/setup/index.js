@@ -110,9 +110,9 @@ export function createFeature(ctx) {
     });
     steps.push({
       id: 'playtests', title: 'Pick where playtests run', done: playtests.length > 0, optional: true,
-      line: playtests.length ? `Playtests run on ${playtests.map((m) => router.backends.get(m)?.label || m).join(', ')}.` : 'Set a machine\'s Mode to Playtest or Both.',
+      line: playtests.length ? `Playtests run on ${playtests.map((m) => router.backends.get(m)?.label || m).join(', ')}.` : 'Set a machine\'s Mode to Playtests.',
       where: `#/settings/machine/${encodeURIComponent(hub ?? '')}`,
-      agent: "A person sets a machine's Mode to Playtest or Both (Devices, or Settings › the machine). Until then open_test_copy and run_playtest refuse.",
+      agent: "A person sets a machine's Mode to Playtests (Devices, or Settings › the machine). Until then open_test_copy and run_playtest refuse.",
     });
     steps.push({
       id: 'project', title: 'Add a Rojo project', done: projects > 0, optional: true,

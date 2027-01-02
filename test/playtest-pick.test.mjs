@@ -30,7 +30,7 @@ test("with no machine allowed, nothing plays and a named machine is refused too;
     assert.deepEqual(p.candidates, []);
     assert.equal(p.refusal.rule, 'machines.mode');
     assert.equal(p.refusal.action, 'refuse');
-    assert.equal(said(r, p.refusal), "No machine is in Playtest or Both mode, so no test copy was opened. Tell the user to set a machine's Mode to Playtest or Both (Devices, or Settings > the machine), or report the test as untested. (rule: Mode)");
+    assert.equal(said(r, p.refusal), "No machine is in Playtests or Both mode, so no test copy was opened. Tell the user to set a machine's Mode to Playtests (Devices, or Settings > the machine), or report the test as untested. (rule: Mode)");
   }
   assert.equal(pick(r, { hub: null }).refusal.rule, 'machines.mode');
   // The hub and Kim's PC play when Playtests here is on for them, as for any machine; a named one too.
@@ -60,7 +60,7 @@ test("Alex's import (agent allowed) sends every copy to agent and refuses the hu
   const off = pick(r, { machines: [up('win'), up('agent', { enabled: false, state: 'disabled' })] });
   assert.deepEqual(off.candidates, []);
   assert.equal(off.refusal.rule, 'machines.mode');
-  assert.match(said(r, off.refusal), /^No machine is in Playtest or Both mode/);
+  assert.match(said(r, off.refusal), /^No machine is in Playtests or Both mode/);
 });
 
 test('several allowed machines: only usable ones are candidates, fewest copies then shortest queue first', () => {

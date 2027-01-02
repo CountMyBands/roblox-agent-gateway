@@ -141,7 +141,7 @@ export function cookieValue(raw) {
   return v.length >= 100 && !/\s/.test(v) ? v : null;
 }
 
-export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch = globalThis.fetch, now = Date.now }) {
+export function createKeys({ uploads, secrets, dataDir, activity, rules = null, fetch: doFetch = globalThis.fetch, now = Date.now }) {
   const file = path.join(dataDir, CHECKS_FILE);
   /** @type {Record<string, Check>} */
   let checks = {};
@@ -231,12 +231,12 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
       : { set: false };
     // What a key can be used for, with the words Uploads uses (ACCOUNTS_KEY_USE_LABELS), for the Add and Replace pills.
     const uses = SLOT_USES.map((id) => ({ id, label: useLabel(id) }));
-    // Each screening engine's custom endpoint key (screening.codexEndpoint, screening.claudeEndpoint): set and when, never the value.
-    /** @type {Record<string, {set: boolean, setAt?: string|null}>} */
+    // Each screening engine's custom endpoint key (screening.codexEndpoint, screening.claudeEndpoint): set and when, never the value; address: one is entered, so a key is wanted.
+    /** @type {Record<string, {set: boolean, setAt?: string|null, address?: boolean}>} */
     const screeningEndpoints = {};
     for (const [engine, name] of Object.entries(SCREENING_ENDPOINT_KEY_SECRETS)) {
       const meta = describeSecret(await secrets.meta(name), now());
-      screeningEndpoints[engine] = meta.set ? { set: true, setAt: meta.setAt ?? null } : { set: false };
+      screeningEndpoints[engine] = { ...(meta.set ? { set: true, setAt: meta.setAt ?? null } : { set: false }), ...(rules?.get(`screening.${engine}Endpoint`) ? { address: true } : {}) };
     }
     return { keys, cookie, screeningEndpoints, gateway: await gatewaySecrets(), uses, slots: await slots() };
   }

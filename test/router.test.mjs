@@ -202,7 +202,7 @@ test('instructions are assembled from the fixed sentences with machine names fil
   await fresh.connect(new StreamableHTTPClientTransport(new URL(g.gw.url)));
   const changed = fresh.getInstructions();
   await fresh.close();
-  assert.match(changed, / Playtests go to 'test-mac' only, the one machine in Playtest or Both mode, never any other machine: leave out machine and open_test_copy picks it\. If 'test-mac' is down/, "turned-off machines are left out; one playtest machine gets v2's sentence");
+  assert.match(changed, / Playtests go to 'test-mac' only, the one machine in Playtests or Both mode, never any other machine: leave out machine and open_test_copy picks it\. If 'test-mac' is down/, "turned-off machines are left out; one playtest machine gets v2's sentence");
   assert.match(changed, /- Playtest in your own test copy \(open_test_copy\), not in the user's Studio/);
   assert.match(changed, /says where\. Copy it where you need it with save_image/, "fixed sentences keep their place in the order, on v2's lines");
 
@@ -213,7 +213,7 @@ test('instructions are assembled from the fixed sentences with machine names fil
   await third.connect(new StreamableHTTPClientTransport(new URL(g.gw.url)));
   const both = third.getInstructions();
   await third.close();
-  assert.match(both, / Playtests go to the machines in Playtest or Both mode, 'main-pc', 'test-mac', never any other machine:/);
+  assert.match(both, / Playtests go to the machines in Playtests or Both mode, 'main-pc', 'test-mac', never any other machine:/);
   assert.doesNotMatch(both, /never 'main-pc'/);
   assert.deepEqual(g.gw.router.playtestMachines(), ['main-pc', 'test-mac']);
   const pick = g.gw.router.pickPlaytestMachines({ state: { 'main-pc': { copies: 2 }, 'test-mac': { copies: 1 } } });

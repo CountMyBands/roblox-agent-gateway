@@ -529,7 +529,7 @@ export const TOOLS_FAULT_BY_REASON = Object.freeze({
 export const TOOLS_FAULT_PATTERNS = Object.freeze([
   ['roblox', String.raw`got no answer from|stopped answering|went away|did not respond within|no answer within|not responding|quarantined|Studio disconnected|quit unexpectedly|crashed|hasn't finished yet|Place is not open|Target is not reachable|No OnInvoke handler|another screen_capture was still in progress|access token was rejected|HTTP 5\d\d|Roblox (?:is down|returned an error|service)`],
   ['gateway', String.raw`^Gateway could not run|is not connected|link (?:broke|is down)|waits for its link|limit reached|waiting ahead|gateway restarted|update is waiting|could not save`],
-  ['user', String.raw`has not been granted|turned off|declined|rejected by the user|agentPlay: false|Playtests here is off|in (?:Playtest|Off|Developer) mode|in Playtest or Both mode`],
+  ['user', String.raw`has not been granted|turned off|declined|rejected by the user|agentPlay: false|Playtests here is off|in (?:Playtests?|Off|Editing|Developer) mode|in Playtests? or Both mode`],
   ['yours', String.raw`\bInvalid |needs an? |has no child '|^Name the|No run_playtest|No Rojo project|no machine is named|is not enabled in the gateway|Only the session|already ended|must be|is \d+ to \d+|not a valid|unknown (?:argument|tool|property|field)|attempt to (?:index|call|perform|compare|concatenate)|:\d+: |SyntaxError|Expected .+ got`],
 ]);
 
