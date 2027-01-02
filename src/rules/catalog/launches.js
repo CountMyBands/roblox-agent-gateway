@@ -37,6 +37,18 @@ export default [
     appliesTo: ['open_place', 'close_studio'],
     v2: 'new in v3',
   }),
+  // src/core/machineMode.js reads it (openPlaceHere): the launcher's refusal, and where open_place goes by itself
+  // (features/launch/freeMachine.js).
+  defineRule({
+    id: 'studio.launch.agentsMayOpen', title: 'Agents may open places here', group,
+    type: t.switch(), default: true, scopes: ['machine'], safetyRail: true, level: 'essential',
+    why: "Whether agents' open_place may open a Studio on this machine. They pick a machine nobody is using by themselves. Off: nothing opens here unless you ask for this machine. Test copies follow the Mode, and your own Open and Restart clicks are not affected.",
+    learnedFrom: { date: '2027-01-01', ref: 'the user: agents kept opening editing places on the PC they work on: "they should just find a open machine to use"' },
+    applies: 'immediately',
+    agentText: "{label} does not take agents' places, so nothing was opened there. Leave out machine and open_place picks one nobody is using. Only if the user asked for that PC in so many words: pass their words as user_asked.",
+    appliesTo: ['open_place', 'instructions', 'Devices'],
+    v2: 'new in v3',
+  }),
   defineRule({
     id: 'studio.launch.placesAgentsCantOpen', title: "Places agents can't open", group,
     type: t.list('placeId'), default: [], scopes: ['machine'], safetyRail: true, level: 'essential',

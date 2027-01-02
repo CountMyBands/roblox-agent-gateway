@@ -374,7 +374,7 @@ export const DEVICES_PERMISSIONS_FROM_HUB_TEXT = 'Only the hub gives permissions
 /**
  * The settings a paired device's own dashboard may change, for its own machine only.
  *
- * Why: Whoever is at a machine decides its Mode (machines.mode: Off, Developer, Playtest or Both) and how many test copies
+ * Why: Whoever is at a machine decides its Mode (machines.mode: Off, Developer, Playtest or Both), whether agents may open places there (studio.launch.agentsMayOpen) and how many test copies
  * it runs at once, and whether agents may open Blender there (blender.allowed) and how many slots it takes, and whether an
  * agent the user gave access may look into and fix that machine (machines.agentsMayFix). They can
  * stop its playtests, or lower its copies, without going to the hub. They also pick which
@@ -388,6 +388,7 @@ export const DEVICES_PERMISSIONS_FROM_HUB_TEXT = 'Only the hub gives permissions
  */
 export const DEVICES_OWN_MACHINE_SETTINGS = Object.freeze([
   'machines.mode',
+  'studio.launch.agentsMayOpen',
   'testCopies.maxPerMachine',
   'blender.allowed',
   'blender.slots',

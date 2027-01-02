@@ -60,12 +60,12 @@ export default [
     appliesTo: ['machine_check', 'machine_fix', 'machine_command', 'machine_restart', 'Devices'],
     v2: 'none: new in v3',
   }),
-  // src/core/machineMode.js reads it: router.playtestMachines() (test copies, wait_for_playtest's picks) and the
-  // launcher's refusal of agents' open_place.
+  // src/core/machineMode.js reads it: router.playtestMachines() (test copies, wait_for_playtest's picks), and Off also
+  // stops agents' open_place.
   defineRule({
     id: 'machines.mode', title: 'Mode', group,
     type: t.choice(['off', 'developer', 'playtest', 'both']), default: 'developer', hubDefault: 'both', scopes: ['machine'], safetyRail: true, level: 'essential',
-    why: "What agents may open on this machine. Developer: agents' open_place opens Studios here, and no test copy opens here. Playtest: agents' test copies and playtests go here, and agents' open_place does not open a Studio here. Both: either. Off: agents open nothing here. Your own Open and Restart clicks, and Studios already open, are not affected. The hub starts in Both with one test copy at a time, so a one-PC install can develop and playtest; other machines start in Developer.",
+    why: "What this machine is for. Developer: no playtests here. Playtest and Both: agents' test copies and playtests go here. Off: agents open nothing here. Whether agents open places to look at or edit is Agents may open places here. Your own Open and Restart clicks, and Studios already open, are not affected. The hub starts in Both with one test copy at a time, so a one-PC install can develop and playtest; other machines start in Developer.",
     learnedFrom: { date: '2026-12-19', ref: 'the user: "actual like modes for each device ... playtest mode, which only allows you to open up playtests, and ... developer mode ... it doesn\'t open playtest there"; then "Also have ... an off option"; replaces playtests.allowed ("Playtests here", rules schema 13; true became Playtest, false Developer)' },
     applies: 'immediately',
     agentText: "Playtests are not allowed on '{machine}'. They go to {allowed}: leave out machine and open_test_copy picks one. If something can only be tested on {where}, list it as untested and tell the user.",

@@ -9,7 +9,7 @@
 // basics (uptime, place, state).
 // On a phone the map is a plain list of the same machines (devicesPhone.js).
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden).
-import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, routeName, routeFailLine, ROUTE_WORDS, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords, modeMarks, MODES, blenderFailed, blenderOffer, blenderPost } from '../ui.js';
+import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, routeName, routeFailLine, ROUTE_WORDS, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords, modeChoices, MODES, blenderFailed, blenderOffer, blenderPost } from '../ui.js';
 import { get, getShared, peekShared, post, isHub, can, deviceMayChange } from '../api.js';
 import { projectPanel } from './projectPanel.js';
 import { PHONE_QUERY, phoneCard, phoneMachine, phoneOrder } from './devicesPhone.js';
@@ -26,12 +26,12 @@ const PANEL_W = 408; // 384px floating overlay + 24px clearance
 /** @param {number} n @param {string} one @param {string} [many] */
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** The machine panel's Mode rows, by the settings they write, named as the Settings page names them. */
-export const PLAYTEST_RULES = /** @type {Record<string, string>} */ ({ 'machines.mode': 'Mode', 'testCopies.maxPerMachine': 'Test copies at once', 'studio.launch.placesAgentsCantOpen': "Places agents can't open", 'blender.allowed': 'Can open Blender' });
+export const PLAYTEST_RULES = /** @type {Record<string, string>} */ ({ 'machines.mode': 'Mode', 'studio.launch.agentsMayOpen': 'Agents may open places here', 'testCopies.maxPerMachine': 'Test copies at once', 'studio.launch.placesAgentsCantOpen': "Places agents can't open", 'blender.allowed': 'Can open Blender' });
 export { MODES };
 /**
  * Which of a Mode's rows the machine panel shows under its control: Test copies at once where agents playtest
- * (Playtest, Both) or open Blender (a job takes test slots), Places agents can't open where agents' open_place opens
- * Studio (Developer, Both), Can open Blender in every Mode but Off.
+ * (Playtest, Both) or open Blender (a job takes test slots); the rest in every Mode but Off. Places agents can't open
+ * shows only while agents may open places there (playtestSection).
  * @param {string|null|undefined} mode @param {boolean} [blender] whether agents may open Blender there
  * @returns {{copies: boolean, places: boolean, blender: boolean}}
  */
@@ -1748,7 +1748,7 @@ export async function mount(ctx) {
       ? [
         selMachine?.studioAccount, selMachine?.reach, selMachine?.signIn,
         selMachine?.load?.cpuPercent, selMachine?.load?.memoryPercent, selMachine?.blender,
-        selMachine?.mode, selMachine?.testCopiesMax, selMachine?.placesAgentsCantOpen, data?.you?.mayChange, data?.you?.mayChangeOthers, data?.you?.permissions,
+        selMachine?.mode, selMachine?.agentsMayOpen, selMachine?.testCopiesMax, selMachine?.placesAgentsCantOpen, data?.you?.mayChange, data?.you?.mayChangeOthers, data?.you?.permissions,
         [...fixSaid.entries()].filter(([k]) => k.startsWith(`${sel.id}:`)),
         [...playtestSaid.entries()].filter(([k]) => k.startsWith(`${sel.id}|`)),
       ]
@@ -2119,11 +2119,10 @@ export async function mount(ctx) {
   /**
    * The machine panel's Mode section, above its Studio windows (the user 2026-12-19: "actual like modes for each
    * device"; it replaced 2026-12-15's Playtests here switch; this look is the design council's, 2026-12-20): Off,
-   * Developer, Playtest or Both (machines.mode), each choice its name over its two marks (modeMarks: a Studio window
-   * and a flask, full when agents may open that here), with the caption beside the heading saying what the marks
-   * mean. Off adds its one line. Then Can open Blender (with the versions the machine has, or that it has none, and an
-   * Install or Update row under it while something is missing there) in every Mode but Off, Test copies at once in Playtest and Both and where Blender is on, and Places agents can't open in
-   * Developer and Both: each place id a chip with its remove button always showing, then a form with the add box and
+   * Developer or Playtest (machines.mode; Both only where it is set already, modeChoices). Off adds its one line. Then
+   * Agents may open places here, and Can open Blender (with the versions the machine has, or that it has none, and an
+   * Install or Update row under it while something is missing there) in every Mode but Off, Test copies at once in Playtest and Both and where Blender is on, and Places agents can't open
+   * while agents may open places here: each place id a chip with its remove button always showing, then a form with the add box and
    * its Add button (Enter and Add are the same submit). Grey and quiet; a refusal is one line under the rows. A click
    * shows as chosen at once and falls back if the save is refused, so nothing dims while it saves.
    * The hub's own dashboard changes them on every machine; a paired device changes its own Mode and Test copies at
@@ -2141,9 +2140,12 @@ export async function mount(ctx) {
     /** A row's value: the one on its way while its save runs, else the map's. @param {string} rule @param {*} mapValue */
     const held = (rule, mapValue) => { const e = said(rule); return e?.busy && 'value' in e ? e.value : mapValue; };
     const mode = /** @type {string|null} */ (held('machines.mode', typeof m.mode === 'string' ? m.mode : null));
+    const openRule = 'studio.launch.agentsMayOpen';
+    const opens = held(openRule, m.agentsMayOpen === true) === true;
     const blenderRule = 'blender.allowed';
     const blender = held(blenderRule, m.blender?.allowed === true) === true;
     const show = modeRows(mode, blender);
+    const showPlaces = show.places && opens;
     const offer = blenderOffer(m.blender);
     // "Not installed" is said once: by the row with the Install button, where there is one.
     const blenderNote = offer?.text === 'Not installed' ? '' : blenderSays(m.blender);
@@ -2173,16 +2175,23 @@ export async function mount(ctx) {
     };
     return h('div', { class: 'dv-psec-group dv-pt', 'data-section': 'mode' },
       h('div', { class: 'dv-psec' },
-        h('span', { class: 'dv-pt-head' }, h('h3', null, PLAYTEST_RULES['machines.mode']), h('span', { class: 'dv-pt-cap' }, 'What agents can open')),
+        h('span', { class: 'dv-pt-head' }, h('h3', null, PLAYTEST_RULES['machines.mode']), h('span', { class: 'dv-pt-cap' }, 'What it is for')),
         mayMode ? null : h('span', { class: 'dv-pt-ro' }, icon('lock'), 'View only')),
       h('div', { class: `seg dv-mode${mayMode ? '' : ' ro'}`, role: 'radiogroup', 'aria-label': PLAYTEST_RULES['machines.mode'] },
-        MODES.map((o) => h('button', {
+        modeChoices(mode).map((o) => h('button', {
           type: 'button', role: 'radio', 'aria-checked': o.value === mode ? 'true' : 'false', class: o.value === mode ? 'on' : null,
           disabled: !may('machines.mode') || busy('machines.mode'),
           onclick: () => { if (o.value !== mode) void savePlaytestSetting(c.id, 'machines.mode', o.value); },
-        }, h('span', null, o.label), modeMarks(o.value)))),
+        }, o.label))),
       mode === 'off' ? h('div', { class: 'dv-pt-line' }, MODES.find((o) => o.value === mode)?.line ?? null) : null,
       show.copies || show.places || show.blender ? h('div', { class: 'dv-pt-rows' },
+        show.places ? h('div', { class: 'dv-pt-row', 'data-rule': openRule },
+          icon('studio'),
+          h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES[openRule]),
+          may(openRule) ? h('button', {
+            type: 'button', class: `switch${opens ? ' on' : ''}`, role: 'switch', 'aria-checked': String(opens), 'aria-label': PLAYTEST_RULES[openRule],
+            disabled: modeBusy || busy(openRule), onclick: () => void savePlaytestSetting(c.id, openRule, !opens),
+          }) : h('span', { class: 'dv-pt-v' }, opens ? 'On' : 'Off')) : null,
         show.blender && m.blender ? h('div', { class: 'dv-pt-row', 'data-rule': blenderRule },
           icon('blender'),
           h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES[blenderRule]),
@@ -2211,7 +2220,7 @@ export async function mount(ctx) {
             },
             onkeydown: (/** @type {*} */ e) => { if (e.key === 'Enter') e.target.blur(); },
           }) : h('span', { class: 'dv-pt-v mono' }, max === null ? '' : String(max))) : null,
-        show.places ? h('div', { class: 'dv-pt-places', 'data-rule': placesRule },
+        showPlaces ? h('div', { class: 'dv-pt-places', 'data-rule': placesRule },
           h('div', { class: 'dv-pt-row' },
             icon('ban'),
             h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES[placesRule]),
