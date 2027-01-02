@@ -18,7 +18,7 @@ import { discoverTests } from '../src/features/scripted/harness.js';
 import { createScriptList, emptyRoot, namesText } from '../src/features/scripted/scriptList.js';
 import { wrongWith } from '../src/features/scripted/codeCheck.js';
 import { placeScriptsFileOf, readPlaceScripts } from '../src/features/scripted/placeScripts.js';
-import { PLAYTESTS_SCRIPTED_EXPORT_LATE_PAUSE_MS, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN } from '../src/constants/playtests.js';
+import { PLAYTESTS_SCRIPTED_CODE_AT_ONCE, PLAYTESTS_SCRIPTED_EXPORT_LATE_PAUSE_MS, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN } from '../src/constants/playtests.js';
 
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-sources-')));
 const put = (root, files) => {
@@ -233,4 +233,38 @@ test("a project's list of place-only scripts: beside its project file, by path a
     [{ scripts: [{ path: 'Workspace.A', class: 'Script' }, { path: 'Workspace.B' }] }, /entry 2 .*"class"/], [{ scripts: [{ class: 'Script' }] }, /entry 1 .*"path"/], [{ scripts: ['Workspace.A'] }, /entry 1/],
     [{ scripts: [{ path: 'Workspace.A', class: 'Script', count: 0 }] }, /entry 1 .*"count"/], [{ scripts: [{ path: 'Workspace.A', class: 'Script', count: 1.5 }] }, /entry 1 .*"count"/],
   ]) assert.throws(() => list(value), (e) => { assert.match(e.message, said); assert.equal(e.fault, 'yours'); return true; }, JSON.stringify(value));
+});
+
+test('freeze: many runs at once take their code a few at a time; one that waited tests the folder as it is then and names what changed since its call', async () => {
+  const root = tmp();
+  const project = game(root);
+  const disk = diskLayer();
+  let reading = 0;
+  let most = 0;
+  let open = () => {};
+  const opened = new Promise((resolve) => { open = resolve; });
+  const { sources } = world({ layer: { ...disk, read: async (nodes, take) => {
+    // One file is the project file, read to know which files there are.
+    if (nodes.length === 1) return disk.read(nodes, take);
+    most = Math.max(most, ++reading);
+    await opened;
+    await disk.read(nodes, take);
+    reading--;
+  } } });
+  const said = [];
+  const early = Array.from({ length: PLAYTESTS_SCRIPTED_CODE_AT_ONCE }, (_, i) => sources.freeze({ id: `r${i}`, project }));
+  while (reading < PLAYTESTS_SCRIPTED_CODE_AT_ONCE) await new Promise((r) => { setTimeout(r, 5); });
+  let cancelled = false;
+  const gone = sources.freeze({ id: 'gone', project, halt: () => { if (cancelled) throw new Error('cancelled'); } });
+  const late = sources.freeze({ id: 'late', project, say: (text) => said.push(text) });
+  while (!said.some((text) => /^waiting to read/.test(text))) await new Promise((r) => { setTimeout(r, 5); });
+  cancelled = true;
+  await assert.rejects(gone, /cancelled/);
+  put(root, { 'src/Server/Round.lua': 'return "edited after the call"' });
+  open();
+  await Promise.all(early);
+  const run = await late;
+  assert.equal(most, PLAYTESTS_SCRIPTED_CODE_AT_ONCE);
+  assert.equal(read(path.join(run.repoDir, 'src/Server/Round.lua')), 'return "edited after the call"');
+  assert.deepEqual(run.changed, ['src/Server/Round.lua']);
 });

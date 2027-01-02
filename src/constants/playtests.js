@@ -2118,6 +2118,27 @@ export const PLAYTESTS_SCRIPTED_BASES_SUBDIR = 'playtest-bases';
 export const PLAYTESTS_SCRIPTED_EXPORT_PARALLEL_FILES = 32;
 
 /**
+ * Runs that take their code at the same moment: reading the project's files, and the script list Rojo makes of them.
+ *
+ * Why: alone a game of 7,000 files took 24 s, eight at once took 60 s each, and some 25 at once (every call an update had held)
+ *   over 200 s, so no copy opened for 3.5 minutes. With six the first copies open after about a minute and as many runs get
+ *   their code per minute.
+ * Applies to: run_playtest, open_test_copy and sync_test_copy (ref)
+ * Learned from: the update of 2027-01-02, 07:32Z
+ */
+export const PLAYTESTS_SCRIPTED_CODE_AT_ONCE = 6;
+
+/**
+ * A call that started a run answers after this long at the latest (ms), though the run still takes its code.
+ *
+ * Why: agents' programs give up on a call after a minute or less, and then have no run id to ask with. Within this time a
+ *   mistake in the call or the code is still answered at once.
+ * Applies to: run_playtest
+ * Learned from: two calls without a run id after the update of 2027-01-02
+ */
+export const PLAYTESTS_SCRIPTED_ANSWER_BY_MS = 20_000;
+
+/**
  * Wait before looking again at a project folder that changed while its code was being frozen (ms).
  *
  * Why: files are saved in bursts; the limit on the whole is the setting playtests.scripted.settleSeconds.

@@ -38,7 +38,7 @@ import { faultFromText, faultOf, isFault } from '../../core/fault.js';
 import { readStore } from '../../core/files.js';
 import {
   PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY, PLAYTESTS_SCRIPTED_CANCEL_TEXT, PLAYTESTS_SCRIPTED_CANCEL_AT_TEXT,
-  PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO, PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_CLOSE_FAILURE_CHARS, PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS,
+  PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO, PLAYTESTS_SCRIPTED_ANSWER_BY_MS, PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_CLOSE_FAILURE_CHARS, PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS,
   PLAYTESTS_SCRIPTED_DEFAULT_COPIES, PLAYTESTS_SCRIPTED_DESCRIPTION_HINT, PLAYTESTS_SCRIPTED_ERRORS_FROM_BEFORE_PLAY_SECONDS,
   PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS, PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_LOGS_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_MAX_ERRORS, PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUOTE_CHARS,
@@ -3053,6 +3053,8 @@ export function createFeature(ctx) {
     // Fetching main, or another checkout's work, may take a while: the call has its answer meanwhile.
     // On another PC, its app opens only what a running call names: it has done that first (began).
     if (!on && (args.change || args.source_dir || args.staged_dir || args.ref)) callCtx.placed?.();
+    // Many runs at once, as after an update, take longer than a call waits.
+    if (!on) setTimeout(() => callCtx.placed?.(), PLAYTESTS_SCRIPTED_ANSWER_BY_MS).unref();
     const held = heldPlace(project, callCtx);
     /** @type {import('./sources.js').Frozen} */
     let frozen;
@@ -3316,16 +3318,17 @@ export function createFeature(ctx) {
       try { for (const tree of await deps.exports?.live?.(project.id) ?? []) eachScript(tree, (key) => liveScripts.add(key)); } catch (e) { problem = errorText(e); }
       return { scripts: liveScripts, problem };
     };
+    // One of the few that read code now: each of these keeps the whole game in memory for a moment.
+    const rested = served ? await sources().turn(halted) : () => {};
     const looked = served ? live() : null;
     if (served) void saved?.then(live);
     // Every script a copy must hold, as Rojo builds the game from the frozen code; code Rojo cannot build opens no copy.
     const listAt = now();
     /** @type {ScriptNode} */
     let root;
-    try { [root] = await Promise.all([served ? served.scripts() : emptyRoot(), frozen.whole]); } catch (e) {
+    try { [root] = await Promise.all([served ? served.scripts() : emptyRoot(), frozen.whole]); await looked; } catch (e) {
       return { ...base, ok: false, error: `nothing was tested: ${errorText(e)}`, fault: /** @type {*} */ (e)?.fault ?? 'gateway' };
-    }
-    await looked;
+    } finally { rested(); }
     const listMs = now() - listAt;
     const { file: placeFile, list: placeList } = frozen.placeScripts;
     /** @type {RunCode} */
@@ -3677,7 +3680,7 @@ export function createFeature(ctx) {
     const on = hostOf(project);
     if (on && !from) {
       // Its tests are on another PC: the whole of its code is taken from there as it is now, for these files of it.
-      const frozen = await sources().freeze({ id: `copy_${crypto.randomUUID()}`, project, on, askedFrom: elsewhere(on) });
+      const frozen = await sources().freeze({ id: `copy_${crypto.randomUUID()}`, project, on, first: true, askedFrom: elsewhere(on) });
       try { return await injectHarness(projectRef, target, frozen.repoDir, `The harness and tests were written in from '${on}'; the game code is the copy's.`); } finally { await frozen.drop(); }
     }
     const repoDir = from ?? path.dirname(project.projectPath);
@@ -3705,7 +3708,7 @@ export function createFeature(ctx) {
     const { project } = found;
     const id = `copy_${crypto.randomUUID()}`;
     const on = hostOf(project);
-    const frozen = await sources().freeze({ id, project, on, askedFrom: elsewhere(on), ref, linkedRefs });
+    const frozen = await sources().freeze({ id, project, on, first: true, askedFrom: elsewhere(on), ref, linkedRefs });
     try {
       if (!frozen.mapsFiles) throw Object.assign(new Error(`${project.name}'s project file maps no files at ${ref}, so there is no code to put in a copy`), { fault: 'yours' });
       const served = /** @type {import('../rojo/exports.js').Served} */ (need('exports').open({
