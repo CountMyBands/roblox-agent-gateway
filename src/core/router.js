@@ -792,11 +792,12 @@ export class Router {
   }
 
   /**
-   * An open Studio for a tool that any of them answers alike (TOOLS_ANY_STUDIO): on the machine named, if one was, else the
-   * hub's last. What was given when there is none. @param {string} tool @param {*} given @returns {Promise<*>}
+   * An open Studio for a tool that any of them answers alike (TOOLS_ANY_STUDIO): on the machine named, if one was, else on one
+   * that takes agents' places (studio.launch.agentsMayOpen) before any that does not, and the hub's last of each. What was given when there is none. @param {string} tool @param {*} given @returns {Promise<*>}
    */
   async #anyStudio(tool, given) {
-    const order = (/** @type {string} */ m) => (m === String(given ?? '').trim() ? 0 : m === this.hub() ? 2 : 1); // not-a-rule: an order
+    const open = this.openPlaceMachines();
+    const order = (/** @type {string} */ m) => (m === String(given ?? '').trim() ? 0 : (open.includes(m) ? 1 : 3) + (m === this.hub() ? 1 : 0)); // not-a-rule: an order
     const { studios } = await this.listStudios();
     const able = studios.map((s) => ({ id: s.target_studio_id, machine: this.#machineOf(s.target_studio_id) ?? '' }))
       .filter((s) => this.backends.get(s.machine)?.tools.some((x) => x.name === tool) && !this.#offOn(s.machine).has(tool));
