@@ -220,6 +220,8 @@ test('a project is added on the PC of the agent that names it, its name means th
   const at = path.join(art, 'game', 'default.project.json');
   fs.mkdirSync(path.dirname(at), { recursive: true });
   fs.writeFileSync(at, JSON.stringify({ name: 'Hollow Game', servePlaceIds: [555], tree: { $className: 'DataModel' } }));
+  assert.match((await ask('paired', 'rojo_project', { action: 'add', project_path: at })).text, /'imac' may not manage Rojo projects/, 'the switch for its agents comes first');
+  set('devices.canManageRojo', true);
   assert.match((await ask('paired', 'rojo_project', { action: 'add', project_path: at })).text, /'imac' does not host Rojo projects.*Machine may host Rojo projects/, 'only once its setting says so');
   set('rojo.mayHost', 'yes');
   const added = { hub: await ask('hub', 'rojo_project', { action: 'add', project_path: at }), paired: await ask('paired', 'rojo_project', { action: 'add', project_path: at }) };
