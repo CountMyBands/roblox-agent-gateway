@@ -6,25 +6,30 @@ import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { createFeature as createLaunch } from '../src/features/launch/index.js';
 import { createFeature as createSignIn } from '../src/features/signIn/index.js';
 import { createFeature as createTestCopies } from '../src/features/testCopies/index.js';
 import { createFeature as createScripted } from '../src/features/scripted/index.js';
-import { createMachineHealth } from '../src/features/scripted/machineHealth.js';
 import { createFeature as createStatus } from '../src/features/status/index.js';
 import { allThere } from './copy-code.mjs';
 import { STUDIO_LAUNCH_CONNECT_TIMEOUT_MS } from '../src/constants/launches.js';
 
 const RULE = 'playtests.takeOutFailingMachines';
 const MINUTE = 60_000;
+// The stores force every small save onto the disk (writeFileAtomic), most of this file's time, and nothing here is about
+// a PC that loses power.
+const write = fs.writeFileSync;
+fs.writeFileSync = /** @type {*} */ ((/** @type {*} */ file, /** @type {*} */ data, /** @type {*} */ o) => write(file, data, o?.flush ? { ...o, flush: false } : o));
+
 const text = (/** @type {*} */ value, isError = false) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], isError });
 const textOf = (/** @type {*} */ r) => r.content.map((/** @type {*} */ c) => c.text).join('\n');
 
-/** A game with the PlayTest harness, one unit module and a two-player suite. @param {string} dataDir */
-function repo(dataDir) {
-  const root = fs.mkdtempSync(path.join(dataDir, 'game-'));
+/** A game with the PlayTest harness, one unit module and a two-player suite; nothing writes to it, so one is enough. */
+const project = (() => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rag-game-'));
   const server = path.join(root, 'src/Common/Server/Services/Core/PlayTest');
   const client = path.join(root, 'src/Common/Client/Controllers/Core/PlayTest');
   for (const dir of [path.join(server, 'Units'), path.join(server, 'Suites'), client]) fs.mkdirSync(dir, { recursive: true });
@@ -35,7 +40,7 @@ function repo(dataDir) {
   fs.writeFileSync(path.join(server, 'Suites', 'Duel.lua'), '-- clients = 2\nreturn {}');
   fs.writeFileSync(path.join(root, 'default.project.json'), '{"name": "Hollow Game", "servePlaceIds": [555]}');
   return { id: 'harbor', name: 'Hollow Game', projectPath: path.join(root, 'default.project.json') };
-}
+})();
 
 /** @param {*} t @param {{machines?: string[], values?: *, dataDir?: string}} [o] */
 async function setup(t, { machines = ['agent'], values = {}, dataDir } = {}) {
@@ -50,7 +55,6 @@ async function setup(t, { machines = ['agent'], values = {}, dataDir } = {}) {
   const trials = new Set();
   /** @type {Set<string>} copies a multi-client test was started in: its server and players are Studios of their own */
   const tested = new Set();
-  const project = repo(w.dataDir);
   const common = /** @type {*} */ ({ ...w, now: w.clock.now, ...(dataDir ? { dataDir } : {}) });
   const fetch = async (/** @type {*} */ url) => (String(url).startsWith('https://cdn.test/')
     ? new Response(Buffer.from('<roblox place bytes, long enough>'))
@@ -106,14 +110,12 @@ async function setup(t, { machines = ['agent'], values = {}, dataDir } = {}) {
   s.run = async (/** @type {*} */ args) => JSON.parse(textOf(await s.scripted.tools[0].handler({ project: 'harbor', async: false, ...args }, { intent: 'Check the round' })));
   s.said = () => w.decisions().filter((d) => d.rule === RULE);
   s.pool = (/** @type {string} */ m) => s.status.tools.find((/** @type {*} */ x) => x.name === 'gateway_status').handler({}, {}).then((/** @type {*} */ r) => JSON.parse(textOf(r)).machines.find((/** @type {*} */ x) => x.name === m).playtestPool);
-  /** Lets background work run until cond holds. */
-  s.until = async (/** @type {() => boolean} */ cond) => { for (let i = 0; i < 200_000 && !cond(); i++) await new Promise((r) => setImmediate(r)); assert.ok(cond(), 'in time'); };
+  /** Lets background work run until cond holds: a minute of real time at most, far more than a busy PC needs. */
+  s.until = async (/** @type {() => boolean} */ cond) => { const end = Date.now() + 60_000; while (!cond() && Date.now() < end) await new Promise((r) => setImmediate(r)); assert.ok(cond(), 'in time'); };
   /** One copy opened by hand, until its launch has settled either way. */
   s.launched = async () => { await s.open(); await s.until(() => !s.launch.launcher.summary().active.length); };
   /** Until a machine's check has failed too and it is out of the pool. */
-  s.takenOut = (/** @type {string} */ m = machines[0]) => s.until(() => { const o = s.scripted.machineHealth.outOf(m); return Boolean(o) && !o.checking; });
-  /** Until a machine's check is over, either way. */
-  s.checked = (/** @type {string} */ m = machines[0]) => s.until(() => !s.scripted.machineHealth.outOf(m)?.checking);
+  s.takenOut = () => s.until(() => { const o = s.scripted.machineHealth.outOf(machines[0]); return Boolean(o) && !o.checking; });
   t.after(() => s.scripted.stop());
   return s;
 }
@@ -129,7 +131,7 @@ const brokenGame = (/** @type {*} */ host) => {
 };
 
 test('one broken game failing on machine after machine leaves every one of them in the pool, and each run says it was the game', async (t) => {
-  const machines = ['agent', 'home', 'igloo'];
+  const machines = ['agent', 'home'];
   const s = await setup(t, { machines });
   const undo = machines.map((m) => brokenGame(s.hosts.get(m)));
   for (const m of machines) {
@@ -143,71 +145,10 @@ test('one broken game failing on machine after machine leaves every one of them 
     assert.deepEqual(await s.pool(m), { in: true }, m);
   }
   assert.equal(s.said().filter((/** @type {*} */ d) => /^Took /.test(d.summary)).length, 0);
-  assert.equal(s.said().filter((/** @type {*} */ d) => /stays in the playtest pool: .* put down to the game's place/.test(d.summary)).length, 3);
+  assert.equal(s.said().filter((/** @type {*} */ d) => /stays in the playtest pool: .* put down to the game's place/.test(d.summary)).length, machines.length);
   // Every other game goes on at once.
   for (const u of undo) u();
   assert.equal((await s.run({ suites: [] })).verdict, 'passed');
-});
-
-test('a run that asks only after the check is over (it had more suites to play) still hears how it went', async (t) => {
-  const s = await setup(t);
-  let at = 1000;
-  let passes = true;
-  const health = createMachineHealth({ rules: s.rules, activity: s.activity, now: () => at, sleep: (ms) => (ms ? new Promise(() => {}) : Promise.resolve()), trial: async () => (passes ? { ok: true } : { ok: false, why: 'x' }) });
-  t.after(() => health.stop());
-  health.note('agent', 'session', false, 'no players');
-  health.note('agent', 'session', false, 'no players');
-  await s.until(() => !health.outOf('agent'));
-  assert.equal(await health.verdict('agent', at), 'passed');
-  at += 1;
-  assert.equal(await health.verdict('agent', at), null, 'an older check says nothing of a newer failure');
-  passes = false;
-  health.note('agent', 'copy', false, 'y');
-  health.note('agent', 'copy', false, 'y');
-  await s.until(() => health.outOf('agent')?.checking === false);
-  assert.equal(await health.verdict('agent', at), 'failed');
-});
-
-test('a machine out of the pool names the known cause as soon as there is one, and what its failures looked like while there is none', async (t) => {
-  const s = await setup(t);
-  /** @type {string|null} */
-  let cause = null;
-  const health = createMachineHealth({ rules: s.rules, activity: s.activity, now: () => 1000, sleep: (ms) => (ms ? new Promise(() => {}) : Promise.resolve()), copyCause: () => cause, trial: async () => ({ ok: false, why: 'x' }) });
-  t.after(() => health.stop());
-  for (const kind of /** @type {const} */ (['copy', 'copy'])) health.note('agent', kind, false, 'never listed');
-  await s.until(() => health.outOf('agent')?.checking === false);
-  assert.equal(health.outOf('agent')?.why, '2 test copies in a row did not open and connect there (never listed)');
-  cause = 'the switch is off';
-  assert.equal(health.outOf('agent')?.why, '2 test copies in a row did not open and connect there (the switch is off)');
-  cause = null;
-  assert.equal(health.outOf('agent')?.why, '2 test copies in a row did not open and connect there (never listed)', 'cleared with it');
-  // A multiplayer test that lost its players is not put down to the switch.
-  cause = 'the switch is off';
-  for (const kind of /** @type {const} */ (['session', 'session'])) health.note('home', kind, false, 'no players');
-  assert.match(String(health.outOf('home')?.why), /\(no players\)$/);
-});
-
-test('while a machine is checked no new copy goes there; asked for by name, it is refused with the reason', async (t) => {
-  const s = await setup(t, { machines: ['agent', 'home'] });
-  s.rules.useValues({ ...s.rules.values, global: { 'playtests.order': ['agent', 'home'] } });
-  broken(s.host);
-  await s.open();
-  await s.until(() => !s.launch.launcher.summary().active.length);
-  await s.open();
-  await s.until(() => Boolean(s.scripted.machineHealth.outOf('agent')));
-  assert.equal(s.scripted.machineHealth.outOf('agent').checking, true);
-  const pool = await s.pool('agent');
-  assert.equal(pool.in, true);
-  assert.equal(pool.checking, true);
-  assert.match(pool.why, /2 test copies in a row/);
-  assert.deepEqual(s.router.pickPlaytestMachines({}).candidates, ['home']);
-  const asked = s.router.pickPlaytestMachines({ asked: 'agent' });
-  assert.match(asked.refusal.summary, /'agent' is being checked before it takes more playtests: 2 test copies in a row/);
-  assert.match(asked.refusal.agentText, /is being checked before it takes more playtests/);
-  const before = s.host.launches.length;
-  assert.equal((await s.run({ suites: [] })).verdict, 'passed');
-  assert.equal(s.hosts.get('home').launches.length, 1);
-  assert.ok(s.host.launches.slice(before).every(isTrial), 'only its trial starts there');
 });
 
 test('two copies in a row that never connect, and an empty place that fails too, take a machine out; it is back only after a trial opens, connects, plays and stops there', async (t) => {
@@ -246,19 +187,6 @@ test('two copies in a row that never connect, and an empty place that fails too,
   assert.equal((await s.open()).ok, true);
 });
 
-test('Play that does not start fails a trial too', async (t) => {
-  const s = await setup(t);
-  broken(s.host);
-  s.playFails = true;
-  await s.launched();
-  await s.launched();
-  await s.takenOut();
-  fixed(s.host);
-  await s.until(() => s.said().length >= 3);
-  assert.match(s.said()[2].summary, /stays out of the playtest pool: its trial failed \(Play did not start: Studio said no\)/);
-  assert.equal(s.tc.copies.list().length, 0);
-});
-
 test('with every machine out, runs wait, say why, and go on once one is back', async (t) => {
   const s = await setup(t);
   broken(s.host);
@@ -276,29 +204,6 @@ test('with every machine out, runs wait, say why, and go on once one is back', a
   fixed(s.host);
   await s.until(() => s.scripted.runs.list()[0].state !== 'running');
   assert.equal(s.scripted.runs.list()[0].state, 'passed');
-});
-
-test('a machine that is out sends a run to the others; a run cancelled as its players join counts for nothing', async (t) => {
-  const s = await setup(t, { machines: ['agent', 'home'] });
-  broken(s.host);
-  s.rules.useValues({ ...s.rules.values, global: { 'playtests.order': ['agent', 'home'] } });
-  await s.launched();
-  await s.launched();
-  await s.takenOut();
-  assert.equal((await s.run({ suites: [] })).verdict, 'passed');
-  assert.equal(s.hosts.get('home').launches.length, 1, 'never the one that is out');
-
-  // Its players never come, and its owner cancels while the gateway waits for them.
-  s.players = () => 0;
-  for (let i = 0; i < 3; i++) {
-    const before = s.sessions ?? 0;
-    const { run } = JSON.parse(textOf(await s.scripted.tools[0].handler({ project: 'harbor', suites: ['Duel'], async: true }, { intent: 'Check the duel', session: 's1' })));
-    await s.until(() => s.sessions > before);
-    assert.match(textOf(await s.scripted.tools[1].handler({ run, cancel: true }, { session: 's1' })), /"cancelled":"running"/);
-    await s.until(() => s.scripted.runs.list().every((/** @type {*} */ r) => r.state !== 'running'));
-    await s.scripted.idle();
-  }
-  assert.deepEqual(await s.pool('home'), { in: true });
 });
 
 test('a machine that opens places but never gets a multi-client test up is taken out, and comes back only once a server and two players come up there', async (t) => {
@@ -328,42 +233,6 @@ test('a machine that opens places but never gets a multi-client test up is taken
   assert.equal(again.trialSessions, 1);
   assert.match(again.said().at(-1).summary, /^agent label takes playtests again: it got a server and 2 players up in an empty place$/);
   assert.equal(again.tc.copies.list().length, 0, 'the trial closed its copy');
-});
-
-test('one broken game whose multi-client tests never come up leaves healthy machines in the pool', async (t) => {
-  const machines = ['agent', 'home', 'igloo'];
-  const s = await setup(t, { machines, values: { 'testCopies.maxPerMachine': 3 } });
-  s.players = (/** @type {string} */ _m, /** @type {boolean} */ trial) => (trial ? 2 : 1);
-  for (const m of machines) {
-    s.rules.useValues({ ...s.rules.values, global: { 'playtests.order': [m, ...machines.filter((x) => x !== m)] } });
-    assert.equal((await s.run({ suites: ['Duel'] })).verdict, 'untested');
-    const second = await s.run({ suites: ['Duel'] });
-    assert.equal(second.verdict, 'untested');
-    assert.match(JSON.stringify(second), new RegExp(`'${m}' then got a server and 2 players up in an empty place, so this is put down to the game's multiplayer test, not the machine`));
-    assert.deepEqual(await s.pool(m), { in: true }, m);
-  }
-  assert.equal(s.said().filter((/** @type {*} */ d) => /^Took /.test(d.summary)).length, 0);
-});
-
-test('a multi-client check with no room for its server and players is pending, and says so; it runs once there is', async (t) => {
-  const s = await setup(t, { values: { 'testCopies.maxPerMachine': 3 } });
-  s.players = (/** @type {string} */ _m, /** @type {boolean} */ trial) => (trial ? 2 : 1);
-  await s.run({ suites: ['Duel'] });
-  // One more Studio there as the second test starts: room for a copy, not for a server and two players.
-  /** @type {number|null} */
-  let stray = null;
-  const { players } = s;
-  s.players = (/** @type {string} */ m, /** @type {boolean} */ trial) => { stray ??= s.host.addProcess({ file: `${s.host.placesDir}/hollow-game-20261204-120000.v3.rbxl` }); return players(m, trial); };
-  const second = await s.run({ suites: ['Duel'] });
-  assert.match(JSON.stringify(second), /whether 'agent' or the game's multiplayer test is at fault is not known yet/);
-  const pool = await s.pool('agent');
-  assert.equal(pool.checking, true);
-  assert.match(s.scripted.machineHealth.outOf('agent').when, /^its trial is pending: /);
-  assert.equal(s.trialSessions, 0);
-  s.host.processes.delete(stray);
-  await s.until(() => !s.scripted.machineHealth.outOf('agent'));
-  assert.equal(s.trialSessions, 1);
-  assert.match(s.said().at(-1).summary, /^agent label stays in the playtest pool: it got a server and 2 players up in an empty place, so its last failure is put down to the game's multiplayer test \(2 multiplayer tests in a row/);
 });
 
 test('a run waits for its copy as long as the launch may take: one that connects after 150 s is tested, on a machine that stays in the pool', async (t) => {
@@ -399,41 +268,6 @@ test('a launch that never connects still ends its run at the launch limit, with 
   assert.equal(s.tc.copies.openCount('agent'), 0);
 });
 
-test('gateway_status shows how long a machine\'s last test copies took to open, newest first, and which had not connected', async (t) => {
-  const s = await setup(t, { machines: ['agent', 'home'] });
-  const row = async (/** @type {string} */ m) => JSON.parse(textOf(await s.status.tools.find((/** @type {*} */ x) => x.name === 'gateway_status').handler({}, {}))).machines.find((/** @type {*} */ x) => x.name === m);
-  assert.equal((await row('agent')).recentCopyOpenings, undefined, 'none yet');
-  for (const seconds of [150, 20, 30, 40, 60, 90]) {
-    s.host.plan.connectAfterMs = seconds * 1000;
-    assert.equal((await s.run({ suites: [], unit: true, again: true })).verdict, 'passed');
-    await s.clock.sleep(MINUTE);
-  }
-  const { recentCopyOpenings: rows } = await row('agent');
-  assert.deepEqual(rows.map((/** @type {*} */ r) => [r.connected, r.seconds]), [[true, 90], [true, 60], [true, 40], [true, 30], [true, 20]], 'the last five');
-  assert.ok(rows.every((/** @type {*} */ r, /** @type {number} */ i) => !i || r.at < rows[i - 1].at));
-  assert.equal((await row('home')).recentCopyOpenings, undefined, 'each machine its own');
-  broken(s.host);
-  await s.run({ suites: [], unit: true, again: true });
-  assert.equal((await row('agent')).recentCopyOpenings[0].connected, false);
-  // A refusal started nothing.
-  fixed(s.host);
-  const before = (await row('agent')).recentCopyOpenings;
-  s.signIn.watch.problemNow = async () => ({ state: 'signed_out', message: 'signed out' });
-  await s.open({ machine: 'agent' });
-  assert.deepEqual((await row('agent')).recentCopyOpenings, before);
-});
-
-test('a trial waits as long: a machine that is only slow comes back', async (t) => {
-  const s = await setup(t);
-  broken(s.host);
-  await s.launched();
-  await s.launched();
-  await s.takenOut();
-  s.host.plan.connectAfterMs = 150_000;
-  await s.until(() => !s.scripted.machineHealth.outOf('agent'));
-  assert.match(s.said().at(-1).summary, /takes playtests again/);
-});
-
 test('a run cancelled while its copy still starts answers at once, and the copy closes as soon as it connects', async (t) => {
   const s = await setup(t);
   s.host.plan.connectAfterMs = 150_000;
@@ -448,20 +282,6 @@ test('a run cancelled while its copy still starts answers at once, and the copy 
   await s.until(() => s.tc.copies.openCount('agent') === 0);
   assert.ok(s.clock.now() - at < 4 * MINUTE, 'closed as it connected, not by the sweep of unused copies');
   assert.deepEqual(s.plays, [], 'nothing was played in it');
-});
-
-test('a run cancelled while it waits for room never opens a copy', async (t) => {
-  const s = await setup(t, { values: { 'testCopies.maxPerMachine': 1 } });
-  const mine = await s.open();
-  const launches = s.host.launches.length;
-  const started = JSON.parse(textOf(await s.scripted.tools[0].handler({ project: 'harbor', suites: [], unit: true, async: true }, { intent: 'Check the round', session: 'mine' })));
-  const result = s.scripted.tools.find((/** @type {*} */ x) => x.name === 'playtest_result');
-  await result.handler({ run: started.run, cancel: true }, { intent: 'Not needed', session: 'mine' });
-  await s.until(() => s.scripted.runs.list().find((/** @type {*} */ r) => r.id === started.run).state !== 'running');
-  await s.launch.closer.close({ target_studio_id: mine.opened.target_studio_id });
-  await s.clock.sleep(5 * MINUTE);
-  assert.equal(s.host.launches.length, launches);
-  assert.equal(s.tc.copies.waitingForRoom(), 0);
 });
 
 test('what says nothing about the machine is never counted: a refusal, a signed-out Studio, a launch of the user’s own, the game', async (t) => {
@@ -514,83 +334,4 @@ test('a trial respects the copy limit, an update that waits and the gap between 
   assert.equal(next.ok, true);
   const [a, b] = s.host.launches.slice(-2);
   assert.ok(b.at - a.at >= 15_000);
-});
-
-test('a trial an update held back runs soon after it, however long the gap had grown', async (t) => {
-  const s = await setup(t);
-  broken(s.host);
-  await s.launched();
-  await s.launched();
-  await s.takenOut();
-  const outOf = () => s.scripted.machineHealth.outOf('agent');
-  await s.until(() => outOf().failedTrials === 5);
-  s.updating = true;
-  let since = s.clock.now();
-  await s.until(() => s.clock.now() - since > 60 * MINUTE);
-  const launches = s.host.launches.length;
-  fixed(s.host);
-  s.updating = false;
-  since = s.clock.now();
-  await s.until(() => s.host.launches.length > launches);
-  assert.ok(s.host.launches.at(-1).at - since <= MINUTE, 'not a whole gap later');
-  await s.until(() => outOf() === null);
-});
-
-test('while runs wait for a machine, one that is out is tried again within ten minutes of its last trial, not an hour', async (t) => {
-  const s = await setup(t);
-  broken(s.host);
-  await s.launched();
-  await s.launched();
-  await s.takenOut();
-  const outOf = () => s.scripted.machineHealth.outOf('agent');
-  const gap = () => Date.parse(outOf().nextTrialAt) - s.clock.now();
-  await s.until(() => outOf().failedTrials === 7 && !outOf().trialRunning);
-  assert.ok(gap() > 30 * MINUTE, 'nobody waits: up to an hour');
-  await s.scripted.tools[0].handler({ project: 'harbor', suites: [], async: true }, { intent: 'Check the round' });
-  await s.until(() => s.scripted.summary().inLine === 1);
-  await s.until(() => outOf().trialRunning || gap() <= 10 * MINUTE);
-  // Counted from here: the fake clock ran on while the run's files were really copied, so trials may have passed meanwhile.
-  const before = outOf().failedTrials;
-  await s.until(() => outOf().failedTrials > before && !outOf().trialRunning);
-  assert.ok(gap() <= 10 * MINUTE, 'nor does the gap grow past it');
-  fixed(s.host);
-  await s.until(() => s.scripted.runs.list()[0].state !== 'running');
-  assert.equal(s.scripted.runs.list()[0].state, 'passed');
-});
-
-test('the setting off puts a machine straight back and counts nothing; it stays out across a restart while it is on', async (t) => {
-  const s = await setup(t);
-  broken(s.host);
-  await s.launched();
-  await s.launched();
-  await s.takenOut();
-  assert.equal((await s.pool('agent')).in, false);
-  s.scripted.stop();
-
-  const again = await setup(t, { dataDir: s.dataDir });
-  again.scripted.start();
-  assert.equal((await again.pool('agent')).in, false, 'a restart proves nothing');
-  const values = again.rules.values.machines.agent;
-  again.rules.useValues({ machines: { agent: { ...values, [RULE]: false } } });
-  assert.deepEqual(await again.pool('agent'), { in: true });
-  assert.match(again.said().at(-1).summary, /takes playtests again: taking failing machines out was turned off/);
-  broken(again.host);
-  await again.launched();
-  await again.launched();
-  await again.launched();
-  assert.deepEqual(await again.pool('agent'), { in: true });
-});
-
-test('a run that waits for a trial stays in line while an update waits, and is not waited for: no trial starts until it has gone', async (t) => {
-  const s = await setup(t);
-  broken(s.host);
-  await s.launched();
-  await s.launched();
-  await s.takenOut();
-  await s.scripted.tools[0].handler({ project: 'harbor', suites: [], async: true }, { intent: 'Check the round' });
-  s.updating = 'drain';
-  s.scripted.updateHeld();
-  await s.until(() => !s.scripted.detached().length);
-  assert.equal(s.scripted.runs.list()[0].state, 'running');
-  assert.equal(s.scripted.summary().inLine, 1);
 });

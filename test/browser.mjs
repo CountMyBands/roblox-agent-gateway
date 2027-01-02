@@ -40,12 +40,13 @@ export async function openBrowser({ width = 1280, height = 800 } = {}) {
     '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--hide-scrollbars',
     '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
     '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, '--force-device-scale-factor=1', 'about:blank',
-  ], { stdio: 'ignore' });
+  ], { stdio: 'ignore', windowsHide: true });
+  const ended = new Promise((resolve) => { chrome.once('exit', resolve); chrome.once('error', resolve); });
   const close = async () => {
     try { ws?.close(); } catch { /* closed */ }
     try { chrome.kill(); } catch { /* gone */ }
-    await sleep(300);
-    try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* Chrome may still hold a file */ }
+    await Promise.race([ended, sleep(5000)]);
+    try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* Chrome may still hold a file */ }
   };
   /** @type {WebSocket|null} */
   let ws = null;
@@ -101,7 +102,10 @@ export async function openBrowser({ width = 1280, height = 800 } = {}) {
         if (!/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(url)) throw new Error('the test browser opens loopback pages only');
         const loaded = new Promise((resolve) => { onLoad = () => resolve(null); });
         await send('Page.navigate', { url });
-        await Promise.race([loaded, sleep(15000)]);
+        // Cleared once loaded: a timer left running kept every browser test file open 15 s after its last test.
+        /** @type {NodeJS.Timeout|undefined} */ let timer;
+        await Promise.race([loaded, new Promise((resolve) => { timer = setTimeout(resolve, 15000); })]);
+        clearTimeout(timer);
       },
       async waitFor(js, ms = BUSY_PC_MS, what = js) {
         const until = Date.now() + Math.max(ms, BUSY_PC_MS);

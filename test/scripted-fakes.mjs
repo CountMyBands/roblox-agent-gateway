@@ -11,6 +11,13 @@ import { allThere } from './copy-code.mjs';
 
 export const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-scripted-'));
 export const text = (value, isError = false) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], isError });
+/** Waits for something, at most a minute (a busy PC), so a run that never gets there fails its test instead of hanging the file. */
+export async function until(ready, what = '') {
+  for (const by = Date.now() + 60_000; !ready();) {
+    if (Date.now() > by) throw new Error(`never came: ${what || ready}`);
+    await new Promise((r) => { setTimeout(r, 3); });
+  }
+}
 export const textOf = (r) => (r?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
 
 /** A game repo with the harness, two units (and a .server script that is skipped), server and client suites. */

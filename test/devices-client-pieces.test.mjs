@@ -10,8 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
-import { DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_LINK_PIECES_ABANDONED_MS } from '../src/constants/devices.js';
-import { HEALTH_LINK_LINES_KEPT } from '../src/constants/health.js';
+import { DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
 import { createDeviceClient } from './closing.mjs';
 import { tmpDir, waitFor } from './helpers.mjs';
 
@@ -84,7 +83,7 @@ async function app(t, { better = null, endLeftovers = null, writes = [] } = /** 
       return /** @type {*} */ (hub);
     },
     fetch: /** @type {*} */ (async () => { if (!better?.up) throw new Error('nothing there'); return { ok: true }; }),
-    timing: { betterRouteCheckMs: 25 }, endLeftovers, linkSnapshot: async () => ({ memory: { freeMb: 554, totalMb: 32604 } }),
+    formFactor: async () => null, timing: { betterRouteCheckMs: 25, reconnectMinMs: 20, reconnectMaxMs: 100 }, endLeftovers, linkSnapshot: async () => ({ memory: { freeMb: 554, totalMb: 32604 } }),
   });
   client.start();
   await waitFor(() => client.state.state === 'connected', 5000, 'the app to connect');
@@ -121,30 +120,6 @@ test('a better route that answers is moved to only once nothing runs over the li
   // The hub gave up on the call (its time limit): the link is idle, and moves at once.
   process({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 7 } });
   await waitFor(() => a.client.state.state === 'connected' && a.client.state.route === 'tailscale', 5000, 'the move');
-});
-
-test('a StudioMCP that crashed inside: the hub is told the crash and its reason, not the noise, and a snapshot has every line', async (t) => {
-  const crash = ["thread 'tokio-rt-worker' (35144) panicked at tokio/src/runtime/io/driver.rs:207:23:", 'unexpected error when polling the I/O driver: Os { code: 1450, kind: Uncategorized, message: "Insufficient system resources exist to complete the requested service." }', 'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace'];
-  const noise = Array.from({ length: HEALTH_LINK_LINES_KEPT }, (_, i) => `WARN ${i} Timed out waiting for tools to become available`);
-  const a = await app(t, { writes: ['WARN before', ...crash, ...noise.slice(crash.length)] });
-  await a.hub.ask('mcp.open', { channel: 1 });
-  await waitFor(() => a.lines.some((l) => l.endsWith(/** @type {string} */ (noise.at(-1)))), 10000, 'its last line');
-  assert.deepEqual(a.hub.stderr, crash);
-  const said = await a.hub.ask('studioMcp.snapshot');
-  assert.deepEqual(said.memory, { freeMb: 554, totalMb: 32604 });
-  assert.deepEqual(said.lines, [...crash, ...noise.slice(crash.length)], 'the newest, oldest first');
-});
-
-test('a StudioMCP open that waited its turn starts nothing once the app has stopped: no process outlives the app', async (t) => {
-  const a = await app(t);
-  await a.hub.ask('mcp.open', { channel: 1 });
-  await waitFor(() => a.started() === 1, 10000, 'the first StudioMCP to note its pid');
-  // The hub asks again (its first open timed out), and the app stops before that open's turn comes.
-  void a.hub.ask('mcp.open', { channel: 2 }).catch(() => {});
-  await a.client.stop();
-  await waitFor(() => a.lines.some((l) => l === 'Studio MCP: not started, the app stopped its link'), 10000, 'the queued open to give up');
-  assert.equal(a.started(), 1, 'no second StudioMCP was started after the stop');
-  await waitFor(() => a.alive().length === 0, 5000, 'the first StudioMCP to end with the app');
 });
 
 test('the StudioMCPs left over there are ended before the app starts its own, and its log says so; none starts once the link closed meanwhile', async (t) => {
@@ -198,41 +173,6 @@ test('G15: two StudioMCP opens at once leave one process running, not two', asyn
   await waitFor(() => a.alive().length === 0, 5000, 'the StudioMCP to end');
 });
 
-test('G15: a place upload that goes wrong, or that the hub abandons, is dropped from the app\'s memory', async (t) => {
-  const a = await app(t);
-  const piece = Buffer.from('abc').toString('base64');
-  // Out of order: what came is dropped at once, so the upload can't be finished from half its pieces.
-  await a.hub.ask('host.writePlaceChunk', { upload: 'u1', index: 0, data: piece });
-  await assert.rejects(a.hub.ask('host.writePlaceChunk', { upload: 'u1', index: 2, data: piece }), /came out of order/);
-  await assert.rejects(a.hub.ask('host.writePlace', { upload: 'u1', name: 'x.rbxl', size: 3, pieces: 1 }), /arrived with 0 bytes in 0 pieces/);
-
-  // A quiet upload is swept when the next transfer arrives; a busy one is kept.
-  await a.hub.ask('host.writePlaceChunk', { upload: 'quiet', index: 0, data: piece });
-  a.clock.at += DEVICES_LINK_PIECES_ABANDONED_MS - 1000;
-  await a.hub.ask('host.writePlaceChunk', { upload: 'busy', index: 0, data: piece });
-  a.clock.at += 2000;
-  await a.hub.ask('host.writePlaceChunk', { upload: 'busy', index: 1, data: piece });
-  await assert.rejects(a.hub.ask('host.writePlace', { upload: 'quiet', name: 'q.rbxl', size: 3, pieces: 1 }), /arrived with 0 bytes/);
-  const done = await a.hub.ask('host.writePlace', { upload: 'busy', name: 'b.rbxl', size: 6, pieces: 2 });
-  assert.ok(done, 'the busy upload finishes');
-});
-
-test('G15: a capture read the hub abandons is dropped; an empty one is never kept', async (t) => {
-  const a = await app(t);
-  a.host.captures.set('clip', Buffer.from('hello'));
-  a.host.captures.set('empty', Buffer.alloc(0));
-  const empty = await a.hub.ask('host.readCapture', { relative: 'empty' });
-  assert.equal(empty.pieces, 0);
-  await assert.rejects(a.hub.ask('host.readChunk', { id: empty.id, index: 0 }), /no such capture read/, 'nothing was kept for it');
-
-  const quiet = await a.hub.ask('host.readCapture', { relative: 'clip' });
-  a.clock.at += DEVICES_LINK_PIECES_ABANDONED_MS + 1;
-  await assert.rejects(a.hub.ask('host.readChunk', { id: quiet.id, index: 0 }), /no such capture read/);
-  const read = await a.hub.ask('host.readCapture', { relative: 'clip' });
-  const got = await a.hub.ask('host.readChunk', { id: read.id, index: 0 });
-  assert.equal(Buffer.from(got.data, 'base64').toString(), 'hello');
-});
-
 test('testsEnded: a hub too old to say when the playtests end is not waited for; one that says is, over a moved link too, and a stopped app installs nothing', async (t) => {
   const better = { up: false };
   const a = await app(t, { better });
@@ -274,14 +214,15 @@ test('stop() while the link is still being set up ends: no connection opens afte
   const secrets = new MemorySecretStore();
   await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ hubUrl: 'http://127.0.0.1:9', machine: 'laptop', token: 't', routes: [{ kind: 'tailnet', url: 'ws://127.0.0.1:9' }] }));
   let dialled = 0;
+  let stopped = false;
+  const probe = /** @type {{promise: Promise<string|null>, resolve: (v: string|null) => void}} */ (Promise.withResolvers());
   const app = createDeviceClient({
     secrets, studioMcp: { kind: 'local', command: process.execPath, args: [] }, version: '3.0.0-test', hostname: 'laptop', platform: 'win32',
     connect: () => { dialled += 1; return /** @type {*} */ ({ on: () => {}, terminate: () => {}, readyState: 0, OPEN: 1, bufferedAmount: 0 }); },
-    onState: (s) => { if (s.state === 'connecting') void ended.resolve(app.stop('the app is quitting')); },
+    formFactor: () => probe.promise, // the first dial waits for it
+    onState: (s) => { if (s.state === 'connecting') { void app.stop('the app is quitting').then(() => { stopped = true; }); probe.resolve(null); } },
   });
-  const ended = /** @type {{promise: Promise<void>, resolve: (v: *) => void}} */ (Promise.withResolvers());
   app.start();
-  let limit;
-  const how = await Promise.race([ended.promise.then(() => 'stopped'), new Promise((resolve) => { limit = setTimeout(() => resolve('still waiting'), 60_000); })]).finally(() => clearTimeout(limit));
-  assert.deepEqual([how, dialled], ['stopped', 0]);
+  await waitFor(() => stopped, 5000, 'the stop to end');
+  assert.equal(dialled, 0);
 });

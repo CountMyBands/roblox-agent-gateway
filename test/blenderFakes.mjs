@@ -23,6 +23,7 @@ export const sha256 = (/** @type {Buffer} */ b) => crypto.createHash('sha256').u
  * @param {{versions?: string[], do?: (p: *) => void, dataDir?: string, installer?: *, mcp?: (version: string) => string|null, list?: () => Promise<*[]>, screen?: *}} [o]
  */
 export function fakeBlender({ versions = ['5.2.0', '5.0.0'], do: work = (p) => p.end(0), dataDir = tmpDir(), installer = null, mcp = () => null, list = async () => [], screen = undefined } = /** @type {*} */ ({})) {
+  let looks = 0;
   const dir = tmpDir();
   const files = versions.map((v) => { const f = path.join(dir, `blender-${v}`); fs.writeFileSync(f, v); return f; });
   /** @type {*[]} */
@@ -40,7 +41,16 @@ export function fakeBlender({ versions = ['5.2.0', '5.0.0'], do: work = (p) => p
     },
     killTree: async (pid) => { started[pid - 900_000_000 - 1].end(null); },
   });
-  return { host, started, dataDir, files, add: (/** @type {string} */ v) => { const f = path.join(dir, `blender-${v}`); fs.writeFileSync(f, v); files.unshift(f); } };
+  const status = host.methods['blender.status'];
+  /** @type {*} */ (host.methods)['blender.status'] = (/** @type {*[]} */ ...a) => { looks++; return /** @type {*} */ (status)(...a); };
+  return {
+    host, started, dataDir, files,
+    /** What the Blenders started from now on do, for a test on a shared machine; the ones before are forgotten. @param {(p: *) => void} next */
+    does: (next) => { work = next; started.length = 0; },
+    /** How often the hub asked how a job goes: a wait for it to have looked again needs no guessed time. */
+    looks: () => looks,
+    add: (/** @type {string} */ v) => { const f = path.join(dir, `blender-${v}`); fs.writeFileSync(f, v); files.unshift(f); },
+  };
 }
 
 /** The job's own script in what its Blender was started with: the last --python. @param {*} p @returns {string} */
