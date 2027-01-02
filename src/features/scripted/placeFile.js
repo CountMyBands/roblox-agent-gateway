@@ -10,7 +10,8 @@
 //
 // placeFileFor is the one place that says which file it is and that it is there. A path an agent gives means its own PC
 // (docs/EVERY-PC.md): for one on another PC than the hub, `asked` is the copy of its file that its call brought here
-// (core/callerFiles.js), which has the name the agent gave. The copy stays until the run has frozen it.
+// (core/callerFiles.js), which has the name the agent gave. The copy stays until the run has frozen it. What a project on
+// another PC names is read and frozen there, by its app (devices/codeHost.js).
 import fs from 'node:fs';
 import path from 'node:path';
 import {

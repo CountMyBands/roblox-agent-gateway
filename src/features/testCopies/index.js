@@ -74,8 +74,8 @@ export function createFeature(ctx) {
         additionalProperties: false,
       },
       readOnly: false,
-      /** @param {Record<string, *>} args @param {{intent?: string, rawArgs?: Record<string, *>}} [callCtx] */
-      async handler(args, callCtx) { return reply(await copies.openForAgent(args ?? {}, callCtx ?? {})); },
+      /** @param {Record<string, *>} args @param {{intent?: string, rawArgs?: Record<string, *>, files?: import('../../core/callerFiles.js').CallFiles}} [callCtx] */
+      async handler(args, callCtx) { return reply(await copies.openForAgent(copies.withProject(args ?? {}, callCtx?.files?.device ?? null), callCtx ?? {})); },
     }, {
       name: 'sync_test_copy',
       description: "Only for your own test copy (from open_test_copy or run_playtest): syncs its game's Rojo project into it again from the repo files on disk now, the same as a Rojo sync (every instance the project maps, changes and removals), with no live Rojo connection and no lease. Use it after you change code, instead of opening a new copy. It refuses every other Studio, the user's own included even with the same place open, and a copy of a place its project does not serve. Answers the repo's commit, its uncommitted-file count and the seconds taken. Like a Rojo sync it removes what the project's folders no longer have, so a harness written by hand may need writing again.",
@@ -89,8 +89,8 @@ export function createFeature(ctx) {
         additionalProperties: false,
       },
       readOnly: false,
-      /** @param {Record<string, *>} args */
-      async handler(args) { return reply(await copies.syncCopy(args ?? {})); },
+      /** @param {Record<string, *>} args @param {{files?: import('../../core/callerFiles.js').CallFiles}} [callCtx] */
+      async handler(args, callCtx) { return reply(await copies.syncCopy(args ?? {}, callCtx ?? {})); },
     }],
     copies,
     /** One sweep now (the timer's work). */

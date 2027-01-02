@@ -330,7 +330,7 @@ opens the files there (`src/devices/filesHost.js`).
 | `/art/sign.png`, `C:\art\sign.png`, `studio_mac:/art/sign.png` (its own machine) | the file on its own PC. Needs no switch |
 | `studio_pc:C:\art\sign.png` (the hub) | the hub's file: reading needs **Can read files on other machines**, writing (`save_image`) **Can write files on other machines**. Each use is in the Activity. The hub's own data folder stays closed, except its results |
 | `den_pc:/art/sign.png` (a third machine) | refused for now |
-| a folder for `source_dir`, `staged_dir` or `project_path` | refused: projects are on the hub. `ref` tests a pushed branch from any PC |
+| a folder for `source_dir` or `staged_dir`, a project file for `project_path` | on its own PC too; see [Code](#code) |
 
 For an agent on the hub nothing changes. An app from before this can't open files: a path is then refused with "update the app
 on that PC", never looked up on the hub, and results stay on the hub and say so.
@@ -363,9 +363,11 @@ on that PC", never looked up on the hub, and results stay on the hub and say so.
 
 ### Code
 
-The app can freeze the code of a project or checkout on its machine for a test run (`src/devices/codeHost.js`), with the hub's own
-code (`features/scripted/sources.js`), git's part of it included, at one moment. The hub (`features/scripted/codeThere.js`) reads
-that copy into the run's own folder. No tool asks for it yet: that comes with the next update, once every app knows these requests.
+`run_playtest`, `open_test_copy` and `sync_test_copy` can take their code from a paired machine: a project hosted there, or a
+`source_dir` or `staged_dir` that an agent on it names, for a project of its own or one of the hub's. The app there
+(`src/devices/codeHost.js`) freezes what the run uses with the hub's own code (`features/scripted/sources.js`), git's part of it
+included, at one moment. The hub (`features/scripted/codeThere.js`) reads that copy into the run's own folder, and from there
+everything goes on as with a project of its own, on any playtest machine.
 
 ```
 hub -> app  code.start {"format","code","project"|"inRepo":{"file","origin"},"name","change"?,"sourceDir"?,"stagedDir"?,"ref"?,"linkedRefs"?,"place"?,"rules"}   {"format"}
@@ -376,18 +378,31 @@ hub -> app  code.game {"project"}                    {"text"|null,"place":{"file
 hub -> app  code.git {"project"}                     {"commit","uncommitted"} | null
 ```
 
+- **Whose project.** A project's name means the one on the caller's PC when that PC has one that answers to it, however it is
+  spelled, and a project file's path is always on the caller's PC. `project: 'all'` is every
+  project on the caller's PC; the others are in `hosted_elsewhere`, each with the id that tests it. A name that only the hub has is
+  the hub's project: for an agent or a project on another PC, each answer's `code_on` and `code_folder` name the PC and the folder the code came from. An agent on any machine may test
+  a project by its id, as `rojo_connect` already syncs it to any machine. A `source_dir` or `staged_dir` opens only for the agents
+  of the machine it is on, while their call names it. `rojo_project`'s `add` needs **Machine may host Rojo projects** set to Yes for
+  the machine (`rojo.mayHost`).
+- **A hub project with a folder of another machine.** The folder has to be a checkout of the same repo: its `origin` is compared
+  with the project's. What git ignores comes from that machine too.
 - **What the app opens** (`features/scripted/reach.js`): of what the project file maps, only what is really in the project folder's
   own git checkout, in the `source_dir` or `staged_dir` the call names, or in another git checkout that the project on that machine
   leads to already (a linked repo). A branch that maps or links to more of that disk is refused (`DEVICES_CODE_OUTSIDE_TEXT`), and so
   is a folder in no checkout. Never its own data folder. The hub reads its own projects as its live Rojo servers do.
+- **The place file** a project names beside its project file (`scripted/placeFile.js`) is read on the project's machine, frozen with
+  the code and sent with it. The note says where it is, so it may be anywhere on that machine's own disks, but it and what it links to
+  have to be a `.rbxl` or `.rbxlx`, and not in the app's data folder. **Places agents can't playtest** goes by its name there.
+- **A machine that goes away** once the hub has the code changes nothing for the run, also when the hub restarts. Before that, the
+  run ends untested and says why.
+- **A hub that restarts** before it has the code: a run of the project itself takes it again, as it is then, and says so. One of a
+  `source_dir` or `staged_dir` ends untested (`DEVICES_CODE_RESTARTED_TEXT`): its call is over, so the app does not open that folder.
 - **What the hub checks** before it writes anything: every name stays inside the run's folder, no two differ only by case, and the
   bytes of each file have the hash the app gave. Files the hub already has from another run are not sent again.
 - **Settings** are the hub's (`DEVICES_CODE_RULES`): the app gets them with `code.start`.
 - **Left behind.** The copy on the app's machine goes when the hub has it, when the run ends, when the hub has not asked for
   `DEVICES_LINK_PIECES_ABANDONED_MS`, and at the app's next start.
-- **The place file** a project names beside its project file (`scripted/placeFile.js`) is read on the project's machine, frozen with
-  the code and sent with it. The note says where it is, so it may be anywhere on that machine's own disks, but it and what it links to
-  have to be a `.rbxl` or `.rbxlx`, and not in the app's data folder. **Places agents can't playtest** goes by its name there.
 - **Two versions.** An older app gets "update the app on that PC" (`DEVICES_CODE_APP_TOO_OLD_TEXT`), a newer one "update the hub"
   (`DEVICES_CODE_HUB_TOO_OLD_TEXT`), and nothing is tested. They compare `DEVICES_CODE_FORMAT`, and each end refuses a name it does
   not know in what the other sends, so nothing is left out without a word.

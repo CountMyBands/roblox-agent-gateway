@@ -1241,7 +1241,8 @@ export const DEVICES_AGENT_MCP_VIA_LINK = true;
 
 /**
  * What an agent on a paired device is told when its call cannot reach the hub (DEVICES_AGENT_MCP_VIA_LINK); {reason} says why.
- * Why: One line, at once: the call fails fast instead of waiting for a link that is not there.
+ * Why: One line. A call waits for the link until NETWORK_DOORWAY_HOLD_MS after it dropped, so one through a hub restart goes on. On a
+ * device offline for longer, not paired or refused by the hub it fails at once, instead of waiting for a link that is not there.
  */
 export const DEVICES_AGENT_MCP_LINK_DOWN_TEXT = "This machine's link to the hub is down ({reason}). Agent calls work again when it reconnects.";
 
@@ -1389,18 +1390,35 @@ export const DEVICES_CODE_FORMAT = 1;
 /** What a run says when the app its code is on is newer than the hub. Applies to: run_playtest, open_test_copy, sync_test_copy */
 export const DEVICES_CODE_HUB_TOO_OLD_TEXT = "nothing was tested: the code is on '{machine}', and the Roblox Agent Gateway app there is newer than the one on the hub. Update the hub.";
 
+/**
+ * What a run says that waited for its code on a paired PC when the gateway restarted.
+ *
+ * Why: An app opens a source_dir or staged_dir only while the call that names it runs, and a restart ends every call. The project
+ * folder's own code would be other code than the run was asked to test.
+ * Applies to: run_playtest
+ */
+export const DEVICES_CODE_RESTARTED_TEXT = "nothing was tested: the gateway restarted before it had the code of '{folder}' from '{machine}', and the app there opens that folder only while the call that names it runs. Run it again.";
+
 /** What a run says when a paired PC's code did not come. Applies to: run_playtest, open_test_copy, sync_test_copy */
 export const DEVICES_CODE_FAILED_TEXT = "nothing was tested: the code on '{machine}' could not be taken: {why}";
+
+/**
+ * What an agent is told when a folder and the project it is for are on two PCs the gateway cannot put together.
+ *
+ * Why: A project on a paired PC is read there by its own app, which opens nothing on another PC. Folders from PC to PC come with the last
+ * step of docs/EVERY-PC.md.
+ * Applies to: run_playtest (source_dir, staged_dir)
+ */
+export const DEVICES_CODE_TWO_PCS_TEXT = "{argument} '{path}' is on '{machine}', and {project} is a project on '{host}'. Name a project of '{machine}', or one of the hub's.";
 
 // ------------------------------------------------- whose disk a path is on (core/callerFiles.js)
 
 /**
- * The gateway tools' arguments that are paths, per tool: copied (read: an agent on a paired PC names its own file, and the
- * hub works on a copy of it) and projects (the hub's own folders only, until paired PCs have projects of their own).
- * 'list[]' is each entry that is text, 'list[].key' that key of each entry.
+ * The gateway tools' arguments that are paths to copy, per tool: an agent on a paired PC names its own file, and the hub works
+ * on a copy of it. 'list[]' is each entry that is text, 'list[].key' that key of each entry.
  *
  * Why: One list says what a path in a call means, so no tool can forget it. insert_instance, search_place_file and save_image
- * read and write on the caller's PC themselves and are not listed.
+ * read and write on the caller's PC themselves, and run_playtest and rojo_project use its folders where they are: they are not listed.
  * Applies to: every tool named
  */
 export const DEVICES_FILES_ARGUMENTS = Object.freeze({
@@ -1417,8 +1435,7 @@ export const DEVICES_FILES_ARGUMENTS = Object.freeze({
   run_blender: { copied: ['script_file', 'blend_file', 'files[]'] },
   open_blender: { copied: ['blend_file', 'files[]'] },
   use_blender: { copied: ['files[]'] },
-  run_playtest: { copied: ['place_file'], projects: ['source_dir', 'staged_dir'] },
-  rojo_project: { projects: ['project_path'] },
+  run_playtest: { copied: ['place_file'] },
 });
 
 /**
@@ -1460,14 +1477,6 @@ export const DEVICES_FILES_OTHER_PC_TEXT = "'{path}' is on '{machine}', and file
  * Applies to: every path an agent on a paired PC gives
  */
 export const DEVICES_FILES_APP_TOO_OLD_TEXT = "'{path}' is on '{machine}', the PC this agent runs on, and the Roblox Agent Gateway app there is too old to read it. Update the app on that PC.";
-
-/**
- * What an agent on a paired PC is told when it names a folder of a project.
- *
- * Why: Projects and checkouts on paired PCs come with the next step of docs/EVERY-PC.md. A pushed branch already works from every PC.
- * Applies to: run_playtest (source_dir, staged_dir), rojo_project (project_path)
- */
-export const DEVICES_FILES_PROJECTS_ON_HUB_TEXT = "{argument} takes a folder on the hub only, and '{path}' is on '{machine}', the PC this agent runs on. To test work from there, push it and give run_playtest its branch, commit or pull request as ref.";
 
 /**
  * What an agent on a paired PC is told about the hub's own data folder.

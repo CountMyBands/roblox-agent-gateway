@@ -718,19 +718,22 @@ export function createFeature(ctx) {
   };
 
   /** @param {Record<string, *>} args */
-  async function toolProject(args) {
+  async function toolProject(args, { files } = {}) {
     const action = String(args.action || '');
+    // The PC the caller runs on: its project goes first when several PCs have one of that name, and a path is there.
+    const near = files?.device ?? null;
     const wait = () => clamp(args.wait_seconds, ROJO_CONNECT_START_WAIT_SECONDS, 0, ROJO_START_WAIT_MAX_SECONDS) * 1000;
     if (action === 'add') {
-      if (!args.project_path) return reply({ error: 'add needs project_path: the absolute path of a .project.json on the hub PC.' });
-      const out = projects.add(args.project_path, { start: args.start === true });
-      if (out.refusal) throw new RuleRefusal(out.refusal);
-      if (out.error) return reply({ error: out.error });
+      if (!args.project_path) return reply({ error: 'add needs project_path: the absolute path of a .project.json on the PC you run on.' });
+      const at = files?.where(args.project_path) ?? { machine: null, path: args.project_path };
+      const out = at.machine ? await addOn(at.machine, at.path, args.start === true) : projects.add(at.path, { start: args.start === true });
+      if ('refusal' in out && out.refusal) throw new RuleRefusal(out.refusal);
+      if (!('project' in out) || !out.project) return reply({ error: out.error });
       const project = /** @type {import('./projects.js').Project} */ (projects.find(out.project.id).project);
       if (args.start === true) await projects.waitRunning(project, wait());
       return reply({ ok: true, action, existing: Boolean(out.existing), project: projects.publicProject(project) });
     }
-    const found = projects.find(args.project);
+    const found = projects.find(args.project, near);
     if (found.error) return reply({ error: found.error });
     const project = found.project;
     if (action === 'remove') {
@@ -814,7 +817,7 @@ export function createFeature(ctx) {
     const timeoutSeconds = clamp(args.timeout_seconds, action === 'connect' ? ROJO_FIRST_SYNC_SECONDS : ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_CONNECT_TIMEOUT_MIN_SECONDS, ROJO_CONNECT_TIMEOUT_MAX_SECONDS);
     const forward = callCtx.forward;
     if (action === 'connect') {
-      const found = projects.find(args.project);
+      const found = projects.find(args.project, callCtx.files?.device ?? null);
       if (found.error) return reply({ error: found.error });
       const project = found.project;
       const pub0 = projects.publicProject(project);
@@ -893,13 +896,13 @@ export function createFeature(ctx) {
     },
     {
       name: 'rojo_project',
-      get description() { return `Add, remove, start, stop or restart a Rojo project served on the hub PC (or on the machine the user added it on); started projects stay running until stopped. remove leaves its files untouched. ${ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT}`; },
+      get description() { return `Add, remove, start, stop or restart a Rojo project served on the PC its files are on; started projects stay running until stopped. remove leaves its files untouched. ${ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT}`; },
       inputSchema: {
         type: 'object',
         properties: {
           action: { type: 'string', enum: ['add', 'remove', 'start', 'stop', 'restart'] },
           project: PROJECT_ARG,
-          project_path: { type: 'string', description: 'For add: absolute .project.json(c) path, on the hub PC only.' },
+          project_path: { type: 'string', description: 'For add: absolute .project.json(c) path, on the PC you run on.' },
           start: { type: 'boolean', description: 'For add: start it too.' },
           wait_seconds: { type: 'number', description: `For start, restart or add with start: seconds to wait for the server to answer, 0-${ROJO_START_WAIT_MAX_SECONDS}. Default ${ROJO_CONNECT_START_WAIT_SECONDS}.` },
         },
@@ -907,8 +910,8 @@ export function createFeature(ctx) {
         additionalProperties: false,
       },
       readOnly: false,
-      /** @param {Record<string, *>} args */
-      async handler(args) { return toolProject(args ?? {}); },
+      /** @param {Record<string, *>} args @param {{files?: import('../../core/callerFiles.js').CallFiles}} [callCtx] */
+      async handler(args, callCtx) { return toolProject(args ?? {}, callCtx); },
     },
     {
       name: 'rojo_connect',
@@ -996,9 +999,9 @@ export function createFeature(ctx) {
        * @returns {{id: string, name: string, host: string|null, placeIds: number[]|null}[]}
        */
       list: () => projects.list().map((/** @type {*} */ p) => ({ id: p.id, name: p.name, host: hostedOn(p.id), placeIds: p.placeIds })),
-      /** @param {*} query */
-      find(query) {
-        const found = projects.find(query);
+      /** @param {*} query @param {string|null} [near] the PC its caller runs on (null: the hub) */
+      find(query, near) {
+        const found = projects.find(query, near);
         if (found.error) return { error: found.error };
         const p = projects.publicProject(found.project);
         return { project: { id: p.id, name: p.name, projectPath: p.projectPath, host: hostedOn(p.id), placeIds: p.placeIds } };

@@ -13,7 +13,7 @@ import { placeFileFor } from '../src/features/scripted/placeFile.js';
 import { createSources } from '../src/features/scripted/sources.js';
 import { reusePlaceFile, writePlaceFile } from '../src/machines/hosts/common.js';
 import { copies } from '../src/core/callAtWork.js';
-import { PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE } from '../src/constants/playtests.js';
+import { PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_KEPT_FORMAT, PLAYTESTS_SCRIPTED_RUNS_FILE } from '../src/constants/playtests.js';
 import { TEST_COPIES_KEPT_PLACES_SUBDIR, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS } from '../src/constants/testCopies.js';
 import { oneProject, setup, tmp } from './scripted-fakes.mjs';
 
@@ -106,6 +106,7 @@ test('a place file brought from another PC stays until its run has frozen it, al
   const call = async (s, args) => JSON.parse((await s.feature.tools[0].handler({ project: 'Game', ...args }, { session: 'mine' })).content[0].text);
   const { run } = await call(first, { place_file: file });
   await until(() => fs.existsSync(path.join(dataDir, PLAYTESTS_SCRIPTED_RUNS_FILE)) && JSON.parse(fs.readFileSync(path.join(dataDir, PLAYTESTS_SCRIPTED_RUNS_FILE), 'utf8')).waiting?.[run]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, PLAYTESTS_SCRIPTED_RUNS_FILE), 'utf8')).waiting[run].format, PLAYTESTS_SCRIPTED_KEPT_FORMAT, 'a gateway from before place files must not go on with it');
   assert.equal(first.feature.readsFrom(folder), true);
   assert.equal(first.feature.readsFrom(tmp()), false, 'another folder');
   first.feature.updateHeld();

@@ -15,10 +15,12 @@ import { Activity } from '../src/core/activity.js';
 import { createCodeHost } from '../src/devices/codeHost.js';
 import { createFilesHost } from '../src/devices/filesHost.js';
 import { createCodeThere } from '../src/features/scripted/codeThere.js';
+import { placeFileNoteOf } from '../src/features/scripted/placeFile.js';
 import { repoOf } from '../src/features/scripted/gitSources.js';
 import { createSources } from '../src/features/scripted/sources.js';
-import { PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR } from '../src/constants/playtests.js';
+import { PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE } from '../src/constants/playtests.js';
 import { DEVICES_CODE_FORMAT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PIECES_ABANDONED_MS } from '../src/constants/devices.js';
+import { oneProject, setup, tmp as runTmp } from './scripted-fakes.mjs';
 
 const ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Alex', GIT_AUTHOR_EMAIL: 'alex@example.com', GIT_COMMITTER_NAME: 'Alex', GIT_COMMITTER_EMAIL: 'alex@example.com' };
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, env: ENV, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -430,4 +432,185 @@ test('repoOf: one repo, however each PC reaches it', () => {
   assert.deepEqual([...new Set(same.map(repoOf))], ['github.com/alex/hollow']);
   assert.notEqual(repoOf('https://github.com/alex/other'), repoOf(same[0]));
   assert.equal(repoOf('C:\\repos\\hollow.git'), 'c:/repos/hollow');
+});
+
+// ---------------------------------------------------------------- run_playtest itself
+
+/** A gateway whose project 'Game' is on a PC (null: the hub), called by an agent on another (null: the hub). */
+function gateway(t, { host = null, caller = null, values = {}, open = undefined } = {}) {
+  const root = runTmp();
+  const one = oneProject(root);
+  Object.assign(one.project, { host });
+  const pc = pcs();
+  t.after(pc.close);
+  const s = setup({ projects: one.projects, devices: pc.devices, values, dataDir: pc.hubData, ...(open ? { open } : {}) });
+  const copied = [];
+  const files = {
+    device: caller,
+    where: (given) => { const m = /^(\w{2,}):(.+)$/.exec(given); return { machine: (m ? m[1] : caller) === 'mia' ? null : m ? m[1] : caller, path: m ? m[2] : given }; },
+    stat: async (at) => ({ path: at, kind: fs.existsSync(at) ? 'folder' : 'none', size: 0, modifiedAt: 0, inside: true }),
+    copy: async (at) => { copied.push(at); const to = path.join(pc.hubData, 'from-machines', 'x'); fs.cpSync(at, to, { recursive: true }); return to; },
+  };
+  return { root, pc, copied, ...one, ...s, ask: async (args) => { const over = pc.agentCall(args); try { return await s.run({ project: 'Game', ...args }, { intent: 'Check the round flow', files }); } finally { over(); } } };
+}
+
+test('run_playtest: a project on a paired PC is tested as one of the hub is, for an agent on either', async (t) => {
+  for (const caller of ['den_pc', null]) {
+    const g = gateway(t, { host: 'den_pc', caller });
+    const { value } = await g.ask({});
+    assert.equal(value.ok, true, value.error);
+    assert.ok(value.units.passed > 0 && value.suites.passed > 0);
+    assert.deepEqual([value.code.machine, value.code_on, value.code_folder], ['den_pc', 'den_pc', path.dirname(g.project.projectPath)]);
+  }
+});
+
+test('run_playtest: a PC that goes away once its code is frozen changes nothing for the run', async (t) => {
+  const g = gateway(t, { host: 'den_pc', caller: 'den_pc' });
+  const call = g.pc.devices.call;
+  let after = 0;
+  g.pc.devices.call = async (m, method, params) => {
+    // All of it has come: the hub says so, and nobody is there.
+    if (method === 'code.drop') g.pc.devices.away = true;
+    if (g.pc.devices.away) after += 1;
+    return call(m, method, params);
+  };
+  const { value } = await g.ask({});
+  assert.equal(value.ok, true, value.error);
+  assert.ok(value.units.passed > 0 && value.suites.passed > 0);
+  assert.equal(after, 1, 'nothing more is asked of it');
+});
+
+test("run_playtest: a place file for a project on a paired PC is the one the call brought, else the one the project names there", async (t) => {
+  const opened = [];
+  const g = gateway(t, { host: 'den_pc', caller: 'den_pc', values: { global: { 'playtests.placesAgentsCantPlaytest': ['777'] } }, open: async (_a, _n, callCtx) => { opened.push(callCtx.runPlace && fs.readFileSync(callCtx.runPlace.file, 'utf8')); } });
+  const at = path.join(g.root, 'hollow.rbxl');
+  fs.writeFileSync(at, 'the place');
+  const note = placeFileNoteOf(g.project.projectPath);
+  const { value } = await g.ask({ place_file: at });
+  assert.equal(value.ok, true, value.error);
+  assert.deepEqual([opened, value.code.machine, value.code.local_place.file], [['the place'], 'den_pc', at]);
+  const its = path.join(g.root, 'core.rbxl');
+  fs.writeFileSync(its, "the project's own");
+  fs.writeFileSync(note, JSON.stringify({ file: its }));
+  const named = await g.ask({});
+  assert.deepEqual([named.value.ok, opened.at(-1), named.value.code.local_place.file], [true, "the project's own", its], named.value.error);
+  await g.ask({ place_file: at });
+  assert.equal(opened.at(-1), 'the place', 'the one the call gives counts');
+  // The list of places agents can't playtest goes by the file's name there.
+  fs.writeFileSync(path.join(g.root, '777.rbxl'), 'x');
+  fs.writeFileSync(note, JSON.stringify({ file: path.join(g.root, '777.rbxl') }));
+  const before = opened.length;
+  const listed = await g.ask({});
+  assert.match(listed.value.error, /Place 777 is on the Places agents can't playtest list/);
+  fs.writeFileSync(note, '{');
+  assert.match((await g.ask({})).value.error, /is not valid JSON/);
+  assert.equal(opened.length, before, 'nothing opened');
+});
+
+test("run_playtest: a suite of another project's place is sent to that project on the same paired PC, not to the hub's of that place", async (t) => {
+  const g = gateway(t, { host: 'den_pc', caller: 'den_pc' });
+  const dir = path.dirname(g.project.projectPath);
+  put(dir, { 'playtest.json': JSON.stringify({ settings: 'ReplicatedStorage.Settings', place: { set: 'Places.StandIn', row: 'Places.Here', name: 'Places.Here.Name' } }) });
+  fs.writeFileSync(path.join(g.repo.server, 'Suites', 'Pick.lua'), '-- place = 222\nreturn function(t) end');
+  const others = [{ id: 'hub2', host: null }, { id: 'p2', host: 'den_pc' }].map((p) => ({ ...p, name: 'Orchard', projectPath: path.join(dir, 'orchard.project.json'), placeIds: [222] }));
+  const { find } = g.projects;
+  Object.assign(g.projects, { find: (q) => { const project = others.find((p) => p.id === q); return project ? { project } : find(q); }, list: () => [{ id: 'p1' }, ...others.map(({ id }) => ({ id }))] });
+  const { value } = await g.ask({ suites: ['Pick'] });
+  assert.deepEqual([value.verdict, value.run_in], ['untested', [{ project: 'p2', name: 'Orchard', suites: ['Pick'] }]], value.error);
+});
+
+test('run_playtest: two calls with one idempotency_key start one run, also while another PC is asked about the project', async (t) => {
+  const g = gateway(t, { host: 'den_pc', caller: 'den_pc' });
+  const both = await Promise.all([g.ask({ idempotency_key: 'k' }), g.ask({ idempotency_key: 'k' })]);
+  assert.equal(g.feature.runs.list().length, 1);
+  assert.deepEqual(both.map(({ shown }) => [shown.verdict === 'passed', shown.resent]), [[true, undefined], [true, true]]);
+  // A call that was refused leaves the key free.
+  const bad = { idempotency_key: 'k2', source_dir: '' };
+  assert.deepEqual((await Promise.all([g.ask(bad), g.ask(bad)])).map(({ value }) => value.error), ['source_dir is empty.', 'source_dir is empty.']);
+});
+
+test('run_playtest: a hub that restarts before it has the code of a source_dir there says so, and tests nothing else', async (t) => {
+  for (const [args, said] of [[{ source_dir: true }, /^nothing was tested: the gateway restarted before it had the code of '.*clone' from 'den_pc'.*Run it again/], [{}, null]]) {
+    const g = gateway(t, { host: 'den_pc', caller: 'den_pc' });
+    const clone = path.join(g.root, 'clone');
+    fs.mkdirSync(clone);
+    // Its app is still at it when the hub stops.
+    const call = g.pc.devices.call;
+    let asked = false;
+    g.pc.devices.call = async (m, method, params) => { if (method !== 'code.state') return call(m, method, params); asked = true; await new Promise((r) => { setTimeout(r, 20); }); return { version: 1, doing: 'freezing', began: true }; };
+    void g.ask({ async: true, ...(args.source_dir ? { source_dir: clone } : {}) });
+    await until('its app is asked', () => asked);
+    const runs = path.join(g.pc.hubData, PLAYTESTS_SCRIPTED_RUNS_FILE);
+    await until('the run is on the disk', () => fs.existsSync(runs) && Object.keys(JSON.parse(fs.readFileSync(runs, 'utf8')).waiting).length === 1);
+    const [run] = g.feature.runs.list();
+    g.feature.updateHeld();
+    g.feature.drain();
+    await g.feature.stop();
+
+    g.pc.devices.call = call;
+    const opened = [];
+    const next = setup({ projects: g.projects, devices: g.pc.devices, dataDir: g.pc.hubData, ids: 'next', open: async () => { opened.push(1); } });
+    await next.feature.start();
+    await until('it ended', () => next.feature.runs.list().find((r) => r.id === run.id)?.state !== 'running');
+    const answer = next.feature.runs.answer(run.id);
+    if (said) {
+      assert.deepEqual([next.feature.runs.list()[0].state, opened.length], ['untested', 0]);
+      assert.match(JSON.stringify(answer.error ?? answer.games?.[0]?.error).replaceAll('\\\\', '\\').slice(1), said);
+    } else {
+      assert.equal(next.feature.runs.list()[0].state, 'passed', JSON.stringify(answer).slice(0, 400));
+      assert.equal(answer.code.machine, 'den_pc', 'the project there, as it is now');
+      assert.match(JSON.stringify(answer.code.changed_since_call), /restart/);
+    }
+    await next.feature.stop();
+  }
+});
+
+test('run_playtest: what the gateway notes about a folder is not a caller\'s to say', async (t) => {
+  const g = gateway(t);
+  const { value } = await g.ask({ code_on: 'den_pc', in_repo: { file: 'default.project.json', origin: '' }, staged_inside: true });
+  assert.equal(value.ok, true, value.error);
+  assert.deepEqual([value.code_on, value.code.machine, g.pc.calls.length], [undefined, undefined, 0], "the hub's own folder, as ever");
+});
+
+test("run_playtest: a project of the hub's with a folder on the caller's PC: source_dir is read there, staged_dir comes over", async (t) => {
+  const g = gateway(t, { caller: 'den_pc' });
+  const home = path.dirname(g.project.projectPath);
+  const [origin, clone, staged] = ['origin.git', 'clone', 'staged'].map((n) => path.join(g.root, n));
+  git(g.root, 'init', '--quiet', '--bare', '-b', 'main', origin);
+  git(home, 'init', '--quiet', '-b', 'main');
+  git(home, 'remote', 'add', 'origin', origin);
+  git(home, 'add', path.basename(g.project.projectPath), 'src');
+  git(home, 'commit', '--quiet', '-m', 'first');
+  git(home, 'push', '--quiet', 'origin', 'main');
+  git(g.root, 'clone', '--quiet', origin, clone);
+  put(clone, { 'src/New.lua': 'return 1\n' });
+  const source = await g.ask({ source_dir: clone });
+  assert.equal(source.value.ok, true, source.value.error);
+  assert.deepEqual([source.value.code.source, source.value.code.machine], ['source_dir', 'den_pc']);
+  assert.deepEqual([source.value.code_on, source.value.code_folder], ['den_pc', clone]);
+  const plain = await g.ask({});
+  assert.ok(plain.value.code_on && plain.value.code_on !== 'den_pc', 'a name that is only the hub\'s: the answer says the hub\'s folder was tested');
+  assert.equal(plain.value.code_folder, home);
+
+  put(staged, { 'staged.json': JSON.stringify({ code: 'code' }), [`code/${path.relative(home, g.repo.server).replaceAll('\\', '/')}/Units/Extra.lua`]: 'return {}\n' });
+  const over = await g.ask({ staged_dir: staged });
+  assert.equal(over.value.ok, true, over.value.error);
+  assert.deepEqual(g.copied, [staged]);
+  assert.deepEqual([over.value.code.machine, over.value.code.staged.folder], [undefined, staged], 'as its caller wrote it');
+});
+
+test("run_playtest: a folder and a project on two PCs that can't be put together is refused, naming both", async (t) => {
+  const g = gateway(t, { host: 'den_pc', caller: null });
+  const { value } = await g.ask({ source_dir: g.root });
+  assert.equal(value.ok, false);
+  assert.match(value.error, /source_dir '.*' is on .*, and Game is a project on 'den_pc'/);
+});
+
+test("run_playtest: project 'all' is every project on the PC the agent runs on; the others are named with how to test them", async (t) => {
+  const g = gateway(t, { host: 'den_pc', caller: null });
+  const { value } = await g.ask({ project: 'all' });
+  assert.match(value.error, /on 'den_pc'.*name it: 'p1'/);
+  const there = gateway(t, { host: 'den_pc', caller: 'den_pc' });
+  const all = await there.ask({ project: 'all' });
+  assert.equal(all.value.ok, true, JSON.stringify(all.value).slice(0, 400));
 });

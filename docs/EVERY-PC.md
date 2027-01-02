@@ -12,15 +12,15 @@ not on the list.
 An agent on a paired PC calls `http://127.0.0.1:4747/mcp` there. Its app passes each call over the device link, and the hub
 runs it. So every tool answers, but:
 
-1. **A path is the caller's** (`src/core/callerFiles.js`, step 1): files of the PC the agent runs on, and results land there. Only
-   projects and worktrees are still the hub's.
+1. **A path is the caller's** (`src/core/callerFiles.js`, step 1): files of the PC the agent runs on, and results land there. So are
+   its projects and worktrees (step 2), which a test copy on any machine gets its code from.
 2. **Permissions cover the dashboard, not agents.** The switches on a machine's Settings page (`DEVICES_PERMISSIONS`) decide
    what its dashboard may do. Of the agents' tools only the Blender ones look at them.
 3. **Nothing works without the hub,** not even on the caller's own PC.
 
 ## The list
 
-*Same*: already the same from every PC, through the hub. *Files*: needs step 1. *Projects*: needs step 2. *Hub*: stays with
+*Same*: already the same from every PC, through the hub. *Files*: needs step 1. *Hub*: stays with
 the hub on purpose. Everything needs step 3 to work while the hub is away.
 
 | Tool | From another PC today | What it takes |
@@ -35,16 +35,16 @@ the hub on purpose. Everything needs step 3 to work while the hub is away.
 | `open_place` | Same: `file` is on the machine named | Files: a file on the caller's PC may open on another one |
 | `capture_plugin_gui`, `screen_capture`, `machine_screenshot`, `video_capture` | Same: the saved file is on the caller's PC | |
 | `save_image` | Same | |
-| `store_image`, `generate_animation_from_video`, `open_cloud_invoke` | The path is read on the target Studio's machine | Files: the caller's file is sent there first |
+| `store_image`, `generate_animation_from_video` | The path is read on the target Studio's machine | Files: the caller's file is sent there first |
+| `open_cloud_invoke` | Same: files are refused from every PC | |
 | `insert_instance`, `search_place_file` | Same | |
 | `upload_images`, `upload_audios`, `upload_meshes`, `upload_game_passes`, `upload_products`, `update_game_passes`, `update_products`, `upload_badges`, `update_badges` | Same. Every upload still waits for approval | |
 | `upload_animations` | Same: taken from a Studio | |
-| `open_test_copy` | `place_file`: same; `project` is the hub's | Projects |
-| `sync_test_copy` | The hub's project folder | Projects |
-| `run_playtest`, `playtest_result` | Reports, clips and `place_file`: same. `source_dir`, `staged_dir` and the project folder are on the hub: refused from another PC, which tests a pushed `ref` | Projects |
+| `open_test_copy`, `sync_test_copy` | Same: `place_file`, and a `project` of any machine | |
+| `run_playtest`, `playtest_result` | Same: reports, clips and `place_file`, and a `project`, `source_dir` and `staged_dir` on the caller's PC | |
 | `run_blender`, `blender_result`, `open_blender`, `use_blender` | Same | |
 | `rojo_projects`, `rojo_connect` | Same: lists and syncs every machine's projects | |
-| `rojo_project` | `add` takes a path on the hub only, and is refused from another PC | Projects |
+| `rojo_project` | Same: `add` takes a path on the caller's PC, once **Machine may host Rojo projects** is Yes for it | |
 | `list_devices`, `gateway_status`, `report_gateway_problem` | Same | |
 | `save_instances` | Same: the folder is on the caller's PC | |
 | `generate_animation`, `generate_avatar`, `generate_material`, `generate_mesh`, `generate_procedural_model`, `generate_scene`, `generate_texture`, `auto_setup_avatar`, `segment_mesh`, `subagent` | Same (off unless the user turns them on) | |
@@ -128,7 +128,9 @@ as it does today, except for the refused paths above.
 1. **Own files,** in two parts: first the apps learn `files.*` and nothing changes for agents; then paths mean the caller's PC,
    results land there, and the new switch counts. Apps update after the hub, so in one part its agents would lose their paths meanwhile.
 2. **Own projects and test copies.** `rojo_project add` takes a folder on the caller's PC. Its app freezes the code there, and
-   `run_playtest`, `open_test_copy` and `sync_test_copy` use it on any machine.
+   `run_playtest`, `open_test_copy` and `sync_test_copy` use it on any machine (`docs/DEVICES.md`, "Code"). The place file a project
+   names may be anywhere on that PC's own disks, but only a `.rbxl` or `.rbxlx`, never in the app's data folder, and **Places agents
+   can't playtest** there judges its name.
 3. **Own gateway.** The app answers its agents itself, for its own PC first. Behind a switch per machine until it has proved itself
    on one. It gets its own design first: how an app drains its agents' work and keeps their connections through an update, which
    versions have to work together, how to go back, and what it costs on the smallest machine. Steps 1 and 2 don't depend on it.
