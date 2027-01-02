@@ -108,7 +108,7 @@ test('agent Play off (start_stop_play turned off): wait_for_playtest and start_s
   assert.equal(body.reason, 'play_disabled');
   assert.equal(body.status, 'refused');
   assert.match(body.error, /^Play is turned off for agents on 'mac:a': start_stop_play is disabled on machine 'mac' \(mac label\) in Roblox Agent Gateway.*This is final.*\(rule: Tools turned off\)$/s);
-  assert.match(body.error, /turn start_stop_play back on for 'mac' \(Settings › 'mac' › Tools\)/, 'P25: names where the setting is');
+  assert.match(body.error, /turn start_stop_play back on for 'mac' \(Settings, search for tools\)/, 'P25: names where the setting is');
   const play = await s.call('start_stop_play', { target_studio_id: 'mac:a', is_start: true });
   assert.equal(JSON.parse(textOf(play)).reason, 'play_disabled');
   assert.equal(mac.calls.some((c) => c.tool === 'start_stop_play'), false, 'nothing was sent');
