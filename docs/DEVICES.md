@@ -130,10 +130,12 @@ Studios, Fix PCs, Change settings (`PEOPLE_POWERS`). Each stands for some of the
   machine's page overrules it; **Nobody in particular** is for a PC that only runs tests.
 - A PC nobody in particular uses has its own switches, the table below. So has a PC paired before this came whose switches
   differ from its person's: nothing was gained or lost.
+- **Can write files on other machines** and **Can run Blender on other machines** are in none of the five: they say what a PC's
+  agents may do on other PCs, and stay that PC's own switches, under Between machines, whoever uses it.
 - Only the hub's dashboard changes any of it. What is kept is one value in the secret store; when it can't be read, no paired PC
   has a permission.
 
-**Permissions** (`DEVICES_PERMISSIONS`, Settings > the machine > Permissions, the user 2026-12-26). Everything the hub's
+**Permissions** (`DEVICES_PERMISSIONS`, Settings > the machine > Who uses it, the user 2026-12-26). Everything the hub's
 dashboard does is open to every device, or is behind one of these switches. The hub gives them out machine by machine;
 each is off until it does. A refusal is 403 with the switch as its `reason`, and the page says what the device can't do.
 
@@ -155,7 +157,7 @@ Only the hub gives a permission or takes it back (`DEVICES_PERMISSIONS_FROM_HUB`
 no agent can turn one on or off. For the same reason a device that manages machines can't pair as the hub, or as a
 machine with a permission it lacks. **Unpair** takes every permission back.
 
-**Reading files on another machine needs no permission** (the user 2027-01-01). Settings > the machine > Files, which only the hub
+**Reading files on another machine needs no permission** (the user 2027-01-01). Settings > the machine > Between machines, which only the hub
 changes either (`DEVICES_FILE_SETTINGS`). The page shows the first two; Search finds the other two:
 
 | Setting | What it does |

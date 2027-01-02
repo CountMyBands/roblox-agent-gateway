@@ -31,7 +31,7 @@ async function setUp(pcs, secrets = new MemorySecretStore()) {
   return { rules, backends, people, may, secrets, powersOf: async (/** @type {string} */ login) => (await people.all()).people.find((p) => p.login === login)?.powers };
 }
 
-test('every older permission but where Blender jobs run is a person\'s', () => {
+test('every older permission is a person\'s, but the two for what a PC\'s agents may do on other PCs', () => {
   assert.deepEqual(Object.values(PEOPLE_POWERS).flatMap((p) => [...p.covers]).sort(), [...A_PERSONS].sort());
 });
 
