@@ -1007,6 +1007,22 @@ export function createFeature(ctx) {
     return p;
   }
 
+  /**
+   * Asks each listed window on the machine whose place is not known which one it has open, now, for a person waiting on
+   * it. A Studio answers nothing while it loads a place, for longer than the quick check waits: a read already under way
+   * that ends without an answer is asked once more, with an ordinary call's time limit.
+   * @param {string} machine @returns {Promise<void>[]} one per such window; none rejects
+   */
+  function readPlaces(machine) {
+    if (stopped || !mayProbe(machine)) return [];
+    const unread = (/** @type {string} */ fullId) => { const e = places.get(fullId); return !e?.info && !e?.unpublished; };
+    const limitMs = /** @type {number} */ (rules.get('health.callTimeoutMs', { machine }));
+    return [...(listed.get(machine)?.keys() ?? [])].filter(unread).map(async (fullId) => {
+      await places.get(fullId)?.probing?.catch(() => {});
+      if (!stopped && isListed(fullId) && unread(fullId)) await places.probe(fullId, limitMs).catch(() => {});
+    });
+  }
+
   /** A Studio was on the machine's last list since its link came up: connected to its Studio MCP. @param {string} machine */
   const connectedListed = (machine) => backendOf(machine)?.state === 'connected' && mapListed(machine) && Boolean(listed.get(machine)?.size);
 
@@ -1201,7 +1217,7 @@ export function createFeature(ctx) {
   }
 
   const studios = {
-    parse, withStudioId, machineOf, linkUp, isListed, stillOpen, status, busy, inUse, sessionOf, studioState, studioClosed, list, snapshot, targetGone, noteListed, forget, closed, startPageWindow, startPageWindowOfProcess, processOf, refreshInBackground, refreshListsInBackground, refreshPlayModesInBackground, playModeOf, refreshMachine, connectedListed, connectedNow,
+    parse, withStudioId, machineOf, linkUp, isListed, stillOpen, status, busy, inUse, sessionOf, studioState, studioClosed, list, snapshot, targetGone, noteListed, forget, closed, startPageWindow, startPageWindowOfProcess, processOf, refreshInBackground, refreshListsInBackground, refreshPlayModesInBackground, playModeOf, refreshMachine, readPlaces, connectedListed, connectedNow,
     ownerOf, guardCall, blockedResult, timeoutAnswer, transitionWhile, transitionBarrier, markedText, unresponsiveText, callStudio, rawCall, busyWhile, windowOpenedAt,
     /** @param {string} fullId */
     machine: (fullId) => { const m = machineOf(fullId); return m ? backendOf(m) ?? null : null; },
