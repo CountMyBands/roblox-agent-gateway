@@ -1,5 +1,6 @@
 // Close and the gateway's own restart ask one question of a recorded pid (processMatch.js isLaunchedProcess): is it
 // still the Studio launched there? Before, the restart skipped the "OS gave the number to a younger process" check.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { claimsProcess, isLaunchedProcess, launchedProcess } from '../src/features/launch/processMatch.js';

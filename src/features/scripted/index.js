@@ -545,8 +545,9 @@ export function createFeature(ctx) {
    * PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES in a row, each a Decision. A start whose answer was lost is followed by a
    * poll, and sent again only when the poll finds no run under its id: the units never run twice. The report stays in
    * the copy until the gateway has read it and says so (unitAckLuau), so a poll whose answer was lost reads it again
-   * rather than finding no run and starting the units over (units-poll.luau); an ack that is lost leaves it until the
-   * copy closes. A copy that stops answering throws copyLostError (the units go back in line, runShare); units Studio
+   * rather than finding no run and starting the units over (units-poll.luau). A poll may wait as long as the units still
+   * have: Studio answers nothing while one of them works without a pause (PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS). An ack
+   * that is lost leaves it until the copy closes. A copy that stops answering throws copyLostError (the units go back in line, runShare); units Studio
    * kept from answering any other way are not run, never failed. Units still running at the limit fail: Studio answered,
    * so it is one of them that does not end.
    * @param {string} target @param {string|null|undefined} filter @param {string[]} helpers  the modules among them that are no units
@@ -575,7 +576,7 @@ export function createFeature(ctx) {
       if (step === 'start') starts++;
       const ran = step === 'start'
         ? await luau(target, unitLuau(id, filter, helpers), 'Edit', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS)
-        : await luau(target, unitPollLuau(id), 'Edit', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS);
+        : await luau(target, unitPollLuau(id), 'Edit', Math.max(PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, deadline - now()));
       const text = ran.text;
       // Studio lost the call's answer, or the Edit datamodel was briefly unreachable: ask again, never run twice.
       const lost = ran.isError && TRANSIENT_ERROR.test(text);

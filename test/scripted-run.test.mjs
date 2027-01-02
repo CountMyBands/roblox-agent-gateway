@@ -2299,7 +2299,7 @@ test('units: a short start, then polls read the report under the run id (start a
   const start = s.calls.find((c) => c.tool === 'units');
   const poll = s.calls.find((c) => c.tool === 'unitsPoll');
   assert.equal(start.timeoutMs, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
-  assert.equal(poll.timeoutMs, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS);
+  assert.ok(poll.timeoutMs > PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS - 60_000 && poll.timeoutMs <= PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, `as long as the units still have (${poll.timeoutMs})`);
   assert.deepEqual([start.datamodel, poll.datamodel], ['Edit', 'Edit']);
   const ids = [start, poll].map((c) => /"__RAGUnits_" \.\. "([^"]+)"/.exec(c.args.code)?.[1]);
   assert.ok(ids[0] && ids[0] === ids[1], 'the poll reads the run the start began');
@@ -2396,6 +2396,29 @@ test("units: a Studio that takes the call and never answers is not called a lost
   assert.deepEqual([value.verdict, value.fault], ['untested', 'roblox']);
   assert.match(value.reason, /Studio did not answer while they ran \(.*got no answer from.*\)\. A unit test that never yields freezes Studio like this too/);
   assert.doesNotMatch(value.reason, /connection|link/i);
+});
+
+// 2027-01-02, run_4cbd9be3: a unit held edu's Studio for over 40 s; its answer came 1.5 s after the poll was given up.
+test('units: a Studio one unit holds for longer than a usual poll keeps its copy, and the units pass there', async () => {
+  const { projects } = oneProject(tmp());
+  let clock = 1_000_000;
+  const held = PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS + 15_000;
+  const report = JSON.stringify({ Ok: true, Seconds: 55, Cases: [{ Suite: 'Npc', Case: 'spins', Status: 'pass', Seconds: 55, Side: 'Edit' }] });
+  /** @type {*} */
+  let s;
+  s = setup({
+    projects, now: () => clock, machines: () => ['de', 'agent'],
+    studio: (kind, target) => {
+      if (kind !== 'unitsPoll') return undefined;
+      const limit = s.calls.filter((c) => c.tool === 'unitsPoll').at(-1).timeoutMs;
+      clock += Math.min(held, limit);
+      return limit < held ? timedOut(target) : report;
+    },
+  });
+  const { value } = await s.run({ project: 'Game', suites: [] });
+  assert.equal(value.verdict, 'passed', JSON.stringify(value));
+  assert.equal(value.units.passed, 1);
+  assert.equal(opens(s).length, 1, 'no second copy was needed');
 });
 
 test('a real failing case keeps the run failed when its copy is lost after it', async () => {

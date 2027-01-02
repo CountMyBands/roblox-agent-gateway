@@ -1,5 +1,6 @@
 // set_emulated_device (src/features/playtests/device.js): v2's tool, run
 // through execute_luau as the router forwards it. Fakes only.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRegistry } from '../src/rules/catalog/index.js';

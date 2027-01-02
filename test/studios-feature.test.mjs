@@ -4,6 +4,7 @@
 // that cannot be asked, the call guard (fail fast, synthetic state, strikes),
 // re-checks, the all-stuck restart, Studios leaving the list, and the
 // lookups other features use. Nothing touches a real machine.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
@@ -239,6 +240,7 @@ test('guardCall: a Play transition, or a timeout while another call runs, adds n
   assert.equal((await s.studios.guardCall(t, 'echo', 300000, async () => text('sent'))).isError, true);
   release(text('done'));
   await running;
+  assert.equal(s.studios.isUnresponsive('pc:a'), false, 'the call that was open all along answered: not stuck after all');
   assert.ok(s.studios.lastCallAt('pc:a'));
 
   const b = s.studios.parse('pc:b');

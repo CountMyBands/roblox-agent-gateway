@@ -449,7 +449,8 @@ export class Router {
     const colon = fullId.indexOf(':');
     if (colon <= 0 || !fullId.slice(colon + 1)) {
       const offering = this.enabled().filter((b) => b.tools.length);
-      if (offering.length && !offering.some((b) => b.tools.some((x) => x.name === tool))) {
+      // The gateway's own tools (use) exist whatever the Studios offer.
+      if (!this.features.has(tool) && offering.length && !offering.some((b) => b.tools.some((x) => x.name === tool))) {
         this.#refuse({ constant: 'agentText.AGENT_TEXT_REFUSALS_NO_SUCH_TOOL', summary: `Refused '${tool}': there is no such tool`, agentText: AGENT_TEXT_REFUSALS_NO_SUCH_TOOL, detail: { tool } });
       }
       this.#refuse({
