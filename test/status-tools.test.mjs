@@ -3,6 +3,7 @@
 // (machines without how they are reached, active calls, unresponsive
 // Studios, transfer, assets, playtests, launches) plus sign-in, test copies
 // and run_playtest; restarts, refusals as Decisions, observe mode.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRegistry } from '../src/rules/catalog/index.js';

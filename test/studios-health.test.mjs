@@ -2,6 +2,7 @@
 // HEALTH_QUARANTINE_AFTER, re-checks with a doubling backoff, rejoining, and
 // the identity helpers that name Studios nobody can ask. A fake clock drives
 // every timer, so nothing waits.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRegistry } from '../src/rules/catalog/index.js';

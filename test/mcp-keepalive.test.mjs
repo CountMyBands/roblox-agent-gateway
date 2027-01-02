@@ -4,6 +4,7 @@
 // notifications (and resets its own timeout on them); without one, a debug log
 // message. The text says what the call is doing. Real MCP client and server
 // over the SDK's in-memory transport; the router is a stub.
+import './temp.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';

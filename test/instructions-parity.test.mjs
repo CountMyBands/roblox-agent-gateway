@@ -2,6 +2,7 @@
 // an install whose machines are set up as v2's were (one playtest machine,
 // machines labelled as people's own), and stay neutral on a fresh install
 // (parity P20). The machine names and labels here are made up.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRegistry } from '../src/rules/catalog/index.js';
