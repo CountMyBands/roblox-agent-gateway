@@ -2981,6 +2981,19 @@ test('2026-12-10 wedge: a copy waiting for room on a full machine frees the laun
   assert.deepEqual(s.feature.summary().machines.map((m) => [m.machine, m.running, m.slots]), [['edu', 0, 0], ['agent', 0, 2]]);
 });
 
+test('a machine whose memory fits one copy is given one, whatever its number says: the next run goes elsewhere (2027-01-01)', async () => {
+  const { projects } = oneProject(tmp());
+  const went = [];
+  const open = async (args) => { went.push(args.machine); await until(() => went.length === 2); return undefined; };
+  const s = setup({ projects, open, machines: () => ['edu', 'agent'], values: perMachine({ edu: 4, agent: 1 }), fits: (m) => (m === 'edu' ? 1 : null) });
+  const runs = [await startRun(s, { suites: ['Round'] }, 'first'), await startRun(s, { suites: ['Round'] }, 'second')];
+  for (const r of runs) {
+    const a = await s.feature.tools[0].handler({ project: 'Game', result_of: r.run, wait_seconds: 30 }, {}).then((x) => JSON.parse(textOf(x)));
+    assert.equal(a.ok, true, a.error);
+  }
+  assert.deepEqual(went, ['edu', 'agent']);
+});
+
 test('2026-12-10 regression: with every machine\'s slots taken by Studios run_playtest does not hold, runs wait in line (never fail); a copy waiting for room moves only once another machine has room', async () => {
   const { projects } = oneProject(tmp());
   let here = ['edu']; // the Mac signed out: only edu, whose 2 slots copies that would not close take
