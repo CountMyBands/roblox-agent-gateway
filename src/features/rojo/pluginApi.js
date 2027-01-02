@@ -439,12 +439,23 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     return { ...base, ...view(who, body), action, ...(why ? { why } : {}) };
   }
 
+  /** Whether a listed window's place is known: a published one, or none (a local file). @param {string} fullId */
+  const placeRead = (fullId) => sync.snapshot().some((r) => r.target_studio_id === fullId && (rowPlaceId(r) > 0 || r.unpublished === true));
+
   /** @param {*} body */
   async function connect(body) {
     let who = resolve(body);
     if (!who.fullId && typeof body?.machine === 'string' && body.machine) {
       const refreshed = await sync.refreshMachine?.(body.machine);
       if (refreshed) who = resolve(body);
+      // A window just opened is listed before its place is read: asked for it now, until an answer names this window.
+      // One that only seems to be it, being the last one not read, is not taken before it has answered too.
+      const reads = new Set(!who.fullId && who.unlisted ? sync.readPlaces?.(body.machine) : []);
+      for (const read of reads) void read.then(() => reads.delete(read));
+      while (reads.size && (who.fullId ? !placeRead(who.fullId) : who.unlisted)) {
+        await Promise.race(reads);
+        who = resolve(body);
+      }
     }
     if (!who.fullId) {
       const d = /** @type {Decision} */ (unknownWindow(body, who.why));

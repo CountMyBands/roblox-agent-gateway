@@ -116,12 +116,11 @@ export function createPlaces({ activity, health, runLuau, probeTimeoutMs, clock,
   const creatorNames = new Map();
   const machineOf = (/** @type {string} */ fullId) => fullId.slice(0, fullId.indexOf(':'));
 
-  /** Reads the Studio's place now (one read at a time per Studio). @param {string} fullId @returns {Promise<PlaceEntry>} */
-  async function probe(fullId) {
+  /** Reads the Studio's place now (one read at a time per Studio). @param {string} fullId @param {number} [timeoutMs] @returns {Promise<PlaceEntry>} */
+  async function probe(fullId, timeoutMs = probeTimeoutMs(fullId)) {
     const previous = places.get(fullId) || null;
     if (previous?.probing) return previous.probing;
     const probing = (async () => {
-      const timeoutMs = probeTimeoutMs(fullId);
       /** @type {{report: *}|{error: string}} */
       let run = { error: 'not read' };
       /** @type {'Edit'|'Server'|'Client'|null} */
