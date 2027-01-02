@@ -240,6 +240,7 @@ test('guardCall: a Play transition, or a timeout while another call runs, adds n
   assert.equal((await s.studios.guardCall(t, 'echo', 300000, async () => text('sent'))).isError, true);
   release(text('done'));
   await running;
+  assert.equal(s.studios.isUnresponsive('pc:a'), false, 'the call that was open all along answered: not stuck after all');
   assert.ok(s.studios.lastCallAt('pc:a'));
 
   const b = s.studios.parse('pc:b');
