@@ -20,7 +20,7 @@ const MINUTE_SECONDS = 60;
  * @typedef {{over: boolean, turnedAt: number|null, since: number|null}} Gauge
  *   over: past its setting, as last settled; turnedAt: since when its readings are past it, while not over yet; since: when it went over
  * @typedef {{load: Load, at: number, cpu: Gauge, memory: Gauge}} Reading
- * @typedef {{cpuPercent: number|null, memoryPercent: number|null, gpuPercent: number|null, at: string, overloaded: {since: string, what: string}|null, inUse: string|null}} Shown  inUse: by whom or what, or null
+ * @typedef {{cpuPercent: number|null, memoryPercent: number|null, freeBytes: number|null, gpuPercent: number|null, at: string, overloaded: {since: string, what: string}|null, inUse: string|null}} Shown  freeBytes: null too from an app that does not say it yet; inUse: by whom or what, or null
  */
 
 /** @returns {Gauge} */
@@ -92,14 +92,14 @@ export function createFeature({ rules, router, now = Date.now, deps }) {
     loadOf(machine) {
       const r = readings.get(machine);
       if (!r || now() - r.at > HEALTH_LOAD_STALE_MS) return null;
-      const { cpuPercent, memoryPercent, gpuPercent = null, idleSeconds = null } = r.load;
+      const { cpuPercent, memoryPercent, freeBytes = null, gpuPercent = null, idleSeconds = null } = r.load;
       const inUse = [
         idleSeconds !== null && idleSeconds < Number(rules.get('health.inUse.minutes', { machine })) * MINUTE_SECONDS && 'someone is using it',
         gpuPercent !== null && gpuPercent >= Number(rules.get('health.inUse.gpuPercent', { machine })) && `graphics card ${gpuPercent}%`,
       ].filter(Boolean).join(', ') || null;
       const full = [r.cpu.over && `processor ${cpuPercent}%`, r.memory.over && `memory ${memoryPercent}%`].filter(Boolean);
       const since = Math.min(...[r.cpu, r.memory].filter((g) => g.over).map((g) => g.since ?? r.at));
-      return { cpuPercent, memoryPercent, gpuPercent, inUse, at: new Date(r.at).toISOString(), overloaded: full.length ? { since: new Date(since).toISOString(), what: full.join(', ') } : null };
+      return { cpuPercent, memoryPercent, freeBytes, gpuPercent, inUse, at: new Date(r.at).toISOString(), overloaded: full.length ? { since: new Date(since).toISOString(), what: full.join(', ') } : null };
     },
     /** Whether somebody is at a machine, or might be: it has not said lately. @param {string} machine */
     personAt(machine) {

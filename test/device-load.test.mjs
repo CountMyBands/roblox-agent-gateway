@@ -2,7 +2,7 @@
 // counts as overloaded, and what Devices, the tray answer and the panel say of it. It only says so.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createCardMeter, createLoadMeter } from '../src/machines/load.js';
+import { createCardMeter, createLoadMeter, macMemory } from '../src/machines/load.js';
 import { createFeature, gauge, settle } from '../src/features/deviceLoad/index.js';
 import { machineProblems as healthProblems } from '../src/features/deviceHealth/index.js';
 import { HEALTH_LOAD_STALE_MS, HEALTH_STATUS_CHECK_EVERY_MS } from '../src/constants/health.js';
@@ -16,16 +16,24 @@ const GB = 1024 ** 3;
 test('a machine reads its processor between two looks, and its memory', async () => {
   let idle = 0; let user = 0;
   const m = createLoadMeter({ platform: 'win32', cpus: () => [{ times: { idle, user, sys: 0, nice: 0, irq: 0 } }], totalmem: () => 32 * GB, freemem: () => 8 * GB, card: async () => 7, idle: () => 90 });
-  assert.deepEqual(await m.read(), { cpuPercent: null, memoryPercent: 75, memoryCritical: false, memoryBytes: 32 * GB, gpuPercent: 7, idleSeconds: 90 }, 'the first look has nothing to compare with');
+  assert.deepEqual(await m.read(), { cpuPercent: null, memoryPercent: 75, memoryCritical: false, memoryBytes: 32 * GB, freeBytes: 8 * GB, gpuPercent: 7, idleSeconds: 90 }, 'the first look has nothing to compare with');
   idle += 25; user += 75;
   assert.equal((await m.read()).cpuPercent, 75);
 });
 
 test("a Mac's memory is what macOS itself says is left, never os.freemem", async () => {
   const mac = (/** @type {*} */ said) => createLoadMeter({ platform: 'darwin', cpus: () => [], totalmem: () => 24 * GB, freemem: () => 0, mac: async () => said, card: async () => null }).read();
-  assert.deepEqual(await mac({ availablePercent: 32, pressure: 2 }), { cpuPercent: null, memoryPercent: 68, memoryCritical: false, memoryBytes: 24 * GB, gpuPercent: null, idleSeconds: null });
+  assert.deepEqual(await mac({ availablePercent: 32, pressure: 2, freeBytes: 3 * GB }), { cpuPercent: null, memoryPercent: 68, memoryCritical: false, memoryBytes: 24 * GB, freeBytes: 3 * GB, gpuPercent: null, idleSeconds: null });
   assert.equal((await mac({ availablePercent: 32, pressure: 4 })).memoryCritical, true);
   assert.equal((await mac(null)).memoryPercent, null, 'unknown, not full');
+  assert.equal((await mac(null)).freeBytes, null);
+
+  const level = 'kern.memorystatus_level: 33\nkern.memorystatus_vm_pressure_level: 1\n';
+  const sysctl = (/** @type {string} */ out, /** @type {*} */ e = null) => macMemory(/** @type {*} */ ((/** @type {*} */ _c, /** @type {*} */ _a, /** @type {*} */ _o, /** @type {*} */ done) => done(e, out)));
+  const pages = 'hw.pagesize: 16384\nvm.page_free_count: 3770\nvm.page_speculative_count: 8532\n';
+  assert.deepEqual(await sysctl(`${level}${pages}vm.page_pageable_external_count: 154672\n`), { availablePercent: 33, pressure: 1, freeBytes: (3770 + 8532 + 154672) * 16384 });
+  assert.deepEqual(await sysctl(level + pages, new Error('unknown oid')), { availablePercent: 33, pressure: 1, freeBytes: null }, 'a macOS that leaves one out still says how full it is');
+  assert.equal(await sysctl('', new Error('timed out')), null);
 });
 
 test('how busy the graphics card is: the busiest one, a Mac its own way, and a machine without one is asked once', async () => {

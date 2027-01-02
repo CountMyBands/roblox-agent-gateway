@@ -197,6 +197,7 @@ test('a machine with fewer slots than a job takes gives it the whole machine', a
     await x.call('run_blender', { script: 'x', wait_seconds: 0 });
     await waitFor(() => blender.started.length === 1, 5000, 'it to start');
     assert.equal(x.gw.features.testCopies.copies.blenderSlots('laptop'), 1);
+    assert.deepEqual(x.gw.features.scripted.summary().machines.find((/** @type {*} */ m) => m.machine === 'laptop'), { machine: 'laptop', running: 0, slots: 0, blender: 1 }, 'gateway_status says what took them');
   } finally { await x.close(); }
 });
 
