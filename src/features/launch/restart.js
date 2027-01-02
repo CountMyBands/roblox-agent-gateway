@@ -8,8 +8,8 @@
 //   3. no unsaved changes against its undo baseline (unsaved.js): a window
 //      with edits, or one it can't judge, is left alone (unless the user
 //      asked: discardUnsaved, the dashboard's Restart button).
-// A window that does not answer can't be checked for 2 and 3: the user's own
-// click restarts it all the same (it is what Restart is for), nothing else does.
+// The user's own click (userClick with discardUnsaved) skips 2 and 3: a playtest
+// there ends with the window, and one that does not answer restarts all the same.
 // A test copy's file is kept (it is reopened, not thrown away). The reopened
 // window gets a new target_studio_id; the old one settles "closed", so
 // open_place hands out the new one.
@@ -37,7 +37,7 @@ export function createRestarter({ activity, studios, launcher, hostFor, guard, t
   /**
    * @param {string} id the window's target_studio_id
    * @param {{why?: string, discardUnsaved?: boolean, userClick?: boolean}} [o] discardUnsaved: the user asked (the dashboard's Restart), so unsaved edits do not stop it;
-   *   userClick: the user's own Restart click, so the reopen is never held by the relaunch cooldown
+   *   userClick: the user's own Restart click, so a playtest there ends with the window and the reopen is never held by the relaunch cooldown
    * @returns {Promise<RestartResult>}
    */
   async function restart(id, { why = '', discardUnsaved = false, userClick = false } = {}) {
@@ -48,11 +48,9 @@ export function createRestarter({ activity, studios, launcher, hostFor, guard, t
     const opened = launcher.openedAs(id);
     if (!opened?.launched || !opened.place || opened.outcome === 'closed') return { ok: false, reason: 'not_opened_by_gateway' };
     const copy = testCopies()?.testCopyOf(id) ?? null;
-    const state = await studios.mode(id).catch(() => null);
-    // The user's click on a window that does not answer: no playtest can go on in it, and nothing in it can be read.
-    const stuck = !state && userClick && discardUnsaved;
-    if (!stuck) {
+    if (!(userClick && discardUnsaved)) {
       // 2. A playtest.
+      const state = await studios.mode(id).catch(() => null);
       const holder = playtestHolder(id);
       if (holder && (holder.state === 'playing' || holder.state === 'granted')) return { ok: false, wait: true, reason: 'playtest' };
       if (!state) return { ok: false, wait: true, reason: 'unreachable' };

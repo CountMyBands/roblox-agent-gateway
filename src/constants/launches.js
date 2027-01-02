@@ -521,7 +521,8 @@ export const STUDIO_CLOSE_GATEWAY_OPENED_ONLY_TEXT = "'{target}' was not opened 
 /**
  * Never close during a playtest.
  *
- * Why: A window with a held playtest turn or not in Edit mode is running a test, so it is not closed.
+ * Why: A window with a held playtest turn or not in Edit mode is running a test, so an agent never closes it. The
+ *   user's own Close and Restart on the dashboard end the playtest with the window (userActions.js).
  * v2: lib/studio-closer.js:137-145
  * Learned from: 8185413
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
@@ -1043,10 +1044,12 @@ export const STUDIO_USER_ACTION_TEXTS = Object.freeze({
   saveNeedsUser: 'Could not save {name}: Studio is waiting for someone at that machine (a dialog is open)',
   saveBusy: 'Could not save {name}: Studio is busy, try again in a moment',
   saveFailed: 'Could not save {name}: {error}',
+  // Save and Publish need Edit mode: the dashboard asks, then sends stop_playtest.
+  playing: 'A playtest is running in {name}',
+  stopPlayFailed: 'Could not stop the playtest in {name}: {error}',
   stopped: 'Stopped {name}',
   stopFailed: 'Could not stop {name}: {error}',
   restarted: 'Restarting {name}',
-  restartPlaying: 'Could not restart {name}: a playtest is running there; stop it first',
   // Truly unknown: not how it was opened, its listed name, nor the place it reported. One plain line on what to do instead.
   restartUnknownPlace: 'Could not restart {name}: the gateway does not know which place or file it has open. Close it in Studio and open it again there.',
   // The Restart button's one-line reason when it can't be used (GET /api/studio-action/check).
@@ -1059,7 +1062,6 @@ export const STUDIO_USER_ACTION_TEXTS = Object.freeze({
   noProcess: "the gateway can't tell which Studio on that machine is this window",
   published: 'Published {name}{version}',
   publishFailed: 'Could not publish {name}: {error}',
-  publishPlaying: 'Could not publish {name}: a playtest is running there; stop it first',
   // Roblox answered busy (STUDIO_PUBLISH_BUSY_STATUSES): calm, nothing was published, the user tries again themselves.
   publishBusy: 'Roblox was busy, so nothing was published. Try again in a few minutes.',
   // The button's one-line reasons when Publish can't be used (and the refusals behind them).

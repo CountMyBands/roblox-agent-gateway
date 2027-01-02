@@ -559,14 +559,11 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   // Devices' Close (the user, 2026-12-05): any Studio window the gateway sees, through close_studio's own checks. A test
   // copy closes at once. Any other window answers 409 needsConfirm until the dashboard's confirm dialog sends
   // confirm: true, which stands for user_studio and discard_unsaved (the user closing their own window, edits and all).
-  // Never while a playtest runs there (STUDIO_CLOSE_NOT_DURING_PLAYTEST).
+  // A playtest there ends with the window; only an agent's close_studio is refused for one (STUDIO_CLOSE_NOT_DURING_PLAYTEST).
   api.post('/studios/close', need('devices.canControlStudios', 'close a Studio window', (req, device) => ownWindow(req.body?.target_studio_id, device)), full('close Studio windows'), route(async (req, res) => {
-    const closeTool = router.features.get('close_studio');
-    if (!closeTool) { res.status(NOT_FOUND).json({ error: 'close_studio is not available on this gateway' }); return; }
-    const confirm = req.body?.confirm === true;
-    const result = await closeTool.handler({ target_studio_id: String(req.body?.target_studio_id ?? ''), ...(confirm ? { user_studio: true, discard_unsaved: true } : {}) }, {});
-    const out = result?.structuredContent ?? result;
-    const needsConfirm = !out?.ok && ['not_opened_by_gateway', 'unsaved_changes'].includes(out?.reason);
+    if (!features.launch) { res.status(NOT_FOUND).json({ error: 'Closing Studio windows is not available on this gateway' }); return; }
+    const out = await features.launch.userActions.close(String(req.body?.target_studio_id ?? ''), { confirm: req.body?.confirm === true });
+    const needsConfirm = !out?.ok && ['not_opened_by_gateway', 'unsaved_changes', 'playtest_running'].includes(out?.reason);
     // The confirm dialog names the exact window it will close (orchestrator, 2026-12-05): its name, machine and process.
     let window;
     if (needsConfirm) {
@@ -591,7 +588,9 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   }));
   api.post('/studio-action', need((req) => (req.body?.action === 'publish' ? 'devices.canPublish' : 'devices.canControlStudios'), 'save, publish, restart or stop a Studio window', (req, device) => req.body?.action !== 'publish' && ownWindow(req.body?.id, device)), full('save, publish, restart or stop Studio windows'), route(async (req, res) => {
     if (!features.launch) throw Object.assign(new Error('Window buttons are not available here.'), { status: CONFLICT });
-    const out = await features.launch.userActions.run(String(req.body?.id ?? ''), String(req.body?.action ?? ''));
+    const out = await features.launch.userActions.run(String(req.body?.id ?? ''), String(req.body?.action ?? ''), { stopPlaytest: req.body?.stop_playtest === true });
+    // Save and Publish stop a playtest there only once the user said so (stop_playtest): the panel asks.
+    if (!out.ok && out.needsConfirm) { res.status(CONFLICT); return { error: out.error, reason: out.reason, needsConfirm: true }; }
     // Roblox was busy: the panel says so calmly, with Try again and Roblox's own words (technical) folded.
     if (!out.ok && out.busy) { res.status(CONFLICT); return { error: out.error, busy: true, technical: out.technical ?? null }; }
     // Any other failure: one plain line; the gateway's reason (every pid and what it shows, ...) goes to Activity, never shown.

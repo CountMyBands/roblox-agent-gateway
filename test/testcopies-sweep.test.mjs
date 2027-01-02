@@ -104,7 +104,7 @@ test('a copy unresponsive long enough is closed; one held active is spared', asy
   const a = await s.openCopy('a');
   const b = await s.openCopy('b');
   const since = new Date(s.clock.now() - TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES * MIN).toISOString();
-  s.unresponsive.push({ targetStudioId: a.opened.target_studio_id, since, quarantined: true }, { targetStudioId: b.opened.target_studio_id, since, quarantined: true });
+  s.unresponsive.push({ targetStudioId: a.opened.target_studio_id, since }, { targetStudioId: b.opened.target_studio_id, since });
   s.active.add(b.opened.target_studio_id);
   const closed = await s.sweep();
   assert.deepEqual(closed.map((c) => c.target_studio_id), [a.opened.target_studio_id]);

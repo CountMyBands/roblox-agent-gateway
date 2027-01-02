@@ -169,6 +169,48 @@ test('codeWarning: null when a window of the place syncs the project; why not ot
   assert.equal(await w.feature.sync.codeWarning('no-such-project', []), null);
 });
 
+test('a connect keeps its lease for as long as it runs, whatever the plugin reports meanwhile; one that fails lets it go', async (t) => {
+  const w = await world(t);
+  const target = { fullId: 'win:jb', machine: 'win' };
+  const port = w.feature.manager.port();
+  const secret = await w.feature.pluginSecrets.issue('win');
+  /** @param {string|null} connected @param {string} status */
+  const says = async (connected, status) => {
+    const { body } = await postPlugin(port, 'report', { session: 's-jb', machine: 'win', placeId: JB_PLACE, place: 'Jungle Base', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, connected, status }, secret);
+    await settle();
+    return body.action;
+  };
+  const holder = () => w.feature.leases.holderOf(w.jb.id)?.studioId ?? null;
+  /** @param {string} [error] */
+  const slowConnect = async (error) => {
+    await w.feature.sync.disconnect({ target, timeoutSeconds: 5 });
+    assert.equal(holder(), null);
+    /** @type {() => void} */
+    let finish = () => {};
+    w.win.hold = new Promise((r) => { finish = () => r(undefined); });
+    w.win.connectError = error;
+    const project = w.feature.servers.find(w.jb.id).project;
+    const done = w.feature.sync.connect({ target, project, timeoutSeconds: 280 });
+    await settle();
+    assert.equal(await says(w.jb.id, 'Connecting'), 'keep');
+    w.clock.advance((ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS + 1) * 1000);
+    assert.equal(await says(w.jb.id, 'Connecting'), 'keep');
+    assert.equal(holder(), 'win:jb', 'its first sync is still running past the grace');
+    assert.equal(await says(null, 'NotConnected'), 'keep');
+    assert.equal(holder(), 'win:jb', "the panel's Settings page is open: the plugin names no project, the transfer still runs");
+    finish();
+    return done;
+  };
+  const before = w.connects();
+  assert.equal((await slowConnect()).error, undefined);
+  assert.equal(await says(w.jb.id, 'Connected'), 'keep');
+  assert.equal(holder(), 'win:jb');
+  assert.equal(w.connects(), before + 1, 'nothing reconnected it meanwhile');
+
+  assert.match((await slowConnect('Target is not reachable')).error ?? '', /not reachable/);
+  assert.equal(holder(), null, 'the connect failed: its lease goes');
+});
+
 test('a connect that never reached Connected is not a drop: the lease goes and nothing reconnects it (QA 2026-12-06)', async (t) => {
   const w = await world(t);
   // Free Jungle Base, then a caller's Connect to a dead address: the plugin reports the project while it connects.

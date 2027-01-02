@@ -206,7 +206,7 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
   async function restartWindow(studioId, { saveFirst = false } = {}) {
     busy = 'restart-win'; ask = null; said = null; onChange();
     try {
-      if (saveFirst) await post('/studio-action', { id: studioId, action: 'save' });
+      if (saveFirst) await post('/studio-action', { id: studioId, action: 'save', stop_playtest: true });
       const out = await post('/studio-action', { id: studioId, action: 'restart' });
       said = null;
       showToast(out?.message || 'Studio restarted');

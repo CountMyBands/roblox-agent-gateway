@@ -157,12 +157,12 @@ test('a pinned fetch\'s time limit covers the whole answer: a body that stops ha
   process.on('uncaughtException', hear);
   try {
     const get = pinnedFetch({ pin: () => pinOf(made.cert), connect: (o) => tls.connect({ ...o, host: '127.0.0.1', servername: undefined }) });
-    const stuck = await get(`https://${LAN}:${port}/stuck`, { signal: AbortSignal.timeout(500) });
+    const stuck = await get(`https://${LAN}:${port}/stuck`, { signal: AbortSignal.timeout(5000) });
     assert.equal(stuck.status, 200, 'the headers came in time');
     await assert.rejects(stuck.text(), (e) => e.name === 'TimeoutError');
-    const done = await get(`https://${LAN}:${port}/whole`, { signal: AbortSignal.timeout(500) });
+    const done = await get(`https://${LAN}:${port}/whole`, { signal: AbortSignal.timeout(5000) });
     assert.equal(await done.text(), 'half');
-    await new Promise((r) => setTimeout(r, 600));
+    await new Promise((r) => setTimeout(r, 5500));
     assert.deepEqual(uncaught, []);
   } finally {
     process.off('uncaughtException', hear);

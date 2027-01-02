@@ -9,7 +9,7 @@ import { startAgentMcp } from '../src/devices/agentMcp.js';
 import { LinkDown } from '../src/devices/client.js';
 import { NETWORK_DRAINING_HEADER, NETWORK_DRAINING_UPDATE } from '../src/constants/network.js';
 
-const TIMING = { updateRetryMs: 20, retryMs: 20, holdMs: 400, keepAliveMs: 50 };
+const TIMING = { updateRetryMs: 20, retryMs: 20, holdMs: 60_000, keepAliveMs: 50 };
 const CALL = { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'run_playtest', arguments: { intent: 'x' }, _meta: { progressToken: 't1' } } };
 const HELD = { status: 503, headers: { 'content-type': 'application/json', [NETWORK_DRAINING_HEADER]: NETWORK_DRAINING_UPDATE }, body: '{}' };
 const ran = (text) => ({ status: 200, headers: { 'content-type': 'text/event-stream' }, body: `event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: 5, result: { content: [{ type: 'text', text }] } })}\n\n` });
@@ -68,7 +68,7 @@ test('a held call without a stream waits too and gets the answer as sent; a link
   } finally { await ep.close(); }
 
   const stuck = fakeClient([HELD, 'down']);
-  const ep2 = await startAgentMcp({ client: stuck, port: 0, timing: TIMING });
+  const ep2 = await startAgentMcp({ client: stuck, port: 0, timing: { ...TIMING, holdMs: 400 } });
   try {
     const res = await post(ep2.url, CALL, 'application/json, text/event-stream');
     const text = await res.text();

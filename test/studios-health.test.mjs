@@ -89,6 +89,31 @@ test(`${HEALTH_QUARANTINE_AFTER} timeouts quarantine a Studio: a Decision names 
   assert.deepEqual(s.rejoined, [['pc:a', true]]);
 });
 
+test('the gateway\'s own reads alone never quarantine a Studio: it is re-checked on the same schedule, and one timed-out call of somebody\'s does', async () => {
+  const s = setup();
+  s.health.timedOut('pc:loading', { tool: 'execute_luau', own: true });
+  await s.clock.advance(0); // the immediate re-check goes unanswered too
+  const gaps = [];
+  for (let i = 0; i < 5; i++) { const next = s.clock.pending()[0]; gaps.push(next); await s.clock.advance(next); }
+  assert.deepEqual(gaps, [15_000, 30_000, 60_000, 120_000, HEALTH_QUARANTINE_RECHECK_MAX_MS]);
+  assert.equal(s.health.blocked('pc:loading'), null, 'a call to it is still sent');
+  assert.equal(s.health.unresponsive('pc:loading'), true, 'it shows as not answering');
+  assert.deepEqual(s.health.stuck().map((e) => e.targetStudioId), ['pc:loading'], 'and a copy that never answers is still found and closed');
+  assert.deepEqual(s.quarantined, []);
+
+  s.health.timedOut('pc:loading', { tool: 'execute_luau' });
+  assert.equal(s.health.blocked('pc:loading')?.quarantined, true);
+  assert.deepEqual(s.clock.pending(), [HEALTH_QUARANTINE_RECHECK_MS]);
+});
+
+test('a re-check confirms a timed-out call: both together quarantine', async () => {
+  const s = setup(['timeout']);
+  s.health.timedOut('pc:a', { tool: 'echo' });
+  assert.deepEqual(s.health.stuck(), [], 'one timeout may be a hiccup');
+  await s.clock.advance(0);
+  assert.equal(s.health.blocked('pc:a')?.quarantined, true);
+});
+
 test('a severe timeout (a full call timeout) quarantines on its own; a skipped re-check learns nothing; forget drops it', async () => {
   const s = setup(['skipped']);
   s.health.timedOut('pc:b', { tool: 'echo', severe: true });

@@ -10,7 +10,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';
 import { RojoLeases } from '../src/core/rojoLease.js';
-import { ROJO_CONNECT_CARRY_PLUGIN_WAIT_MS, ROJO_CONNECT_CARRY_RETRY_MS, ROJO_CONNECT_RELEASE_AFTER_GONE_MS, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_PLUGIN_MISSING_TEXT, ROJO_PLUGIN_NOT_LOADED_TEXT } from '../src/constants/rojo.js';
+import { ROJO_CONNECT_CARRY_PLUGIN_WAIT_MS, ROJO_CONNECT_CARRY_RETRY_MS, ROJO_CONNECT_RELEASE_AFTER_GONE_MS, ROJO_FIRST_SYNC_SECONDS, ROJO_PLUGIN_MISSING_TEXT, ROJO_PLUGIN_NOT_LOADED_TEXT } from '../src/constants/rojo.js';
 
 /** A world with the Hollow Game project and windows: Alex's own Studio, an open_place window and a test copy on win, one Studio on the Mac. */
 async function harbor(o = {}) {
@@ -34,7 +34,7 @@ test('connect runs the plugin script (accepting the initial sync) and the window
   assert.equal(r.value.notice, undefined);
   const [script] = w.studios.scripts;
   assert.deepEqual({ fullId: script.fullId, action: script.action, project: script.project, accept: script.accept }, { fullId: 'win:copy', action: 'connect', project: w.id, accept: 'true' });
-  assert.match(script.code, new RegExp(`timeout = ${ROJO_CONNECT_TIMEOUT_SECONDS},`));
+  assert.match(script.code, new RegExp(`timeout = ${ROJO_FIRST_SYNC_SECONDS},`));
   // The address comes from the gateway: this PC's project, on loopback.
   assert.deepEqual({ host: script.host, port: script.port }, { host: 'localhost', port: w.port });
   assert.deepEqual(w.feature.rojoProjectsOf('win:copy'), [w.id]);

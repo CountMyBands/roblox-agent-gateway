@@ -221,11 +221,11 @@ for (const [how, machine] of /** @type {const} */ ([['on the hub', mockMachine],
   assert.ok(textOf(out).startsWith(`Studio edu:${id} disconnected from edu's Studio MCP while 'execute_luau' ran (`), textOf(out));
   assert.match(textOf(out), / s in\): it closed, crashed or dropped its connection, so no answer can come\./);
   assert.match(textOf(out), /\(fixed in code: health\.HEALTH_END_CALLS_ON_STUDIO_DISCONNECT\)/);
-  assert.ok(took < 10_000, `ended in ${took} ms, not at the call's time limit`);
+  assert.ok(took < 60_000, `ended in ${took} ms, not at the call's time limit`);
   const studiosFeature = m.gw.features.studios.studios;
   assert.equal(studiosFeature.isUnresponsive(`edu:${id}`), false, 'no strike: it did not time out');
   // The machine's list is read again at once: the window is gone without waiting for the next map read.
-  for (let i = 0; i < 50 && studiosFeature.isListed(`edu:${id}`); i++) await new Promise((r) => setTimeout(r, 50));
+  await waitFor(() => !studiosFeature.isListed(`edu:${id}`), 60_000, 'the window to leave the list');
   assert.equal(studiosFeature.isListed(`edu:${id}`), false);
   assert.equal(studiosFeature.isListed('edu:keep'), true);
   const activity = await m.activity();

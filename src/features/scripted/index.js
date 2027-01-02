@@ -44,7 +44,7 @@ import {
   PLAYTESTS_SCRIPTED_MAX_ERRORS, PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUOTE_CHARS,
   PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS, PLAYTESTS_TRANSIENT_ERROR_PATTERN,
   PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN, PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES, PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN, PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES,
-  PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN, PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_TEXT, PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_UNITS_SILENT_TEXT,
+  PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN, PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_TEXT, PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_COPY_TAKEN_TEXT, PLAYTESTS_SCRIPTED_UNITS_SILENT_TEXT,
   PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS, PLAYTESTS_SCRIPTED_ASSET_WARNING_TEXT, PLAYTESTS_SCRIPTED_ASSET_REFUSED_PATTERN, PLAYTESTS_SCRIPTED_ASSETS_REFUSED_TEXT,
   PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT, PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN, PLAYTESTS_SCRIPTED_TOKEN_RENEW_EARLIEST_MS, PLAYTESTS_SCRIPTED_TOKEN_RENEW_LATEST_MS,
   PLAYTESTS_SCRIPTED_TOKEN_START_SPREAD_MS, PLAYTESTS_SCRIPTED_TOKEN_TURN_TEXT,
@@ -128,6 +128,7 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {(args: {target_studio_id: string}) => Promise<*>} [closeStudio]  close_studio's work (the launch feature's closer.close); answers v2's {ok, ...} or a tool result
  * @property {{find: (q: string) => {project: Project}|{error: string}, list?: () => {id: string}[]}} [projects]  the Rojo projects (required to run)
  * @property {(machine: string) => string|null} [studioAccount]  the Roblox account Studio there runs as, when read (signIn.studioMcp): named in asset warnings
+ * @property {(machine: string) => string|null} [mcpCause]  why copies there can't connect, when Studio's MCP switch is the reason (signIn.studioMcp.causeOf): named on a machine out of the pool
  * @property {Forward} [forward]   execute_luau and video_capture as the router forwards Studio tools; o.timeoutMs is the call's own limit. Default: ctx.router.forward
  * @property {Files} [files]       the hub's disk (default: node fs)
  * @property {{open: (o: import('../rojo/exports.js').ExportInit) => import('../rojo/exports.js').Served, live?: (projectId: string) => Promise<ScriptNode[]>}} [exports]  serves a run's frozen code to its copies (the Rojo feature's; required for a project that maps files);
@@ -201,6 +202,7 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {() => boolean} [left]     the gateway is stopping and the next one goes on with this run: it must not end
  * @property {() => void} [going]       it got a slot: its wait for an update is over
  * @property {boolean} [resumed]        it goes on from before a restart
+ * @property {() => boolean} [copyTaken] one copy's share: the user took its copy from the run (takeCopy)
  * @property {() => void} [placed]      a copy's share is queued or opening: an async call may answer now
  * @property {Group[]} [groups]
  * @property {Promise<void>[]} [wrapUps]  each copy's Play stop, network restore and close after the run answered (E1)
@@ -927,8 +929,16 @@ export function createFeature(ctx) {
   const roomWaiting = () => /** @type {number} */ (deps.testCopies?.copies?.waitingForRoom?.() ?? 0);
   /** Runs their owner cancelled (PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY), by run id: each copy's share ends at its next step. @type {Set<string>} */
   const cancelled = new Set();
-  /** Why this run's share must stop now (its owner cancelled it), or null. @param {RunCallCtx} callCtx */
-  const cancelledWhy = (callCtx) => (callCtx.runId && cancelled.has(callCtx.runId) ? PLAYTESTS_SCRIPTED_CANCEL_TEXT : null);
+  /** Copies the user took from their run with a button on the dashboard (takeCopy): that share ends at its next step. @type {Set<string>} */
+  const taken = new Set();
+  /**
+   * Why this run's share must stop now (its owner cancelled it, or the user took its copy), or null.
+   * @param {RunCallCtx} callCtx @param {string} [step] what the share is doing, for the answer
+   */
+  const cancelledWhy = (callCtx, step) => {
+    if (callCtx.runId && cancelled.has(callCtx.runId)) return step ? fill(PLAYTESTS_SCRIPTED_CANCEL_AT_TEXT, { step }) : PLAYTESTS_SCRIPTED_CANCEL_TEXT;
+    return callCtx.copyTaken?.() ? fill(PLAYTESTS_SCRIPTED_COPY_TAKEN_TEXT, { step: step ?? 'running' }) : null;
+  };
   /** Throws once the run is cancelled. @param {RunCallCtx} callCtx */
   const halt = (callCtx) => { const why = cancelledWhy(callCtx); if (why) throw new Error(why); };
   /** Told as their run is cancelled: its copies that are still opening. @type {Map<string, Set<() => void>>} */
@@ -1449,6 +1459,8 @@ export function createFeature(ctx) {
       throw new Error(`could not open a test copy: ${roomGone}`);
     }
     const target = value?.opened?.target_studio_id;
+    // The user closed or restarted it while it was still being made ready: theirs now, so nothing here closes it.
+    if (target && taken.has(String(target))) throw Object.assign(new Error(PLAYTESTS_SCRIPTED_COPY_TAKEN_TEXT), { copyTaken: true });
     // A run_playtest copy is a playtest by making (TEST_COPIES_FLAG_UNPLAYED).
     if (target) need('testCopies').copies.notePlaytest?.(String(target));
     const connected = Boolean(value?.ok && target && value.opened?.status === 'connected');
@@ -1515,6 +1527,29 @@ export function createFeature(ctx) {
   }
   /** @type {Map<string, Promise<{closed: boolean, settled: Promise<void>}>>} closes in flight (or stranded), by copy */
   const closes = new Map();
+
+  /**
+   * The user's own Close, Restart or Save on a copy (launch/userActions.js): the run using it lets go first, so its share
+   * ends at its next step (PLAYTESTS_SCRIPTED_COPY_TAKEN_TEXT) and neither closes the copy nor opens another. Its slot
+   * frees once work is done. A window no run uses: just the work.
+   * @template T @param {string} target @param {() => Promise<T>} work @returns {Promise<T>}
+   */
+  async function takeCopy(target, work) {
+    const copies = deps.testCopies?.copies;
+    const run = copies?.runOf?.(target) ?? recent.find((r) => r.state === 'running' && r.copies.includes(target))?.id ?? null;
+    if (!openCopies.has(target) && !(run && live.has(run))) return work();
+    // Already closing: the run is done with it.
+    if (closes.has(target)) return work();
+    openCopies.delete(target);
+    taken.add(target);
+    copies?.leaveRun?.(target);
+    activity.event({ type: 'run-playtest', by: 'you', machine: machineOf(target), studio: target, message: `Ended the playtest in ${target}${run ? ` (${run})` : ''} from the dashboard` });
+    const working = work();
+    const done = working.then(() => {}, () => {}).then(() => ({ closed: true, settled: Promise.resolve() }));
+    closes.set(target, done);
+    void done.then(() => { if (closes.get(target) === done) closes.delete(target); });
+    return working;
+  }
 
   /** Closes a copy; answers why it failed, or null once it closed. @param {string} target @returns {Promise<string|null>} */
   async function tryClose(target) {
@@ -1663,6 +1698,7 @@ export function createFeature(ctx) {
     ...(ctx.dataDir ? { dataDir: ctx.dataDir } : {}), ...(deps.sleep ? { sleep: deps.sleep } : {}),
     known: (machine) => router?.backends?.has?.(machine) !== false,
     waited: () => slotQueue.some((w) => w.ready()),
+    copyCause: (machine) => deps.mcpCause?.(machine) ?? null,
     // Runs in line go on at once when a machine comes back, and hear why they wait when the last one leaves.
     changed: () => { admit(); moved(); },
   });
@@ -2143,6 +2179,8 @@ export function createFeature(ctx) {
         await sleep(PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS);
         raw = 'PENDING';
       }
+      // The user took the copy: what answered before it stands (runInCopy).
+      if (callCtx.copyTaken?.()) break;
       halt(callCtx);
       let response = null;
       try { response = JSON.parse(raw); } catch { /* not JSON */ }
@@ -2239,6 +2277,7 @@ export function createFeature(ctx) {
     callCtx.going?.();
     /** @type {string|null} */
     let target = null;
+    callCtx = { ...callCtx, copyTaken: () => target !== null && taken.has(target) };
     /** @type {number|null} when the copy was open and connected */
     let openedAt = null;
     // No test ran yet: a failure now that is the machine's (MACHINE_FAULT) sends the share back in line (runShare).
@@ -2257,6 +2296,8 @@ export function createFeature(ctx) {
     const reports = [];
     /** @type {Set<string>} the suites that answered (passed, failed or reported not run), in this copy */
     const answered = new Set();
+    /** The suites with a case in those reports. */
+    const reported = () => new Set(reports.flatMap((r) => (r.Cases ?? []).map((/** @type {*} */ c) => c.Suite)));
     /** What a copy's inject said about its place's loading (the pipeline log's play-start lines). @type {number|null} */
     let loadQueue = null;
     try {
@@ -2522,6 +2563,8 @@ export function createFeature(ctx) {
         // Play could not be stopped between sessions: the next one cannot start.
         if (out.playNotStopped) throw new Error(`Play could not be stopped in ${target} before its next Play session`);
       }
+      // Taken by the user before every suite had answered.
+      if (callCtx.copyTaken?.() && suites.some((name) => !reported().has(name))) halt(callCtx);
       // One report for the copy: every session's cases.
       if (reports.length) out.suiteReport = mergeReports(reports);
       if (logged.length) out.errors = logged.slice(-PLAYTESTS_SCRIPTED_MAX_ERRORS);
@@ -2546,10 +2589,19 @@ export function createFeature(ctx) {
     } catch (e) {
       // A share of a cancelled run says so, at the step it was at, whatever the cancel broke there (a closed copy's
       // "not connected" is the cancel's doing, not the machine's): PLAYTESTS_SCRIPTED_CANCEL_AT_TEXT.
-      out.error = cancelledWhy(callCtx) ? fill(PLAYTESTS_SCRIPTED_CANCEL_AT_TEXT, { step: group.doing || group.phase }) : errorText(e);
+      const step = group.doing || group.phase;
+      out.error = cancelledWhy(callCtx, step) ?? (/** @type {*} */ (e)?.copyTaken ? fill(PLAYTESTS_SCRIPTED_COPY_TAKEN_TEXT, { step }) : errorText(e));
       const fault = /** @type {*} */ (e)?.fault;
       if (isFault(fault) && !cancelledWhy(callCtx)) out.fault = fault;
       out.timing = timing;
+      // The user took the copy: what answered keeps its results, the suites left are not run, and nothing goes back in line.
+      if (/** @type {*} */ (e)?.copyTaken || callCtx.copyTaken?.()) {
+        Object.assign(out, { copyTaken: true, fault: 'user' });
+        const left = testsBegan ? suites.filter((name) => !reported().has(name)) : [];
+        const notRun = left.length ? [{ Ok: false, Cases: left.map((name) => notRunCase(name, '(not run)', out.error, 'user', { Side: 'Server' })) }] : [];
+        if (reports.length || notRun.length) out.suiteReport = mergeReports([...reports, ...notRun]);
+        return out;
+      }
       if (/** @type {*} */ (e)?.held && !cancelledWhy(callCtx)) { out.held = true; return out; }
       if (!testsBegan && !/** @type {*} */ (e)?.deliveryFault && !cancelledWhy(callCtx) && (/** @type {*} */ (e)?.machineFault || MACHINE_FAULT.test(out.error))) out.machineFault = (target ? machineOf(target) : slot.machine) || '?';
       // It did not hold the run's code: what answered before (on code that was checked) keeps its results.
@@ -2620,6 +2672,7 @@ export function createFeature(ctx) {
             closing_seconds: round((now() - results.at) / SECOND) - stopSeconds, close_seconds: closeSeconds, closed: closing.closed, held_seconds: round(held / SECOND),
           });
           holdsNow.delete(hold);
+          if (copy) taken.delete(copy);
           giveSlot(slot.machine, Math.min(1, slot.weight));
         };
         if (closing.closed) release();
@@ -2742,10 +2795,10 @@ export function createFeature(ctx) {
       share = { ...share, unit: broken.units, suites: broken.suites, sessions: share.sessions.map((/** @type {string[]} */ x) => x.filter((name) => broken.suites.includes(name))).filter((/** @type {string[]} */ x) => x.length), clip: false };
     };
     for (let tries = 0; ; ) {
-      const { machineFault, playCrash, copyLost, delivery, partial, notUp, notUpOn, notUpAt, landed, wrapped, held, ...r } = await runInCopy(project, tests, label, callCtx, { ...share, again: back || tries + crashes + losses + deliveries > 0, avoid });
+      const { machineFault, playCrash, copyLost, delivery, partial, notUp, notUpOn, notUpAt, landed, wrapped, held, copyTaken, ...r } = await runInCopy(project, tests, label, callCtx, { ...share, again: back || tries + crashes + losses + deliveries > 0, avoid });
       // A share sent back in line saves the hub Studios again for its fresh copy: the run's first save is minutes old.
       share = { ...share, saved: null };
-      if (cancelledWhy(callCtx) || stopping) return answer(r, false);
+      if (cancelledWhy(callCtx) || stopping || copyTaken) return answer(r, false);
       if (held) { back = true; continue; }
       if (copyLost && !copyLost.suites.length && !copyLost.units) {
         // Lost after every suite had answered (reading its logs, stopping Play): the results stand.
@@ -4122,7 +4175,7 @@ export function createFeature(ctx) {
       /** A finished run's whole answer (the compact one leaves out timings and lines past the budget), or null. @param {string} id */
       answer: (id) => (answers.has(id) ? structuredClone(answers.get(id)) : null),
     },
-    injectHarness, codeAt,
+    injectHarness, codeAt, takeCopy,
     /** Whether a run that has not frozen its place file yet was given one in this folder, also one from before a restart. @param {string} folder */
     readsFrom: (folder) => recent.some((r) => r.state === 'running' && !placeTaken.has(r.id) && isIn(folder, asked.get(r.id)?.args.place_file ?? '/')),
     /** An agent's execute_luau, for the router's agentLuau hook: a multi-client test it starts waits its turn (PLAYTESTS_AGENT_TESTS_TAKE_TURN). */

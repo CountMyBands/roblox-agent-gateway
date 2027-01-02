@@ -168,6 +168,25 @@ test('a run that asks only after the check is over (it had more suites to play) 
   assert.equal(await health.verdict('agent', at), 'failed');
 });
 
+test('a machine out of the pool names the known cause as soon as there is one, and what its failures looked like while there is none', async (t) => {
+  const s = await setup(t);
+  /** @type {string|null} */
+  let cause = null;
+  const health = createMachineHealth({ rules: s.rules, activity: s.activity, now: () => 1000, sleep: (ms) => (ms ? new Promise(() => {}) : Promise.resolve()), copyCause: () => cause, trial: async () => ({ ok: false, why: 'x' }) });
+  t.after(() => health.stop());
+  for (const kind of /** @type {const} */ (['copy', 'copy'])) health.note('agent', kind, false, 'never listed');
+  await s.until(() => health.outOf('agent')?.checking === false);
+  assert.equal(health.outOf('agent')?.why, '2 test copies in a row did not open and connect there (never listed)');
+  cause = 'the switch is off';
+  assert.equal(health.outOf('agent')?.why, '2 test copies in a row did not open and connect there (the switch is off)');
+  cause = null;
+  assert.equal(health.outOf('agent')?.why, '2 test copies in a row did not open and connect there (never listed)', 'cleared with it');
+  // A multiplayer test that lost its players is not put down to the switch.
+  cause = 'the switch is off';
+  for (const kind of /** @type {const} */ (['session', 'session'])) health.note('home', kind, false, 'no players');
+  assert.match(String(health.outOf('home')?.why), /\(no players\)$/);
+});
+
 test('while a machine is checked no new copy goes there; asked for by name, it is refused with the reason', async (t) => {
   const s = await setup(t, { machines: ['agent', 'home'] });
   s.rules.useValues({ ...s.rules.values, global: { 'playtests.order': ['agent', 'home'] } });
