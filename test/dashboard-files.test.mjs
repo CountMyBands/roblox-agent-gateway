@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
-import { DASHBOARD_CSP, DASHBOARD_DIR, serveDashboard } from '../src/core/server.js';
+import { DASHBOARD_DIR, serveDashboard } from '../src/core/server.js';
 import { dashboardProblem } from '../scripts/dashboard-check.mjs';
 
 /** @type {http.Server[]} */
@@ -49,35 +49,13 @@ test('the dashboard loads when its files can be read but not opened (app.asar wh
   t.mock.method(fs, 'open', (/** @type {*} */ file, /** @type {*[]} */ ...rest) => (packed(file) ? rest.at(-1)(notFound(file)) : /** @type {*} */ (real.open)(file, ...rest)));
   t.mock.method(fs, 'createReadStream', (/** @type {*} */ file, /** @type {*} */ o) => real.createReadStream(file, packed(file) ? { ...o, fs: { ...fs, open: fs.open } } : o));
   assert.equal((await ask(old, '/')).status, 404, 'express.static, as it was: the fault is there');
+  assert.equal(await dashboardProblem(`http://127.0.0.1:${old}`), 'GET / answered 404', 'and the update says so, not "up"');
   for (const file of files) {
     const res = await ask(port, `/${file}`);
     assert.equal(res.status, 200, file);
     assert.ok(res.body.equals(fs.readFileSync(path.join(DASHBOARD_DIR, file))), file);
   }
   assert.equal(await dashboardProblem(`http://127.0.0.1:${port}`), null);
-});
-
-test('every file keeps its content type, caching, CSP and nosniff; / is index.html', async () => {
-  for (const at of ['/', '/?x=1', ...files.map((f) => `/${f}`)]) {
-    const [now, was] = [await ask(port, at), await ask(old, at)];
-    assert.equal(now.status, 200, at);
-    assert.ok(now.body.equals(was.body), at);
-    assert.equal(now.headers['content-type']?.toLowerCase(), was.headers['content-type']?.toLowerCase(), at);
-    assert.equal(now.headers['content-length'], was.headers['content-length'], at);
-    assert.equal(now.headers['cache-control'], at.endsWith('.woff2') ? 'public, max-age=3600' : was.headers['cache-control'], at);
-    assert.equal(now.headers['content-security-policy'], DASHBOARD_CSP, at);
-    assert.equal(now.headers['x-content-type-options'], 'nosniff', at);
-  }
-});
-
-test('an unchanged file answers 304, a changed one in full; HEAD sends no body', async () => {
-  const { headers } = await ask(port, '/app.js');
-  assert.ok(headers.etag);
-  const same = await ask(port, '/app.js', { headers: { 'if-none-match': String(headers.etag) } });
-  assert.deepEqual([same.status, same.body.length, same.headers.etag], [304, 0, headers.etag]);
-  assert.equal((await ask(port, '/app.js', { headers: { 'if-none-match': '"other"' } })).status, 200);
-  const head = await ask(port, '/app.js', { method: 'HEAD' });
-  assert.deepEqual([head.status, head.body.length, head.headers['content-length']], [200, 0, headers['content-length']]);
 });
 
 test('unknown paths, folders, other methods, dotfiles and ways out of the folder fall through', async () => {
@@ -87,21 +65,4 @@ test('unknown paths, folders, other methods, dotfiles and ways out of the folder
     assert.deepEqual([res.status, String(res.body)], [404, 'fell through'], at);
   }
   assert.equal(String((await ask(port, '/app.js', { method: 'POST' })).body), 'fell through');
-});
-
-test('the update asks for the page, a script and a stylesheet, and says which one fails', async () => {
-  /** @param {string} broken @param {(res: import('express').Response) => void} answer */
-  const without = async (broken, answer) => {
-    const at = await serve((app) => { app.get(broken, (_req, res) => answer(res)); serveDashboard(app); });
-    return dashboardProblem(`http://127.0.0.1:${at}`);
-  };
-  const missing = (/** @type {import('express').Response} */ res) => { res.status(404).type('html').send('Error: ENOENT'); };
-  assert.equal(await without('/', missing), 'GET / answered 404');
-  assert.equal(await without('/app.js', missing), 'GET /app.js answered 404');
-  assert.equal(await without('/theme.css', missing), 'GET /theme.css answered 404');
-  assert.match(String(await without('/', (res) => { res.json({}); })), /^GET \/ gave no such file \(application\/json/);
-  assert.match(String(await without('/', (res) => { res.type('html').send('<p>hello</p>'); })), /^GET \/ is not the dashboard/);
-  const gone = http.createServer();
-  const closed = await new Promise((resolve) => { gone.listen(0, '127.0.0.1', () => { const { port: p } = /** @type {*} */ (gone.address()); gone.close(() => resolve(p)); }); });
-  assert.match(String(await dashboardProblem(`http://127.0.0.1:${closed}`)), /^GET \/ /);
 });

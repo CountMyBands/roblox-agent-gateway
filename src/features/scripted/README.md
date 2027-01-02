@@ -141,7 +141,7 @@ The answer's `code` says what was tested: `source` and `what`, the frozen folder
 
 ## Wiring (for `src/core/gateway.js`)
 
-Done (2026-12-04) in `src/core/gateway.js`; covered end to end by `test/gateway-wiring.test.mjs`.
+Done (2026-12-04) in `src/core/gateway.js`; covered end to end by `test/gateway-e2e.test.mjs`.
 
 Create it after test copies, launch and playtests:
 

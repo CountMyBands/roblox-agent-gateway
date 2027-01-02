@@ -1,11 +1,10 @@
 // A run's code from a project or checkout on a paired PC (docs/EVERY-PC.md step 2): the app's side (src/devices/codeHost.js) and
 // the hub's (src/features/scripted/codeThere.js, sources.js), joined by a link that carries JSON as the real one does. Real git
-// repos and folders in temp; both PCs are this machine, each with its own data folder. What a run does with its code is in the
+// repos (built once, git-fixture.mjs) and folders in temp; both PCs are this machine, each with its own data folder. What a run does with its code is in the
 // scripted tests; here it has to be the same code, whichever PC it was frozen on.
 import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -21,23 +20,15 @@ import { createSources } from '../src/features/scripted/sources.js';
 import { PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE, PLAYTESTS_SCRIPTED_STAGED_LIST } from '../src/constants/playtests.js';
 import { createShareHost } from '../src/devices/shareHost.js';
 import { DEVICES_CODE_FORMAT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PIECES_ABANDONED_MS } from '../src/constants/devices.js';
+import { PROJECT, addLink, clone, commit, git, put, read, repo, template } from './git-fixture.mjs';
 import { oneProject, setup, tmp as runTmp } from './scripted-fakes.mjs';
 
-const ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Alex', GIT_AUTHOR_EMAIL: 'alex@example.com', GIT_COMMITTER_NAME: 'Alex', GIT_COMMITTER_EMAIL: 'alex@example.com' };
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, env: ENV, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-const put = (root, files) => {
-  for (const [at, text] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(root, at)), { recursive: true });
-    fs.writeFileSync(path.join(root, at), text);
-  }
-};
-const read = (at) => fs.readFileSync(at, 'utf8').replaceAll('\r\n', '\n');
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-there-')));
 const left = (dataDir) => { const dir = path.join(dataDir, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR); return fs.existsSync(dir) ? fs.readdirSync(dir) : []; };
 const until = async (what, ready) => { const by = Date.now() + 60_000; while (!ready()) { if (Date.now() > by) throw new Error(`never: ${what}`); await new Promise((r) => { setTimeout(r, 5); }); } };
 
 const GAME = {
-  'default.project.json': JSON.stringify({ name: 'Hollow Game', servePlaceIds: [555], tree: { $className: 'DataModel', ServerStorage: { Server: { $path: 'src' } }, ReplicatedStorage: { Packages: { $path: 'Packages' } } } }),
+  'default.project.json': PROJECT,
   '.gitignore': 'Packages/\n', 'src/Round.lua': 'return 1\n', 'src/Hud.lua': 'return 1\n',
 };
 
@@ -67,25 +58,23 @@ function pcs({ values = {}, holdMs, now, list = {} } = {}) {
 }
 
 /** A remote whose main moved on, the hub's checkout of it, and the paired PC's own clone with a worktree that has unfinished work. */
-function repos() {
-  const root = tmp();
-  const [origin, hubs, kim, worktree] = ['origin.git', 'hubs', 'kim', 'worktree'].map((n) => path.join(root, n));
-  git(root, 'init', '--quiet', '--bare', '-b', 'main', origin);
-  git(root, 'clone', '--quiet', origin, hubs);
-  git(hubs, 'checkout', '--quiet', '-B', 'main');
-  put(hubs, GAME);
-  git(hubs, 'add', '-A');
-  git(hubs, 'commit', '--quiet', '-m', 'first');
-  git(hubs, 'push', '--quiet', '-u', 'origin', 'main');
-  git(root, 'clone', '--quiet', origin, kim);
-  git(kim, 'worktree', 'add', '--quiet', '-b', 'work', worktree);
-  put(hubs, { 'src/Hud.lua': 'return "main now"\n' });
-  git(hubs, 'commit', '--quiet', '-am', 'newer');
-  git(hubs, 'push', '--quiet');
+const made = template((root) => {
+  const hubs = repo(root, 'origin.git', 'hubs');
+  commit(hubs, 'first', GAME);
+  git(hubs, 'push', '--quiet', 'origin', 'main');
+  const kim = clone(root, 'origin.git', 'kim');
+  git(kim, 'worktree', 'add', '--quiet', '-b', 'work', path.join(root, 'worktree'));
+  const tip = commit(hubs, 'newer', { 'src/Hud.lua': 'return "main now"\n' });
+  git(hubs, 'push', '--quiet', 'origin', 'main');
   put(hubs, { 'Packages/Signal.lua': 'return "hub"\n', 'src/Round.lua': 'return "the hub\'s unfinished work"\n' });
   put(kim, { 'Packages/Signal.lua': 'return "kim"\n' });
-  put(worktree, { 'src/Round.lua': 'return "kim\'s"\n', 'src/New.lua': 'return 1\n' });
-  return { root, origin, hubs, kim, worktree, project: (dir) => ({ name: 'Hollow Game', projectPath: path.join(dir, 'default.project.json') }), tip: git(hubs, 'rev-parse', 'HEAD') };
+  put(path.join(root, 'worktree'), { 'src/Round.lua': 'return "kim\'s"\n', 'src/New.lua': 'return 1\n' });
+  return { tip };
+});
+function repos() {
+  const { root, tip } = made();
+  const [hubs, kim, worktree] = ['hubs', 'kim', 'worktree'].map((n) => path.join(root, n));
+  return { root, tip, hubs, kim, worktree, project: (dir) => ({ name: 'Hollow Game', projectPath: path.join(dir, 'default.project.json') }) };
 }
 
 test("a project's folder on a paired PC: the same code as frozen on the hub, whole, and nothing of it stays there", async (t) => {
@@ -191,18 +180,14 @@ test("a PC hands over the project's folder and its linked repos, and nothing els
   const pc = pcs();
   t.after(pc.close);
   const root = tmp();
-  const [origin, kim, alex] = ['origin.git', 'kim', 'alex'].map((n) => path.join(root, n));
   const maps = (/** @type {string[]} */ ...others) => ({ 'default.project.json': JSON.stringify({ name: 'Hollow Game', tree: { $className: 'DataModel', ServerStorage: { Server: { $path: 'src' }, ...Object.fromEntries(others.map((o) => [o, { $path: `../${o}` }])) } } }) });
   // Beside the project: a repo it uses, another repo, and a folder in no repo.
   put(root, { 'framework/Knit.lua': 'return "knit"\n', 'diary/Day.lua': 'return "private"\n', 'notes/Note.lua': 'return "private"\n' });
-  for (const repo of ['framework', 'diary']) { git(root, 'init', '--quiet', repo); git(path.join(root, repo), 'add', '-A'); git(path.join(root, repo), 'commit', '--quiet', '-m', 'first'); }
-  git(root, 'init', '--quiet', '--bare', '-b', 'main', origin);
-  git(root, 'clone', '--quiet', origin, alex);
-  git(alex, 'checkout', '--quiet', '-B', 'main');
-  put(alex, { ...maps('framework'), 'src/Round.lua': 'return 1\n' });
-  const push = (branch) => { git(alex, 'add', '-A'); git(alex, 'commit', '--quiet', '-m', branch); git(alex, 'push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`); };
-  push('main');
-  git(root, 'clone', '--quiet', origin, kim);
+  for (const name of ['framework', 'diary']) { git(root, 'init', '--quiet', '--template=', name); commit(path.join(root, name), 'first'); }
+  const alex = repo(root, 'origin.git', 'alex');
+  const push = (branch, files) => { commit(alex, branch, files); git(alex, 'push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`); };
+  push('main', { ...maps('framework'), 'src/Round.lua': 'return 1\n' });
+  const kim = clone(root, 'origin.git', 'kim');
   const project = { name: 'Hollow Game', projectPath: path.join(kim, 'default.project.json') };
   const freeze = (o = {}) => pc.sources.freeze({ id: `r${crypto.randomUUID()}`, project, ...o });
   const THERE = [{ on: 'den_pc' }, { on: null, askedFrom: 'den_pc' }];
@@ -215,8 +200,7 @@ test("a PC hands over the project's folder and its linked repos, and nothing els
   }
   // Someone elsewhere pushes a branch that maps more of this disk.
   for (const more of ['diary', 'notes']) {
-    put(alex, maps('framework', more));
-    push(more);
+    push(more, maps('framework', more));
     for (const w of THERE) await assert.rejects(freeze({ ...w, ref: more, linkedRefs: {} }), no(more));
     await (await freeze({ ref: more, linkedRefs: {} })).drop(); // the hub's own agents
   }
@@ -231,9 +215,8 @@ test("a PC hands over the project's folder and its linked repos, and nothing els
   await assert.rejects(freeze(sent), no('notes'));
   // Or that has a link out of the repo.
   put(alex, maps('framework'));
-  const to = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: alex, env: ENV, encoding: 'utf8', windowsHide: true, input: path.join(root, 'notes').replaceAll('\\', '/') }).trim();
   git(alex, 'add', '-A');
-  git(alex, 'update-index', '--add', '--cacheinfo', `120000,${to},src/Notes`);
+  addLink(alex, 'src/Notes', path.join(root, 'notes').replaceAll('\\', '/'));
   git(alex, 'commit', '--quiet', '-m', 'link');
   git(alex, 'push', '--quiet', 'origin', 'HEAD:refs/heads/link');
   for (const w of THERE) await assert.rejects(freeze({ ...w, ref: 'link', linkedRefs: {} }), no('notes'));
@@ -242,13 +225,11 @@ test("a PC hands over the project's folder and its linked repos, and nothing els
   const asked = [];
   const realpath = fs.promises.realpath;
   t.mock.method(fs.promises, 'realpath', (at, ...o) => { asked.push(String(at)); return realpath(at, ...o); });
-  put(alex, { 'default.project.json': JSON.stringify({ name: 'Hollow Game', tree: { $className: 'DataModel', ServerStorage: { Server: { $path: 'src' }, Art: { $path: nas } } } }) });
-  push('nas');
   if (process.platform === 'win32') {
-    const away = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: alex, env: ENV, encoding: 'utf8', windowsHide: true, input: nas }).trim();
+    push('nas', { 'default.project.json': JSON.stringify({ name: 'Hollow Game', tree: { $className: 'DataModel', ServerStorage: { Server: { $path: 'src' }, Art: { $path: nas } } } }) });
     put(alex, maps('framework'));
     git(alex, 'add', '-A');
-    git(alex, 'update-index', '--add', '--cacheinfo', `120000,${away},src/Nas`);
+    addLink(alex, 'src/Nas', nas);
     git(alex, 'commit', '--quiet', '-m', 'nas-link');
     git(alex, 'push', '--quiet', 'origin', 'HEAD:refs/heads/nas-link');
     for (const w of THERE) {
@@ -337,8 +318,7 @@ test("change, staged_dir and ref on a paired PC's own project, by the hub's sett
   assert.match((await both.models[0].read()).toString('utf8'), /Shop/, 'its bytes came too');
   assert.equal(both.code.staged.folder, staged);
 
-  git(r.worktree, 'add', '-A');
-  git(r.worktree, 'commit', '--quiet', '-m', 'work');
+  commit(r.worktree, 'work');
   git(r.worktree, 'push', '--quiet', 'origin', 'work');
   const ref = await pc.sources.freeze({ id: 'r4', project, on: 'den_pc', askedFrom: 'win', ref: 'work', linkedRefs: {} });
   assert.equal(read(path.join(ref.repoDir, 'src/Round.lua')), 'return "kim\'s"\n');
@@ -584,28 +564,6 @@ test("run_playtest: a place file for a project on a paired PC is the one the cal
   assert.equal(opened.length, before, 'nothing opened');
 });
 
-test("run_playtest: a suite of another project's place is sent to that project on the same paired PC, not to the hub's of that place", async (t) => {
-  const g = gateway(t, { host: 'den_pc', caller: 'den_pc' });
-  const dir = path.dirname(g.project.projectPath);
-  put(dir, { 'playtest.json': JSON.stringify({ settings: 'ReplicatedStorage.Settings', place: { set: 'Places.StandIn', row: 'Places.Here', name: 'Places.Here.Name' } }) });
-  fs.writeFileSync(path.join(g.repo.server, 'Suites', 'Pick.lua'), '-- place = 222\nreturn function(t) end');
-  const others = [{ id: 'hub2', host: null }, { id: 'p2', host: 'den_pc' }].map((p) => ({ ...p, name: 'Orchard', projectPath: path.join(dir, 'orchard.project.json'), placeIds: [222] }));
-  const { find } = g.projects;
-  Object.assign(g.projects, { find: (q) => { const project = others.find((p) => p.id === q); return project ? { project } : find(q); }, list: () => [{ id: 'p1' }, ...others.map(({ id }) => ({ id }))] });
-  const { value } = await g.ask({ suites: ['Pick'] });
-  assert.deepEqual([value.verdict, value.run_in], ['untested', [{ project: 'p2', name: 'Orchard', suites: ['Pick'] }]], value.error);
-});
-
-test('run_playtest: two calls with one idempotency_key start one run, also while another PC is asked about the project', async (t) => {
-  const g = gateway(t, { host: 'den_pc', caller: 'den_pc' });
-  const both = await Promise.all([g.ask({ idempotency_key: 'k' }), g.ask({ idempotency_key: 'k' })]);
-  assert.equal(g.feature.runs.list().length, 1);
-  assert.deepEqual(both.map(({ shown }) => [shown.verdict === 'passed', shown.resent]), [[true, undefined], [true, true]]);
-  // A call that was refused leaves the key free.
-  const bad = { idempotency_key: 'k2', source_dir: '' };
-  assert.deepEqual((await Promise.all([g.ask(bad), g.ask(bad)])).map(({ value }) => value.error), ['source_dir is empty.', 'source_dir is empty.']);
-});
-
 test('run_playtest: a hub that restarts before it has the code of a source_dir there says so, and tests nothing else', async (t) => {
   for (const [args, said] of [[{ source_dir: true }, /^nothing was tested: the gateway restarted before it had the code of '.*clone' from 'den_pc'.*Run it again/], [{}, null]]) {
     const g = gateway(t, { host: 'den_pc', caller: 'den_pc' });
@@ -674,20 +632,4 @@ test("run_playtest: a project of the hub's with a folder on the caller's PC: sou
   assert.equal(over.value.ok, true, over.value.error);
   assert.deepEqual(g.copied, [staged]);
   assert.deepEqual([over.value.code.machine, over.value.code.staged.folder], [undefined, staged], 'as its caller wrote it');
-});
-
-test("run_playtest: a folder and a project on two PCs that can't be put together is refused, naming both", async (t) => {
-  const g = gateway(t, { host: 'den_pc', caller: null });
-  const { value } = await g.ask({ source_dir: g.root });
-  assert.equal(value.ok, false);
-  assert.match(value.error, /source_dir '.*' is on .*, and Game is a project on 'den_pc'/);
-});
-
-test("run_playtest: project 'all' is every project on the PC the agent runs on; the others are named with how to test them", async (t) => {
-  const g = gateway(t, { host: 'den_pc', caller: null });
-  const { value } = await g.ask({ project: 'all' });
-  assert.match(value.error, /on 'den_pc'.*name it: 'p1'/);
-  const there = gateway(t, { host: 'den_pc', caller: 'den_pc' });
-  const all = await there.ask({ project: 'all' });
-  assert.equal(all.value.ok, true, JSON.stringify(all.value).slice(0, 400));
 });

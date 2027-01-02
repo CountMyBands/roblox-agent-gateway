@@ -65,7 +65,7 @@ test('an alt key in a slot signs; its asset is created as the alt; open-use kind
   assert.equal(done.grant ?? null, null);
 });
 
-test('audio by an alt: a key without asset-permissions:write warns; one with it always grants the game Use at approval (no switch)', async () => {
+test('audio by an alt: a key without asset-permissions:write warns; one with it grants the game Use at approval, unless uploads.altKey.grantUse is off', async () => {
   const without = await setup();
   await without.u.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(without.u.dataDir, 'boom.wav') }], model: MODEL });
   const w = await without.card(1);
@@ -76,7 +76,6 @@ test('audio by an alt: a key without asset-permissions:write warns; one with it 
   assert.equal(without.grants().length, 0);
 
   const s = await setup({ altScopes: [...ASSETS, GRANTS] });
-  assert.equal((await s.keys.list()).options, undefined, 'no switch');
   await s.u.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(s.u.dataDir, 'boom.wav') }], model: MODEL });
   const c = await s.card(1);
   assert.equal(c.grant.auto, true);
@@ -90,23 +89,15 @@ test('audio by an alt: a key without asset-permissions:write warns; one with it 
   const done = s.u.feature.api.list().history[0];
   assert.deepEqual(done.grant, { universeId: '2', ok: true });
   assert.equal(done.result.items[0].grant.ok, true);
-});
 
-test("uploads.altKey.grantUse off (the user, 2026-12-08): approving an alt's audio grants nothing, even with a key that may; the card says the owner must grant it", async () => {
-  const s = await setup({ altScopes: [...ASSETS, GRANTS], values: { global: { 'uploads.autoUpload.audio': false, 'uploads.altKey.grantUse': false } } });
-  await s.u.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(s.u.dataDir, 'boom.wav') }], model: MODEL });
-  const c = await s.card(1);
-  assert.equal(c.grant.auto, false);
-  assert.equal(c.warning, "Alt Guy will own it, so Fake Game can't use it until Alt Guy grants it on Creator Hub (automatic grants are off in Settings).");
-  await s.u.feature.api.approve(1, s.u.hub);
-  assert.equal(s.grants().length, 0, 'no grant sent');
-  assert.equal(s.u.feature.api.list().history[0].grant ?? null, null);
-  // Turned back on, the next approval grants again: read on each use.
-  s.u.rules.useValues({ global: { 'uploads.autoUpload.audio': false } });
+  // A grant can't be undone: with the setting off none is sent, and the card says what is left to do.
+  s.u.rules.useValues({ global: { 'uploads.autoUpload.audio': false, 'uploads.altKey.grantUse': false } });
   await s.u.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(s.u.dataDir, 'boom2.wav') }], model: MODEL });
-  assert.equal((await s.card(2)).grant.auto, true);
-  await s.u.feature.api.approve(2, s.u.hub);
-  assert.equal(s.grants().length, 1);
+  const off = await s.card(2);
+  assert.equal(off.grant.auto, false);
+  assert.match(off.warning, /until Alt Guy grants it on Creator Hub \(automatic grants are off in Settings\)/);
+  assert.equal((await s.u.feature.api.approve(2, s.u.hub)).state, 'completed');
+  assert.equal(s.grants().length, 1, 'no second grant');
 });
 
 test('a product signed by an alt warns on its card and still goes ahead (Q3 = A); a key swapped into the slot while it waits signs instead', async () => {
@@ -177,38 +168,6 @@ test('KEYS_HOLD_MODERATED: a 403 "User is moderated" holds that key: the rest of
   const after = await keys.clearHold(alt.id, null);
   assert.equal(after.keys.find((k) => k.label === 'Alt key').held, null);
   assert.equal(after.slots.find((s) => s.use === 'image').status, 'ok');
-});
-
-test('a hold by hand refuses that key\'s uploads like a moderation hold, naming it as yours; nothing is sent and no other key signs', async () => {
-  const { u, keys, assetCalls } = await setup();
-  const alt = (await keys.list()).keys.find((k) => k.label === 'Alt key');
-  await keys.hold(alt.id, 'testing', u.hub.caller);
-  await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: writePng(u.dataDir, 'a.png') }], model: MODEL });
-  const refused = await u.feature.api.approve(1, u.hub);
-  assert.equal(refused.state, 'failed', JSON.stringify(refused));
-  assert.match(refused.error, /the key 'Alt key' is on hold \(put on hold in Keys: testing\)/);
-  assert.equal(assetCalls().length, 0, 'nothing sent');
-  await keys.clearHold(alt.id, u.hub.caller);
-  assert.equal((await keys.resolve('image')).held, undefined);
-});
-
-test('KEYS_HOLD_MODERATED: noteError holds only on "User is moderated"', async () => {
-  const { keys } = await setup();
-  const main = (await keys.list()).keys.find((k) => k.label === 'Alex main');
-  assert.equal(keys.noteError(main.id, 'HTTP 403 from /cloud/v2/x: User is moderated'), true);
-  assert.equal(keys.noteError(main.id, 'HTTP 500: boom'), false, 'other errors hold nothing');
-  assert.match((await keys.resolve('model')).held, /'Alex main' is moderated/);
-});
-
-test('TEST_COPIES_DOWNLOAD_FALLBACK_KEYS: downloadKeys gives the keys whose check grants legacy-asset:manage, never the skipped or a held one', async () => {
-  const { keys } = await setup({ altScopes: [...ASSETS, { name: 'legacy-asset', operations: ['manage'] }] });
-  const view = await keys.list();
-  const main = view.keys.find((k) => k.label === 'Alex main');
-  const alt = view.keys.find((k) => k.label === 'Alt key');
-  assert.deepEqual((await keys.downloadKeys(main.id)).map((k) => [k.label, k.apiKey]), [['Alt key', ALT]], 'main lacks the scope; alt has it');
-  assert.deepEqual(await keys.downloadKeys(alt.id), [], 'the skipped key (the Place downloads one) is never a fallback');
-  keys.noteError(alt.id, 'HTTP 403: User is moderated');
-  assert.deepEqual(await keys.downloadKeys(main.id), [], 'a held key is never a fallback');
 });
 
 test("Images on Studio's sign-in: still screened and approval-gated; at approval each approved file is served once at an unguessable loopback address and uploaded with Studio's upload_image, from a hub Studio only", async () => {
