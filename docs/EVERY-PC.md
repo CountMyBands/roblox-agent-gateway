@@ -26,7 +26,8 @@ the hub on purpose. Everything needs step 3 to work while the hub is away.
 
 | Tool | From another PC today | What it takes |
 |---|---|---|
-| `list_roblox_studios`, `get_studio_state`, `close_place`, `close_studio`, `save_place`, `list_place` | Same | |
+| `list_roblox_studios`, `get_studio_state`, `list_place` | Same | |
+| `close_place`, `close_studio`, `save_place` | Same; a person's window on another machine only with **Can control Studio windows** | |
 | `search_game_tree`, `inspect_instance`, `script_read`, `script_search`, `script_grep`, `multi_edit`, `execute_luau`, `get_console_output` | Same | |
 | `start_stop_play`, `wait_for_playtest`, `user_mouse_input`, `user_keyboard_input`, `character_navigation`, `set_emulated_device` | Same | |
 | `list_plugin_guis`, `list_plugin_actions`, `open_plugin`, `wait_job_finished` | Same | |
@@ -44,16 +45,17 @@ the hub on purpose. Everything needs step 3 to work while the hub is away.
 | `sync_test_copy` | The hub's project folder | Projects |
 | `run_playtest`, `playtest_result` | `source_dir`, `staged_dir` and the project folder are on the hub; `place_file` is refused from another PC; so are reports and clips | Files, then Projects |
 | `run_blender`, `blender_result`, `open_blender`, `use_blender` | Files refused, only a script's text; results on the hub | Files |
-| `rojo_projects`, `rojo_connect` | Same: lists and syncs every machine's projects | |
-| `rojo_project` | `add` takes a path on the hub only | Projects |
+| `rojo_projects` | Same: every machine's projects | |
+| `rojo_connect` | Same, with **Can manage Rojo projects** | |
+| `rojo_project` | With **Can manage Rojo projects**; `add` takes a path on the hub only | Projects |
 | `list_devices`, `gateway_status`, `report_gateway_problem` | Same | |
 | `save_instances` | On another PC the answer is a command that downloads the files | Files: written straight to the folder named |
 | `generate_animation`, `generate_avatar`, `generate_material`, `generate_mesh`, `generate_procedural_model`, `generate_scene`, `generate_texture`, `auto_setup_avatar`, `segment_mesh`, `subagent` | Same (off unless the user turns them on) | |
 | `upload_models`, `upload_videos` | Reads the hub's disk (off unless the user turns them on) | Files |
-| `gateway_restart` | Restarts any machine's link, whatever the caller's permissions | Permissions |
+| `gateway_restart` | Same for its own machine; another one with **Can manage machines** | |
 | `agent_access`, `machine_check`, `machine_fix`, `machine_command`, `machine_restart` | Same: a person gives each agent its powers and machines on the hub's dashboard, apart from the device switches | |
 | `settings_list`, `settings_get` | Same | |
-| `settings_update`, `settings_revert`, `machine_rename`, `gateway_setup`, `set_key` | No device permission is asked: it runs as the hub's own agent would | Permissions |
+| `settings_update`, `settings_revert`, `machine_rename`, `gateway_setup`, `set_key` | Only with the matching permission (docs/DEVICES.md, Permissions) | Stays so: the hub gives permissions |
 
 ## The design
 
@@ -103,8 +105,8 @@ the hub on purpose. Everything needs step 3 to work while the hub is away.
   everything that involves another PC, even when the PC that lost it is away.
 - A PC can never change its sheet. An unpaired PC's sheet is refused everywhere, and its app drops it when it next
   reaches the hub.
-- Agents' calls are checked by the same switches as that PC's dashboard. A refusal names the switch and says it is changed on the
-  hub. This is its own change, and goes live only after the user has seen which tools each PC's agents would lose.
+- Agents' calls are checked by the same switches as that PC's dashboard (`src/core/deviceSwitches.js`). A refusal names the switch
+  and says it is changed on the hub.
 - New switch: **Can use files on other machines**, off at first. Files on the caller's own PC work without it. It also covers the hub's disk, which agents on other PCs
   reach today without asking.
 

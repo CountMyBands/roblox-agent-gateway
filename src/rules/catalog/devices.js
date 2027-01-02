@@ -55,7 +55,7 @@ export default [
   defineRule({
     id: 'devices.canChangeOtherModes', title: "Can change other devices' Mode", group,
     type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
-    why: "On: this machine's dashboard can change the Mode of every other paired device, never the hub's. Off: only its own Mode, which every device can always change. Only the hub can change this.",
+    why: "On: this machine's dashboard and agents can change the Mode of every other paired device, never the hub's. Off: only its own Mode, which every device can always change. Only the hub can change this.",
     learnedFrom: { date: '2026-12-24', ref: 'the user: "all devices should be allowed to change their own device mode, and then also make it a permission switch for the gateway to give out", then "the permission should be can change other devices mode"' },
     applies: 'immediately',
     agentText: "'{device}' may not change another device's Mode: turn on \"Can change other devices' Mode\" for it on the hub.",
@@ -73,7 +73,7 @@ export default [
   defineRule({
     id: 'devices.canControlStudios', title: 'Can control Studio windows', group,
     type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
-    why: "On: this machine's dashboard can save, restart and close Studio windows on every machine, the hub included. Off: only the windows on its own machine, which it can always control. Only the hub can change this.",
+    why: "On: this machine's dashboard and agents can save, restart and close Studio windows on every machine, the hub included. Off: only the windows on its own machine, which they can always control; its agents also the ones the gateway opened, such as their test copies. Only the hub can change this.",
     learnedFrom: DELEGATE, applies: 'immediately',
     agentText: "'{device}' may not control Studio windows on another machine: turn on \"Can control Studio windows\" for it on the hub.",
     appliesTo: [...views], v2: 'lib/request-guard.js:27-42 (HUB_ONLY: no device could)',
@@ -89,7 +89,7 @@ export default [
   defineRule({
     id: 'devices.canManageRojo', title: 'Can manage Rojo projects', group,
     type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
-    why: "On: this machine can add, start, stop, open and remove Rojo projects, move their syncs, browse and clone into project folders and install the plugin, on every machine, from the dashboard or its Studio plugin. Off: only the hub can. Only the hub can change this.",
+    why: "On: this machine can add, start, stop, open and remove Rojo projects, move their syncs, browse and clone into project folders and install the plugin, on every machine, from the dashboard, its Studio plugin or its agents. Off: only the hub can. Test copies still get their project's code. Only the hub can change this.",
     learnedFrom: DELEGATE, applies: 'immediately',
     agentText: "'{device}' may not manage Rojo projects: turn on \"Can manage Rojo projects\" for it on the hub.",
     appliesTo: [...views, 'Projects', 'rojo_connect'], v2: 'lib/request-guard.js:27-42 (HUB_ONLY: no device could)',
@@ -97,7 +97,7 @@ export default [
   defineRule({
     id: 'devices.canManageKeys', title: 'Can manage keys', group,
     type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
-    why: "On: this machine's dashboard can see, add, replace, assign, hold and remove the hub's Roblox keys and cookie; their values are still never shown. Off: only the hub can. Only the hub can change this.",
+    why: "On: this machine's dashboard can see, add, replace, assign, hold and remove the hub's Roblox keys and cookie, and its agents can add a key; their values are still never shown. Off: only the hub can. Only the hub can change this.",
     learnedFrom: DELEGATE, applies: 'immediately',
     agentText: "'{device}' may not manage keys: turn on \"Can manage keys\" for it on the hub.",
     appliesTo: [...views, 'Keys'], v2: 'lib/request-guard.js:27-42 (HUB_ONLY: no device could)',
@@ -114,7 +114,7 @@ export default [
   defineRule({
     id: 'devices.canChangeSettings', title: 'Can change all settings', group,
     type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
-    why: "On: this machine's dashboard can change every setting for every machine, the hub included, except these permissions. Off: only its own Mode, test copies and notifications, which it can always change. Only the hub can change this.",
+    why: "On: this machine's dashboard can change every setting for every machine, the hub included, except these permissions, and its agents every setting agents may change. Off: only its own Mode, test copies and notifications, which it can always change. Only the hub can change this.",
     learnedFrom: DELEGATE, applies: 'immediately',
     agentText: "'{device}' may not change this setting: turn on \"Can change all settings\" for it on the hub.",
     appliesTo: [...views, 'Settings'], v2: 'lib/request-guard.js:27-42 (HUB_ONLY: no device could)',
@@ -122,7 +122,7 @@ export default [
   defineRule({
     id: 'devices.canManageMachines', title: 'Can manage machines', group,
     type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
-    why: "On: this machine's dashboard can pair, unpair, rename and remove machines, update their apps, turn on Studio's MCP server and re-check sign-ins. It can never pair a machine that has a permission it lacks. Off: only the hub can. Only the hub can change this.",
+    why: "On: this machine's dashboard can pair, unpair, rename and remove machines, update their apps, turn on Studio's MCP server and re-check sign-ins, and its agents can rename a machine, turn on its MCP server and restart its link. It can never pair a machine that has a permission it lacks. Off: only the hub can. Only the hub can change this.",
     learnedFrom: DELEGATE, applies: 'immediately',
     agentText: "'{device}' may not manage machines: turn on \"Can manage machines\" for it on the hub.",
     appliesTo: [...views, 'Settings', 'Updates'], v2: 'lib/request-guard.js:27-42 (HUB_ONLY: no device could)',

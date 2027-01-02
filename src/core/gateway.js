@@ -43,6 +43,9 @@ import { apiRouter } from './api.js';
 import { signInShown } from './tray.js';
 import { createAuth, loadAdminToken } from './auth.js';
 import { createAgentAccess } from './agentAccess.js';
+import { createPeople } from './people.js';
+import { errorText } from './text.js';
+import { createDeviceSwitches } from './deviceSwitches.js';
 import { createMachineRegistry, deviceTransport, migrateToAppLink, toAppLink } from '../machines/registry.js';
 import { formerIdsOf } from '../machines/machineId.js';
 import { createPairing } from '../machines/pairing.js';
@@ -219,8 +222,11 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   let testsOnRef = null;
   /** @type {(() => void)|null} */
   let machinesChangedRef = null;
+  /** @type {import('./people.js').People|null} */
+  let peopleRef = null;
   const devices = createDeviceLink({
     machines: () => routerRef?.backends ?? new Map(), activity, rules,
+    seen: (machine, login) => { peopleRef?.seen(machine, login).catch((e) => activity.event({ type: 'auth', machine, message: `who uses it could not be kept (${errorText(e)})` })); },
     authorize: async (req) => (authRef ? authRef.callerOf(req) : null),
     pairing: () => pairingRef,
     // Agents on a paired device: run by the hub's own agent endpoint, as that device (DEVICES_AGENT_MCP_VIA_LINK).
@@ -301,6 +307,10 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
 
   // 1. Where keys, cookies and tokens live.
   const secrets = deps.secrets ?? createSecretStore({ kind: SECRETS_STORE, dataDir, deps: { safeStorage: deps.safeStorage } });
+  // Who may do what, and who uses which PC (people.js). Read before anything asks for a permission.
+  const people = createPeople({ rules, secrets, activity, router, status: () => devices.tailscaleStatus(), ...(deps.now ? { now: deps.now } : {}) });
+  peopleRef = people;
+  await people.ready;
   // The hub's certificate for encrypted LAN sync (tls/hubCert.js): made on first need, its key in the secret store.
   const hubCert = createHubCert({ dataDir, secrets, activity, ...(deps.now ? { now: deps.now } : {}) });
   hubCertRef = hubCert;
@@ -710,6 +720,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     changed: () => scripted.machinesChanged(),
   });
 
+  /** Whether the gateway opened this window: a test copy, or open_place's. @param {string} id */
+  const gatewayOpened = (id) => Boolean(testCopies.copies.testCopyOf(id)) || L.launcher.openedAs(id)?.launched === true;
+
   // Agents a person gave more powers (agentAccess.js), and the tools those open: looking into a machine and fixing it.
   const access = createAgentAccess({ secrets, activity, machines: () => [...router.backends.keys()], dataDir, ...(deps.now ? { now: deps.now } : {}) });
   const agentTools = createAgentTools({
@@ -719,7 +732,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       windows: async (machine) => (await Promise.all(S.snapshot().filter((s) => s.machine === machine).map(async (s) => {
         const id = s.target_studio_id;
         const p = await S.processOf(id).catch(() => null);
-        return p && 'pid' in p ? [{ id, pid: p.pid, byGateway: Boolean(testCopies.copies.testCopyOf(id)) || L.launcher.openedAs(id)?.launched === true }] : [];
+        return p && 'pid' in p ? [{ id, pid: p.pid, byGateway: gatewayOpened(id) }] : [];
       }))).flat(),
       runningOn: (machine) => testsOnRef?.(machine) ?? [],
       inUse: (machine) => { const load = deviceLoad.loadOf(machine); return load ? load.inUse : 'the gateway can\'t tell whether someone uses it'; },
@@ -728,16 +741,19 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     },
   });
 
+  // An agent on a paired device needs the switches its dashboard needs.
+  const switches = createDeviceSwitches({ rules, activity, router, access, change: (id) => store.change(id), gatewayOpened });
   // Settings, one service for the dashboard's /api/settings and the settings_* tools (applyRules is set below, before any call).
   const settings = createSettings({ rules, store, activity, machines: () => [...router.backends.keys()], onRulesChanged: () => { void applyRules(); }, registry: () => machineRegistryRef, access, machineOf: (m) => router.backends.get(m)?.machine ?? null,
     osOf: (m) => { const b = router.backends.get(m); return b ? osOf(b.machine, rules, b.remote) : null; } });
   /** The machines registry, built below (machine_rename reads it once it exists). @type {*} */
   let machineRegistryRef = null;
-  const settingsTools = createSettingsTools({ settings: () => settings, machines: () => [...router.backends.keys()], exampleMachine: () => String(router.hubName?.() ?? router.hub?.() ?? 'machine'), renamer: () => /** @type {*} */ (machineRegistryRef) });
+  const settingsTools = createSettingsTools({ settings: () => settings, machines: () => [...router.backends.keys()], exampleMachine: () => String(router.hubName?.() ?? router.hub?.() ?? 'machine'), renamer: () => /** @type {*} */ (machineRegistryRef), lacksSwitch: switches.lacksFor });
   const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, deviceTools, scripted, blender, deviceLoad, status, deviceHealth, settingsTools, agentTools];
   router.use({
     tools: features.flatMap((f) => /** @type {*} */ (f.tools)),
     hooks: {
+      deviceMay: switches.check,
       guardCall: S.guardCall, timeoutAnswer: S.timeoutAnswer, markedText: S.markedText, targetGone: S.targetGone, transitionBarrier: S.transitionBarrier,
       // STUDIO_USER_RESTART_CLEARS_ON_LIST: a user restart is done once the list shows its window again.
       noteListed: (machine, list) => { S.noteListed(machine, list); L.userActions.listed(machine, list); },
@@ -788,7 +804,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       keyCount: () => (U.service.accounts.accounts ?? []).reduce((n, a) => n + (a.keys?.length ?? 0), 0),
       adding: () => adding,
       // A machine paired by code loses its tokens and its link with it.
-      revoke: async (id) => { const n = await auth.revokeDeviceTokens(id); devices?.drop(id, 'removed'); return n; },
+      revoke: async (id) => { const n = await auth.revokeDeviceTokens(id); devices?.drop(id, 'removed'); await people.forget(id); return n; },
       mcpUrl: () => (listening ? `http://127.0.0.1:${listening}/mcp` : null),
       keys: () => keys,
       ...fd.setup,
@@ -804,7 +820,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   let listening = null;
   const applyRules = createRulesApplier({ rules, activity, backends: () => router.backends.values(), devices, rojo, playtests: playtests.playtests });
   const api = apiRouter({
-    rules, store, settings, activity, router, auth, leases, adding, devices, access,
+    rules, store, settings, activity, router, auth, leases, adding, devices, access, people,
     features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools, launch: L, keys, deviceHealth, deviceLoad, blender, staleLinks, setup, problems },
     info: () => ({ version: VERSION, port: listening, devicePort: devices?.listening?.port ?? null }),
     // A settings change takes effect at once (rulesApplied.js): the playtest queue, the device port's LAN side,

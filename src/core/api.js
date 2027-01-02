@@ -14,6 +14,7 @@ import express from 'express';
 import { RuleRefusal } from '../rules/decision.js';
 import { RuleLocked } from '../rules/store.js';
 import { createSettings } from './settings.js';
+import { settingOf, settingPermission } from './deviceSwitches.js';
 import { errorText } from '../machines/backend.js';
 import { formFactorOf, localFormFactorNow } from '../machines/formFactor.js';
 import { osOf } from '../machines/placeHost.js';
@@ -24,6 +25,7 @@ import { statusOf as rojoStatusOf } from '../features/rojo/manager.js';
 import { placeFromListedName, stripPlaceIdSuffix } from '../features/studios/identity.js';
 import { TOOLS_LEGACY_HIDDEN, TOOLS_MACHINE_ARGUMENT, TOOLS_PLAIN_NAMES, TOOLS_SHADOWED, GATEWAY_READ_ONLY_TOOLS, TOOLS_ACCESS_POWERS } from '../constants/tools.js';
 import { DEVICES_UPDATES_CHECK_MINUTES, DEVICES_UPDATES_WAIT_CARD, DEVICES_OWN_MACHINE_SETTINGS, DEVICES_OTHER_MACHINE_SETTINGS, DEVICES_PERMISSIONS, DEVICES_PERMISSIONS_FROM_HUB, DEVICES_UNPAIR_RESETS_PERMISSIONS } from '../constants/devices.js';
+import { PEOPLE_BOT_POWERS, PEOPLE_POWERS } from '../constants/devices.js';
 import { MACHINES_ID_TAKEN_TEXT } from '../constants/machines.js';
 import { idFromName } from '../machines/machineId.js';
 import { fill } from './text.js';
@@ -83,15 +85,16 @@ function statusOf(e) {
 }
 
 /**
- * @param {{rules: Registry, store: RuleStore, settings?: import('./settings.js').Settings|null, activity: Activity, router: Router, auth: Auth, leases: RojoLeases, features: ApiFeatures, info: () => {version: string, port: number|null, devicePort?: number|null}, onRulesChanged?: () => void, adding?: AddMachines, access?: import('./agentAccess.js').AgentAccess|null, devices?: {drop: (machine: string, reason: string) => boolean, tokenRefusedAt?: (machine: string) => string|null, protocolRefusedOf?: (machine: string) => {theirs: string, at: string}|null, describe?: (machine: string) => {route?: string|null}}}} o
+ * @param {{rules: Registry, store: RuleStore, settings?: import('./settings.js').Settings|null, activity: Activity, router: Router, auth: Auth, leases: RojoLeases, features: ApiFeatures, info: () => {version: string, port: number|null, devicePort?: number|null}, onRulesChanged?: () => void, adding?: AddMachines, people?: import('./people.js').People|null, access?: import('./agentAccess.js').AgentAccess|null, devices?: {drop: (machine: string, reason: string) => boolean, tokenRefusedAt?: (machine: string) => string|null, protocolRefusedOf?: (machine: string) => {theirs: string, at: string}|null, describe?: (machine: string) => {route?: string|null}}}} o
  *   adding: Add a machine (src/machines/registry.js, pairing.js); without it the /pair and /machines routes are absent
+ *   people: who may do what and who uses which PC (people.js); without it the /people routes are absent
  *   access: the agents with powers of their own (agentAccess.js); without it the /agents routes are absent
  *   devices: the device link (src/machines/deviceLink.js); unpairing drops the machine's app link at once
  *   desktop, releases (from the desktop app, app/shell.js; @type {(() => *)|null} and {import('../../app/releases.js').Releases|null}):
  *   desktop: its alert, shown in GET /status and /tray; releases: the release relay mounted at /updates (absent without the app)
  * @returns {import('express').Router}
  */
-export function apiRouter({ rules, store, settings: given = null, activity, router, auth, leases, features, info, onRulesChanged, adding, devices, access = null, desktop = /** @type {(() => *)|null} */ (null), releases = /** @type {import('../../app/releases.js').Releases|null} */ (null), pickFile = /** @type {((o?: {title?: string, defaultPath?: string, filters?: {name: string, extensions: string[]}[]}) => Promise<{cancelled: boolean, path: string|null}|null>)|null} */ (null) }) {
+export function apiRouter({ rules, store, settings: given = null, activity, router, auth, leases, features, info, onRulesChanged, adding, devices, access = null, people = null, desktop = /** @type {(() => *)|null} */ (null), releases = /** @type {import('../../app/releases.js').Releases|null} */ (null), pickFile = /** @type {((o?: {title?: string, defaultPath?: string, filters?: {name: string, extensions: string[]}[]}) => Promise<{cancelled: boolean, path: string|null}|null>)|null} */ (null) }) {
   const settings = given ?? createSettings({ rules, store, activity, machines: () => [...router.backends.keys()], onRulesChanged: onRulesChanged ?? null, registry: () => adding?.registry ?? null, machineOf: (m) => router.backends.get(m)?.machine ?? null,
     osOf: (m) => { const b = router.backends.get(m); return b ? osOf(b.machine, rules, b.remote) : null; } });
   const api = express.Router();
@@ -132,7 +135,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   /** Whether the hub gave this device the permission; the hub itself has every one. @param {Caller} caller @param {string} permission */
   const may = (caller, permission) => Boolean(caller.hub) || (Boolean(caller.device) && rules.get(permission, { machine: caller.device }) === true);
   /** The refusal of a device without a permission, a Decision naming its switch. @param {Caller} caller @param {string} permission @param {string} what @param {Record<string, *>} [detail] */
-  const refusal = (caller, permission, what, detail = {}) => activity.decide({ rule: permission, action: 'refuse', machine: caller.device, summary: `Refused to ${what} from '${caller.device}': the hub has '${rules.def(permission).title}' off for it`, detail: { device: caller.device, ...detail } });
+  const refusal = (caller, permission, what, detail = {}) => activity.decide({ rule: permission, action: 'refuse', machine: caller.device, summary: `Refused to ${what} from '${caller.device}': ${rules.offFor(permission, String(caller.device))}`, detail: { device: caller.device, ...detail } });
 
   /**
    * Who may call: 'any' = the hub's dashboard or a paired device; else a permission (DEVICES_PERMISSIONS, or a function
@@ -793,12 +796,6 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   // One service with the settings_* tools (src/core/settings.js): the dashboard changes as 'dashboard', with unlock after its warning.
   /** @param {*} q */
   const machineQuery = (q) => (typeof q === 'string' && q ? q : null);
-  /** The permission a device needs to change this value for another device (DEVICES_OTHER_MACHINE_SETTINGS), or null when that is the hub's alone. @param {{rule?: *, scope?: *, target?: *}} c @param {string} device @returns {string|null} */
-  const otherNeeds = ({ rule, scope, target }, device) => {
-    const id = String(target ?? '');
-    if (scope !== 'machine' || id === device || id === router.hub() || !router.backends.has(id)) return null;
-    return Object.hasOwn(DEVICES_OTHER_MACHINE_SETTINGS, rule) ? /** @type {Record<string, string>} */ (DEVICES_OTHER_MACHINE_SETTINGS)[rule] : null;
-  };
   /** What a device may change on each other device now: {<machine>: [rule]}, only machines with something. @param {string} device */
   const othersOf = (device) => {
     const may = Object.entries(DEVICES_OTHER_MACHINE_SETTINGS).filter(([, needs]) => rules.get(needs, { machine: device }) === true).map(([rule]) => rule);
@@ -812,10 +809,8 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   /** The value a checked change is about: a recorded change's own (/settings/revert's {id}), else the one it names. @param {*} body @returns {{rule?: *, scope?: *, target?: *}|null} */
   const valueOf = (body) => {
     const { id, rule, scope = 'global', target } = body ?? {};
-    return id !== undefined && id !== null && id !== '' ? store.change(String(id)) ?? null : { rule, scope, target };
+    return settingOf(id, { rule, scope, target }, (known) => store.change(known));
   };
-  /** One of the device's own machine's settings (DEVICES_OWN_MACHINE_SETTINGS). @param {{rule?: *, scope?: *, target?: *}} c @param {string} device */
-  const ownSetting = ({ rule, scope, target }, device) => DEVICES_OWN_MACHINE_SETTINGS.includes(rule) && scope === 'machine' && String(target ?? '') === device;
   /**
    * Refuses a device's POST /settings or /settings/revert that the hub did not permit. With devices.canChangeSettings it
    * may change (and unlock) every setting, else its own machine's own ones, and another device's that a permission
@@ -830,10 +825,8 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
       throw new RuleRefusal(activity.decide({ constant: 'devices.DEVICES_PERMISSIONS_FROM_HUB', action: 'refuse', machine: device, summary: `Refused a change to the permission '${rules.def(String(c.rule)).title}' from '${device}': only the hub gives permissions`, detail: { device, ...detail } }));
     }
     if (may(caller, 'devices.canChangeSettings')) return;
-    const locked = body?.unlock === true;
-    if (!locked && c && ownSetting(c, device)) return;
-    const needs = (!locked && c && otherNeeds(c, device)) || 'devices.canChangeSettings';
-    if (!may(caller, needs)) throw new RuleRefusal(refusal(caller, needs, `change ${detail.setting ?? 'a setting'}${detail.target ? ` on '${detail.target}'` : ''}`, detail));
+    const needs = body?.unlock === true ? 'devices.canChangeSettings' : settingPermission(c, device, (id) => id !== device && id !== router.hub() && router.backends.has(id));
+    if (needs && !may(caller, needs)) throw new RuleRefusal(refusal(caller, needs, `change ${detail.setting ?? 'a setting'}${detail.target ? ` on '${detail.target}'` : ''}`, detail));
   };
   /** Who made a change, for its Activity line: a device by name. @param {Caller} caller */
   const whoOf = (caller) => (caller.hub ? {} : { who: `the app on '${caller.device}'` });
@@ -874,17 +867,26 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     return { ...out, settings: settings.list(null) };
   }));
 
-  // ------------------------------------------------------------ agents with powers of their own (agentAccess.js)
+  // ------------------------------------------------------------ people (people.js), and agents with powers of their own (agentAccess.js)
 
+  /** Only the hub's own dashboard gives a person or an agent a permission (DEVICES_PERMISSIONS_FROM_HUB). @type {import('express').RequestHandler} */
+  const hubOnly = (req, res, next) => {
+    const { device } = callerOf(res);
+    if (!device) { next(); return; }
+    const d = activity.decide({ constant: 'devices.DEVICES_PERMISSIONS_FROM_HUB', action: 'refuse', machine: device, summary: `Refused ${req.method} ${req.path} from '${device}': only the hub gives permissions`, detail: { device, path: req.path } });
+    res.status(FORBIDDEN).json({ error: d.forAgent() });
+  };
+  /** @param {Record<string, {title: string, line: string, covers: readonly string[]}>} powers */
+  const listed = (powers) => Object.entries(powers).map(([id, p]) => ({ id, ...p }));
+  if (people) {
+    const everyone = async () => ({ ...(await people.all()), powers: listed(PEOPLE_POWERS) });
+    api.get('/people', need('devices.canChangeSettings', 'see who may do what'), route(everyone));
+    api.post('/people', need('any'), hubOnly, route(async (req) => { await people.give(String(req.body?.login ?? ''), req.body?.powers); return everyone(); }));
+    // Who uses a PC: {login}, or null for nobody in particular.
+    api.post('/people/pcs/:id', need('any'), hubOnly, route(async (req) => { await people.use(String(req.params.id), req.body?.login == null ? null : String(req.body.login)); return everyone(); }));
+  }
   if (access) {
-    /** Only the hub's own dashboard gives an agent a power, as with a device's permissions (DEVICES_PERMISSIONS_FROM_HUB). @type {import('express').RequestHandler} */
-    const hubOnly = (req, res, next) => {
-      const { device } = callerOf(res);
-      if (!device) { next(); return; }
-      const d = activity.decide({ constant: 'devices.DEVICES_PERMISSIONS_FROM_HUB', action: 'refuse', machine: device, summary: `Refused ${req.method} ${req.path} from '${device}': only the hub gives agents access`, detail: { device, path: req.path } });
-      res.status(FORBIDDEN).json({ error: d.forAgent() });
-    };
-    const agents = async () => ({ ...(await access.all()), powers: Object.entries(TOOLS_ACCESS_POWERS).map(([id, p]) => ({ id, ...p })) });
+    const agents = async () => ({ ...(await access.all()), powers: listed(PEOPLE_BOT_POWERS), parts: Object.fromEntries(Object.entries(TOOLS_ACCESS_POWERS).map(([id, p]) => [id, p.title])) });
     api.get('/agents', need('devices.canChangeSettings', 'see which agents have access'), route(agents));
     api.post('/agents/:id', need('any'), hubOnly, route(async (req) => {
       const { powers, machines, paused } = req.body ?? {};
@@ -969,6 +971,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     const revoked = await auth.revokeDeviceTokens(machine);
     // Its app's device link goes at once, not at its next reconnect (machines/deviceLink.js).
     devices?.drop(machine, 'unpaired');
+    await people?.forget(machine);
     const given = router.backends.has(machine) ? DEVICES_UNPAIR_RESETS_PERMISSIONS.filter((rule) => rules.effective(rule, { machine }).from === 'machine') : [];
     for (const rule of given) store.set({ rule, scope: 'machine', target: machine, value: undefined, by: 'unpair' });
     activity.decide({

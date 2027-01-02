@@ -120,6 +120,19 @@ cookie), screening settings, adding or editing backends, pairing, unpairing, rou
 each device's **Can approve uploads** and **Can change other devices' Mode** switches, the LAN switch, adding Rojo projects and
 quitting (`lib/request-guard.js`).
 
+**People** (Settings > People, `src/core/people.js`, the user 2027-01-01: "Permissions belong to people, not PCs"). Whoever uses
+a PC has their own permissions there, for its dashboard and for the agents on it: Publish games, Approve uploads, Control
+Studios, Fix PCs, Change settings (`PEOPLE_POWERS`). Each stands for some of the permissions in the table below.
+
+- People come from Tailscale; the gateway keeps no list of its own. Everyone it knows shows up with everything off.
+- Who uses a PC comes from Tailscale too: a request that PC sends over the tailnet carries its person's login, put there by
+  `tailscale serve` on the hub and trusted only from there (`PEOPLE_LOGIN_HEADER`). The PC is never asked. **Used by** on the
+  machine's page overrules it; **Nobody in particular** is for a PC that only runs tests.
+- A PC nobody in particular uses has its own switches, the table below. So has a PC paired before this came whose switches
+  differ from its person's: nothing was gained or lost.
+- Only the hub's dashboard changes any of it. What is kept is one value in the secret store; when it can't be read, no paired PC
+  has a permission.
+
 **Permissions** (`DEVICES_PERMISSIONS`, Settings > the machine > Permissions, the user 2026-12-26). Everything the hub's
 dashboard does is open to every device, or is behind one of these switches. The hub gives them out machine by machine;
 each is off until it does. A refusal is 403 with the switch as its `reason`, and the page says what the device can't do.
@@ -142,6 +155,20 @@ no agent can turn one on or off. For the same reason a device that manages machi
 machine with a permission it lacks. **Unpair** takes every permission back.
 
 Without any of them a device's dashboard only looks, apart from its own machine; its agents still reach MCP and the relay.
+
+**Its agents follow the same switches** (`src/core/deviceSwitches.js`). Which device a call comes from is its link's to say.
+The refusal names the switch. The hub's own agents need none.
+
+| Switch off | An agent there can't | It still can |
+|---|---|---|
+| Can control Studio windows | `close_studio`, `close_place` and `save_place` on a person's window on another machine | windows on its own machine, and the ones the gateway opened: test copies and `open_place` |
+| Can manage Rojo projects | `rojo_project`; `rojo_connect`'s connect and disconnect | `rojo_projects`, `rojo_connect`'s status, and test copies with a project's code |
+| Can manage machines | `machine_rename`, `gateway_setup`'s turn_on_studio_mcp, `gateway_restart` of another machine | its own machine's restart, a dry run, the setup list |
+| Can manage keys | `set_key` | |
+| Can change all settings | `settings_update` and `settings_revert` (Can change other devices' Mode covers that one setting) | its own machine's own settings below, reading every setting |
+
+Protected settings stay closed to agents whatever the switches say, and no agent turns a switch on. An agent a person gave the power
+**Settings** (Agents that fix machines, below) uses it from any machine without the switch.
 
 **Its own Mode and playtests** (`DEVICES_OWN_MACHINE_SETTINGS`, the user 2026-12-18). Whether or not it
 can approve uploads, a device's dashboard may change these settings for its own machine:
@@ -440,7 +467,7 @@ Most agents can't look inside a machine or change a protected setting. One whose
 (the user, 2026-12-31), by name, and any number of agents can have some:
 
 1. The agent calls `agent_access` with its name, the powers it needs and why. It gets its key at once, which opens nothing yet.
-2. A person answers on the hub's dashboard, **Settings › Agent access**: a switch per power, the machines they count on, **Allow** or **No**.
+2. A person answers on the hub's dashboard, **Settings › People**: a switch per power, the machines they count on, **Allow** or **No**.
 3. From then on each request with that key in the header `x-gateway-agent-key` has those powers. A pause or a removal counts at its next call.
 
 | Power | Opens |
@@ -451,7 +478,7 @@ Most agents can't look inside a machine or change a protected setting. One whose
 | Commands | `machine_command`: anything, in PowerShell or sh, as the person signed in |
 | Restart PC | `machine_restart`, Windows only |
 
-- The tools behind a power are listed only for an agent that has it. `gateway_restart` stays open to every agent.
+- The tools behind a power are listed only for an agent that has it. `gateway_restart` needs no power; from another PC it follows **Can manage machines** (Permissions, above).
 - **Left alone**, whatever an agent was given: a machine whose **Agents may fix it** is off (`machines.agentsMayFix`, which each
   device's own dashboard can switch), a Studio window a person opened, a PC or app something is being tested on or (for a PC restart)
   somebody uses, and the hub, which never restarts this way.
