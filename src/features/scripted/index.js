@@ -54,7 +54,7 @@ import {
   PLAYTESTS_SCRIPTED_ESTIMATE_DEFAULT_SECONDS, PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES, PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM,
   PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS, PLAYTESTS_SCRIPTED_UNITS_ACK_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNITS_ONLY_WHEN_ASKED_TEXT,
   PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED, PLAYTESTS_SCRIPTED_PACKED_TEXT, PLAYTESTS_SCRIPTED_ROOM_WAIT_FREES_LAUNCH_TURN, PLAYTESTS_SCRIPTED_ROOM_GONE_TEXT,
-  PLAYTESTS_SCRIPTED_CANCEL_WHEN_OWNER_GONE,
+  PLAYTESTS_SCRIPTED_CANCEL_NEEDS_KEY_TEXT, PLAYTESTS_SCRIPTED_CANCEL_WHEN_OWNER_GONE,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS, PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES,
@@ -3661,12 +3661,12 @@ export function createFeature(ctx) {
     return { value: page, isError: verdictIsError(page.verdict) };
   }
   /**
-   * cancel: ends a run for the agent session that started it (PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY). Its shares still in
+   * cancel: ends a run for the agent session that started it, or a call with its key (PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY). Its shares still in
    * line leave it now; a copy it is using has Play stopped (and a multi-client test's Studios ended) and closes. Each
    * share stops at its next step, and the run answers PLAYTESTS_SCRIPTED_CANCEL_TEXT to whoever collects it.
-   * @param {string} id @param {RunCallCtx} callCtx @returns {{value: Record<string, *>, isError: boolean}}
+   * @param {string} id @param {RunCallCtx} callCtx @param {*} [key] the call's idempotency_key @returns {{value: Record<string, *>, isError: boolean}}
    */
-  function cancelRun(id, callCtx) {
+  function cancelRun(id, callCtx, key) {
     const run = recent.find((r) => r.id === id);
     if (!run) return refusedAnswer(`No run_playtest ${id} is kept: it ran before the gateway restarted at ${bootAt}, or it is older than the last ${PLAYTESTS_SCRIPTED_RECENT_RUNS} runs.`);
     // PLAYTESTS_SCRIPTED_CANCEL_WHEN_OWNER_GONE: a run whose session has ended may be cancelled by any session.
@@ -3675,12 +3675,13 @@ export function createFeature(ctx) {
     clients?.list?.(); // drops sessions silent past NETWORK_MCP_CLIENT_STALE_MINUTES first
     const ownerGone = PLAYTESTS_SCRIPTED_CANCEL_WHEN_OWNER_GONE && Boolean(owner) && Boolean(clients?.sessions) && !clients.sessions.has(owner);
     const byOwner = Boolean(callCtx.session) && owner === callCtx.session;
-    if (PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY && (!callCtx.session || (!byOwner && !ownerGone))) {
+    const byKey = !byOwner && Boolean(run.idempotencyKey) && typeof key === 'string' && key.trim() === run.idempotencyKey;
+    if (PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY && !byKey && (!callCtx.session || (!byOwner && !ownerGone))) {
       activity.decide({
         constant: 'playtests.PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY', action: 'refuse',
-        summary: `Refused to cancel ${run.label} (${id}): only the agent session that started it may cancel it`, detail: { run: id, project: run.project },
+        summary: `Refused to cancel ${run.label} (${id}): only the agent session that started it, or a call with its key, may cancel it`, detail: { run: id, project: run.project },
       });
-      return refusedAnswer(`Only the session that started ${id} may cancel it.`, { run: id });
+      return refusedAnswer(`Only the session that started ${id} may cancel it.${run.idempotencyKey ? PLAYTESTS_SCRIPTED_CANCEL_NEEDS_KEY_TEXT : ''}`, { run: id });
     }
     const entry = live.get(id);
     if (run.state !== 'running' || !entry) return refusedAnswer(`${id} already ended (${run.state}).`, { run: id, state: run.state });
@@ -3699,12 +3700,13 @@ export function createFeature(ctx) {
     // The copies it is using: taken from the run now (it closes none of them again), Play stopped, then closed.
     const targets = run.copies.filter((t) => openCopies.has(t));
     for (const t of targets) openCopies.delete(t);
-    const why = byOwner ? 'its run was cancelled by the session that started it' : 'its run was cancelled by another session: the one that started it has ended';
+    const by = byOwner ? 'the session that started it' : byKey ? 'the agent that started it, from another session (it gave the run\'s key)' : 'another session (the one that started it has ended)';
+    const why = `its run was cancelled by ${by}`;
     activity.decide({
       constant: 'playtests.PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY', action: targets.length ? 'close' : 'other',
       summary: targets.length
-        ? `${run.label} (${id}) cancelled by ${byOwner ? 'the session that started it' : 'another session (the one that started it has ended)'}: Play stops and ${targets.join(', ')} ${targets.length === 1 ? 'closes' : 'close'}${dropped ? `; ${dropped} of its copies still in line left it` : ''}`
-        : `${run.label} (${id}) cancelled by ${byOwner ? 'the session that started it' : 'another session (the one that started it has ended)'}: ${opening ? 'its copy was still opening, and closes once it is open' : 'it left the line before it had a copy'}`,
+        ? `${run.label} (${id}) cancelled by ${by}: Play stops and ${targets.join(', ')} ${targets.length === 1 ? 'closes' : 'close'}${dropped ? `; ${dropped} of its copies still in line left it` : ''}`
+        : `${run.label} (${id}) cancelled by ${by}: ${opening ? 'its copy was still opening, and closes once it is open' : 'it left the line before it had a copy'}`,
       detail: { run: id, project: run.project, copies: targets.join(', '), dropped },
     });
     for (const t of targets) {
@@ -3751,7 +3753,7 @@ export function createFeature(ctx) {
   async function toolRun(args, callCtx) {
     const query = String(args.project ?? '').trim();
     if (!query) return refusedAnswer("Name the project (see rojo_projects), or 'all'.");
-    if (typeof args.cancel === 'string' && args.cancel.trim()) return cancelRun(args.cancel.trim(), callCtx);
+    if (typeof args.cancel === 'string' && args.cancel.trim()) return cancelRun(args.cancel.trim(), callCtx, args.idempotency_key);
     if (typeof args.result_of === 'string' && args.result_of.trim()) {
       const asked = args.wait_seconds == null ? collectWaitSeconds() : Number(args.wait_seconds);
       if (!Number.isFinite(asked) || asked < 0) return refusedAnswer(`wait_seconds is 0 to ${PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS}.`);
@@ -3765,7 +3767,7 @@ export function createFeature(ctx) {
     const digest = key ? argsDigest(args) : '';
     const same = key ? recent.find((r) => r.idempotencyKey === key) : undefined;
     if (same) {
-      if (same.argsDigest !== digest) return refusedAnswer(fill(PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, { key, run: same.id }), { run: same.id });
+      if (same.argsDigest !== digest) return refusedAnswer(fill(PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, { run: same.id }), { run: same.id });
       const going = live.get(same.id);
       if (same.state === 'running' && going) {
         if (!background) { const out = await endOf(same, going, callCtx); return { ...out, value: { ...out.value, resent: true } }; }
@@ -4118,6 +4120,7 @@ export function createFeature(ctx) {
         from: { type: 'integer', minimum: 0, description: "The first line to give (an answer's more.from); answers at once." },
         wait_seconds: { type: 'integer', minimum: 0, maximum: PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS, description: `How long to wait for the run to end, answering the moment it does. Default ${collectWaitSeconds()} (the gateway's setting); 0 answers its state at once.` },
         cancel: { type: 'boolean', description: 'End the run instead: your own, or one whose agent session has ended.' },
+        idempotency_key: { type: 'string', description: 'With cancel: the key you started the run with. Needed once your session is another one than the run was started in.' },
       },
       required: ['run'],
       additionalProperties: false,
@@ -4143,7 +4146,7 @@ export function createFeature(ctx) {
     if (!which) return refusedAnswer("Name the run: the run id run_playtest answered, or 'last' with project.");
     if (args.cancel === true) {
       const run = findRun(which, query, callCtx);
-      return run ? cancelRun(run.id, callCtx) : notKept(which, query);
+      return run ? cancelRun(run.id, callCtx, args.idempotency_key) : notKept(which, query);
     }
     if (args.from != null) {
       const from = Number(args.from);
@@ -4160,7 +4163,8 @@ export function createFeature(ctx) {
     tools: [tool, resultTool],
     runs: {
       /** GET /api/playtests testRuns: running and finished runs, newest first (TestRun, README.md). @returns {TestRun[]} */
-      list: () => structuredClone(recent),
+      // Without the key: whoever has it may end the run (cancelRun).
+      list: () => recent.map(({ idempotencyKey, argsDigest: _, ...run }) => structuredClone(run)),
       /** A finished run's whole answer (the compact one leaves out timings and lines past the budget), or null. @param {string} id */
       answer: (id) => (answers.has(id) ? structuredClone(answers.get(id)) : null),
     },

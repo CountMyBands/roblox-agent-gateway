@@ -1888,8 +1888,8 @@ export const PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR = 'playtest-answers';
  */
 export const PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS = true;
 
-/** What a run_playtest whose idempotency_key names a run with other arguments answers; {key} and {run}. */
-export const PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT = "idempotency_key '{key}' already names {run}, started with other arguments. Use a new key for a new run, or playtest_result {run: '{run}'} for that one.";
+/** What a run_playtest whose idempotency_key names a run with other arguments answers; {run}. Never the key: a refusal's words are kept in History, and the key may end its run. */
+export const PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT = "This idempotency_key already names {run}, started with other arguments. Use a new key for a new run, or playtest_result {run: '{run}'} for that one.";
 
 /**
  * What the answers of a run with an idempotency_key add (not_saved) while the runs could not be written to disk; {why}.
@@ -1963,13 +1963,16 @@ export const PLAYTESTS_SCRIPTED_HELD_CODE_TEXT = '; its code is the project as i
 export const PLAYTESTS_SCRIPTED_CALL_CODE_UNKNOWN_TEXT = 'The gateway restarted before it had read the project folder for this run: it tested the folder as it was at {time} UTC, and what changed since the call is not known';
 
 /**
- * run_playtest's cancel: <run id> ends a run, and only the agent session that started it may: a run still queued
+ * run_playtest's cancel: <run id> ends a run, and only the agent session that started it may, or a call that gives the
+ * idempotency_key it was started with (the same agent in another session). A run still queued
  * leaves the line at once, and a running one has Play stopped and its copies closed. Each cancel, and each refused one,
  * is a Decision in History.
  *
  * Why: run_playtest had no way to stop a run. An accidental all-suites run (seven Play sessions) held a copy for over
  * half an hour while an update drained behind it, and its owner could only close its copies by hand as they appeared.
- * Only the owner: one agent must never end another's run.
+ * Only the owner: one agent must never end another's run. The key: an agent's session can change while it works, and its
+ * own runs were then refused to it until the old session had been silent for hours (2027-01-02). The key is shown
+ * nowhere but in the runs' file on the hub (PLAYTESTS_SCRIPTED_RUNS_FILE).
  * v2: none: new in v3
  * Applies to: run_playtest
  * Learned from: Jungle Base's orchestrator, 2026-12-07 (run_8b24923c)
@@ -1985,6 +1988,9 @@ export const PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY = true;
  * Applies to: run_playtest
  */
 export const PLAYTESTS_SCRIPTED_CANCEL_WHEN_OWNER_GONE = true;
+
+/** Added to a refused cancel of a run that was started with an idempotency_key (PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY). */
+export const PLAYTESTS_SCRIPTED_CANCEL_NEEDS_KEY_TEXT = ' If it is your run, send the idempotency_key you started it with.';
 
 /** What a run ended by run_playtest's cancel answers to anyone collecting it (PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY). */
 export const PLAYTESTS_SCRIPTED_CANCEL_TEXT = 'Cancelled by the session that started it (run_playtest cancel).';
