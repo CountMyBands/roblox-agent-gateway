@@ -623,6 +623,20 @@ test('save_instances: what cannot be saved is named and the rest is; nothing sav
   } finally { await f.close(); }
 });
 
+test('save_instances: an agent on another PC gets the folder there; where that fails, the commands that fetch it', async () => {
+  const f = await fixture({ machines: [{ id: 'test' }, { id: 'mac', remote: true, transport: { kind: 'device' } }], deps: { devices: new FakeAppTunnels({ machines: ['mac'] }) } });
+  try {
+    f.router.clients.open('s1', { name: 'agent' }, 'device:mac');
+    const tool = f.feature.tools.find((t) => t.name === 'save_instances');
+    const run = async (give) => jsonText(await tool.handler({ target_studio_id: 'test:alpha', instance_paths: ['game.Workspace.House'] }, { session: 's1', files: { can: () => true, give } }));
+    const gone = [];
+    const r = await run(async (folder) => { gone.push(fs.readdirSync(folder)); return '/app/results/saved/1'; });
+    assert.deepEqual([r.folder, r.files_on, r.download, gone], ['/app/results/saved/1', 'mac', undefined, [['House.rbxm']]]);
+    const failed = await run(async () => { throw new Error('the disk is full'); });
+    assert.deepEqual([failed.ok, failed.folder, typeof failed.download], [true, undefined, 'object']);
+  } finally { await f.close(); }
+});
+
 test('save_instances: an agent on another PC gets the commands that fetch the files, never a hub path', async () => {
   const devices = new FakeAppTunnels({ machines: ['mac'] });
   const f = await fixture({ machines: [{ id: 'test' }, { id: 'mac', remote: true, transport: { kind: 'device' } }], deps: { devices } });

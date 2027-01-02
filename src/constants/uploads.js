@@ -170,7 +170,7 @@ export const UPLOADS_CANCEL_REQUIRE_REASON = true;
  * What agents are told when UPLOADS_CANCEL_REQUIRE_REASON acts; {placeholders} are filled in at runtime.
  * Was the agentText of the fixed rule uploads.cancel.requireReason.
  */
-export const UPLOADS_CANCEL_REQUIRE_REASON_TEXT = 'cancel_asset_request needs a reason; the user reads it in History.';
+export const UPLOADS_CANCEL_REQUIRE_REASON_TEXT = 'cancel_asset_request needs a reason; the user reads it in Activity.';
 
 // ---------------------------------------------- batches and requests
 

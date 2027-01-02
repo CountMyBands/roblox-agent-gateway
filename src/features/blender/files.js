@@ -48,7 +48,7 @@ export function filesOf(args, { script: needed = true } = {}) {
     return name;
   };
   const text = typeof args.script === 'string' && args.script.trim() ? args.script : null;
-  if (needed && Boolean(text) === Boolean(args.script_file)) throw new Error('give the job one script: its text in script, or its path on the hub in script_file');
+  if (needed && Boolean(text) === Boolean(args.script_file)) throw new Error('give the job one script: its text in script, or its path in script_file');
   const script = !needed ? '' : text ? add({ name: BLENDER_SCRIPT_NAME, bytes: Buffer.from(text, 'utf8') }, Buffer.byteLength(text)) : addPath(args.script_file);
   const blend = args.blend_file ? addPath(args.blend_file) : null;
   for (const f of Array.isArray(args.files) ? args.files : []) addPath(f, true);

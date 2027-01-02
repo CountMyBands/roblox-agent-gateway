@@ -101,10 +101,12 @@ export function createExports({ projects, processes, dataDir, activity, now, sle
     const all = projects.list();
     const own = all.find((p) => p.id === projectId);
     if (!own) throw new Error(`no Rojo project '${projectId}'`);
-    if (own.state !== 'running') throw new Error(`${own.name}'s live Rojo server is ${own.state ?? 'not running'}`);
-    const places = new Set(own.placeIds ?? []);
     const here = (/** @type {{id: string}} */ p) => { const { project } = projects.find(p.id); return Boolean(project && !projects.isRemote(project)); };
-    const beside = all.filter((p) => p === own || (p.state === 'running' && here(p) && (p.placeIds ?? []).some((/** @type {number} */ id) => places.has(id))));
+    // A project on another PC: what it serves there is not read, only what others here serve for its place.
+    const mine = here(own);
+    if (mine && own.state !== 'running') throw new Error(`${own.name}'s live Rojo server is ${own.state ?? 'not running'}`);
+    const places = new Set(own.placeIds ?? []);
+    const beside = all.filter((p) => (p === own && mine) || (p.state === 'running' && here(p) && (p.placeIds ?? []).some((/** @type {number} */ id) => places.has(id))));
     return Promise.all(beside.map((p) => processes.scripts(p.port, false)));
   }
 

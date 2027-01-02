@@ -12,7 +12,8 @@ import { nodeFiles } from '../src/features/scripted/harness.js';
 import { placeFileFor } from '../src/features/scripted/placeFile.js';
 import { createSources } from '../src/features/scripted/sources.js';
 import { reusePlaceFile, writePlaceFile } from '../src/machines/hosts/common.js';
-import { PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR } from '../src/constants/playtests.js';
+import { copies } from '../src/core/callAtWork.js';
+import { PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_KEPT_FORMAT, PLAYTESTS_SCRIPTED_RUNS_FILE } from '../src/constants/playtests.js';
 import { TEST_COPIES_KEPT_PLACES_SUBDIR, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS } from '../src/constants/testCopies.js';
 import { oneProject, setup, tmp } from './scripted-fakes.mjs';
 
@@ -38,7 +39,6 @@ test('placeFileFor: the file asked for, else the one the project names, else the
   assert.deepEqual(of({ asked: g.place }), { file: g.place });
   g.note({ file: '../hollow-core.rbxl' });
   assert.deepEqual(of(), { file: g.place }, "relative to the project's folder");
-  assert.deepEqual(of({ device: 'imac' }), { file: g.place }, "the project's own file is the hub's, whoever asks");
 
   const other = path.join(g.top, 'Jungle Base.rbxl');
   fs.writeFileSync(other, 'x');
@@ -59,14 +59,70 @@ test('placeFileFor: the file asked for, else the one the project names, else the
   }
 });
 
-test("an agent on another PC: its path is never looked for on the hub, though a file is there", async () => {
+/** The copy on the hub of a file that an agent on another PC names, as its call brings it (core/callerFiles.js). @param {string} given */
+function brought(given, holds = 'core place') {
+  const folder = tmp();
+  const file = path.join(folder, '0', given.split('/').at(-1));
+  fs.mkdirSync(path.dirname(file));
+  fs.writeFileSync(file, holds);
+  copies.set(file, given);
+  return { folder, file };
+}
+
+test("an agent on another PC: the run takes its file, is judged by the name it gave, and says the file as it wrote it", async () => {
   const g = game();
-  const s = setup({ projects: g.projects, clients: { deviceOf: (session) => (session === 'far' ? 'imac' : null) } });
-  const far = await s.run({ project: 'Game', place_file: g.place }, { session: 'far', intent: 'x' });
-  assert.equal(far.shown.verdict, 'refused');
-  assert.match(far.shown.error, /is on 'imac', the PC you are on/);
-  assert.equal(s.calls.length, 0, 'nothing opened');
-  assert.equal((await s.run({ project: 'Game', place_file: g.place }, { session: 'near', intent: 'x' })).shown.verdict, 'passed');
+  const mine = '/Users/kim/places/hollow-core.rbxl';
+  const { folder, file } = brought(mine);
+  /** @type {*[]} */ const opened = [];
+  let s = null;
+  s = setup({ projects: g.projects, open: async (_a, _n, callCtx) => { opened.push([fs.readFileSync(callCtx.runPlace.file, 'utf8'), callCtx.runPlace.from, s.feature.readsFrom(folder)]); } });
+  const { shown, value } = await s.run({ project: 'Game', place_file: file, idempotency_key: 'k' });
+  assert.equal(shown.verdict, 'passed', JSON.stringify(shown));
+  assert.deepEqual(opened, [['core place', mine, false]], 'frozen by then: the copy may go');
+  assert.equal(value.code.local_place.file, mine);
+  // The same call again brings another copy of the same file, and is the same call.
+  const again = await s.run({ project: 'Game', place_file: brought(mine).file, idempotency_key: 'k' });
+  assert.equal(again.value.run ?? again.shown.run, value.run ?? shown.run);
+  assert.equal(opened.length, 1);
+
+  fs.writeFileSync(g.repo.projectPath, JSON.stringify({ servePlaceIds: [42] }));
+  const wrong = await s.run({ project: 'Game', place_file: brought('/Users/kim/places/placeId 123.rbxl').file, place_as: '/Users/kim/core.rbxl' });
+  assert.equal(wrong.shown.verdict, 'refused');
+  assert.match(wrong.shown.error, /placeId 123\.rbxl looks like place 123/);
+});
+
+test('a place file brought from another PC stays until its run has frozen it, also through a restart', async () => {
+  const g = game();
+  const dataDir = tmp();
+  const { folder, file } = brought('/Users/kim/places/hollow-core.rbxl');
+  // The folder has a link to nothing: the run answers, and waits for a quiet moment.
+  const gone = path.join(g.top, 'elsewhere');
+  fs.mkdirSync(gone);
+  fs.symlinkSync(gone, path.join(g.repo.server, 'Suites', 'Extra'), process.platform === 'win32' ? 'junction' : 'dir');
+  fs.rmdirSync(gone);
+  const until = async (cond) => { const by = Date.now() + 60_000; while (!cond()) { if (Date.now() > by) throw new Error(`still waiting: ${cond}`); await new Promise((r) => setTimeout(r, 5)); } };
+  const full = { machines: () => ['agent'], others: () => 99 };
+  const first = setup({ projects: g.projects, dataDir, ids: 'a', ...full });
+  const call = async (s, args) => JSON.parse((await s.feature.tools[0].handler({ project: 'Game', ...args }, { session: 'mine' })).content[0].text);
+  const { run } = await call(first, { place_file: file });
+  await until(() => fs.existsSync(path.join(dataDir, PLAYTESTS_SCRIPTED_RUNS_FILE)) && JSON.parse(fs.readFileSync(path.join(dataDir, PLAYTESTS_SCRIPTED_RUNS_FILE), 'utf8')).waiting?.[run]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, PLAYTESTS_SCRIPTED_RUNS_FILE), 'utf8')).waiting[run].format, PLAYTESTS_SCRIPTED_KEPT_FORMAT, 'a gateway from before place files must not go on with it');
+  assert.equal(first.feature.readsFrom(folder), true);
+  assert.equal(first.feature.readsFrom(tmp()), false, 'another folder');
+  first.feature.updateHeld();
+  first.feature.drain();
+  await first.feature.stop();
+  copies.clear();
+
+  /** @type {*[]} */ const opened = [];
+  const second = setup({ projects: g.projects, dataDir, ids: 'b', open: async (_a, _n, callCtx) => { opened.push([fs.readFileSync(callCtx.runPlace.file, 'utf8'), callCtx.runPlace.from]); } });
+  assert.equal(second.feature.readsFrom(folder), true, 'the next gateway knows it before its first sweep');
+  fs.mkdirSync(gone);
+  await second.feature.start();
+  await until(() => second.feature.runs.list().find((r) => r.id === run)?.state !== 'running');
+  assert.equal(second.feature.runs.list().find((r) => r.id === run).state, 'passed', JSON.stringify(second.feature.runs.answer(run)).slice(0, 400));
+  assert.deepEqual(opened, [['core place', '/Users/kim/places/hollow-core.rbxl']], 'as its agent wrote it');
+  assert.equal(second.feature.readsFrom(folder), false);
 });
 
 test("a run's copies are made from its own copy of the file, no Studio is saved for it, and the answer names it", async () => {

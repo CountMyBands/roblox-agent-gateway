@@ -14,6 +14,7 @@ import express from 'express';
 import { RuleRefusal } from '../rules/decision.js';
 import { RuleLocked } from '../rules/store.js';
 import { createSettings } from './settings.js';
+import { settingOf, settingPermission } from './deviceSwitches.js';
 import { errorText } from '../machines/backend.js';
 import { formFactorOf, localFormFactorNow } from '../machines/formFactor.js';
 import { osOf } from '../machines/placeHost.js';
@@ -23,7 +24,7 @@ import { heldRows, playSessionsOf } from './testCopy.js';
 import { statusOf as rojoStatusOf } from '../features/rojo/manager.js';
 import { placeFromListedName, stripPlaceIdSuffix } from '../features/studios/identity.js';
 import { TOOLS_LEGACY_HIDDEN, TOOLS_MACHINE_ARGUMENT, TOOLS_PLAIN_NAMES, TOOLS_SHADOWED, GATEWAY_READ_ONLY_TOOLS, TOOLS_ACCESS_POWERS } from '../constants/tools.js';
-import { DEVICES_UPDATES_CHECK_MINUTES, DEVICES_UPDATES_WAIT_CARD, DEVICES_OWN_MACHINE_SETTINGS, DEVICES_OTHER_MACHINE_SETTINGS, DEVICES_PERMISSIONS, DEVICES_PERMISSIONS_FROM_HUB, DEVICES_UNPAIR_RESETS_PERMISSIONS } from '../constants/devices.js';
+import { DEVICES_UPDATES_CHECK_MINUTES, DEVICES_UPDATES_WAIT_CARD, DEVICES_OWN_MACHINE_SETTINGS, DEVICES_OTHER_MACHINE_SETTINGS, DEVICES_HUB_ONLY_SETTINGS, DEVICES_PERMISSIONS, DEVICES_PERMISSIONS_FROM_HUB, DEVICES_UNPAIR_RESETS_PERMISSIONS } from '../constants/devices.js';
 import { MACHINES_ID_TAKEN_TEXT } from '../constants/machines.js';
 import { idFromName } from '../machines/machineId.js';
 import { fill } from './text.js';
@@ -489,15 +490,15 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         ...(pairing.get(b.id) ?? {}),
         // Its Studio list came back since the link came up (HEALTH_MAP_WINDOWS_NEED_LINK); false: "Looking for Studios…".
         windowsListed: b.state === 'connected' ? studios.studios.windowsListed?.(b.id) ?? true : false,
-        // Its Mode (machines.mode): what agents may open there; the panel shows Test copies at once in Playtest and
-        // Both, and Places agents can't open in Developer and Both.
+        // Its Mode (machines.mode), and whether agents may open places there (studio.launch.agentsMayOpen).
         mode: machineMode(rules, b.id),
+        agentsMayOpen: rules.get('studio.launch.agentsMayOpen', { machine: b.id }) === true,
         placesAgentsCantOpen: rules.get('studio.launch.placesAgentsCantOpen', { machine: b.id }) ?? [],
         testCopiesMax: rules.get('testCopies.maxPerMachine', { machine: b.id }),
         // Whether agents may open Blender there, the test slots each takes, the versions it has (null: it has not said),
         // its MCP add-on, what is newest, and an install under way or failed.
         blender: features.blender?.machineOf(b.id) ?? null,
-        // How busy it is (features/deviceLoad): {cpuPercent, memoryPercent, at, overloaded: {since, what}|null}, or null.
+        // How busy it is (features/deviceLoad): {cpuPercent, memoryPercent, freeBytes, at, overloaded: {since, what}|null}, or null.
         load: features.deviceLoad?.loadOf(b.id) ?? null,
         // Test copies open or being made there (never a copy built with open: false, nor a reference copy).
         // With run_playtest's shares still starting, the slots multi-client tests take for their server and clients,
@@ -793,12 +794,6 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   // One service with the settings_* tools (src/core/settings.js): the dashboard changes as 'dashboard', with unlock after its warning.
   /** @param {*} q */
   const machineQuery = (q) => (typeof q === 'string' && q ? q : null);
-  /** The permission a device needs to change this value for another device (DEVICES_OTHER_MACHINE_SETTINGS), or null when that is the hub's alone. @param {{rule?: *, scope?: *, target?: *}} c @param {string} device @returns {string|null} */
-  const otherNeeds = ({ rule, scope, target }, device) => {
-    const id = String(target ?? '');
-    if (scope !== 'machine' || id === device || id === router.hub() || !router.backends.has(id)) return null;
-    return Object.hasOwn(DEVICES_OTHER_MACHINE_SETTINGS, rule) ? /** @type {Record<string, string>} */ (DEVICES_OTHER_MACHINE_SETTINGS)[rule] : null;
-  };
   /** What a device may change on each other device now: {<machine>: [rule]}, only machines with something. @param {string} device */
   const othersOf = (device) => {
     const may = Object.entries(DEVICES_OTHER_MACHINE_SETTINGS).filter(([, needs]) => rules.get(needs, { machine: device }) === true).map(([rule]) => rule);
@@ -807,15 +802,13 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   // you: who is looking. permissions: what the hub gave it (every one for the hub). A device may change
   // DEVICES_OWN_MACHINE_SETTINGS for its own machine (mayChange) and what the hub permits it on other devices
   // (mayChangeOthers), or every setting with devices.canChangeSettings; never fromHub, the permissions themselves.
-  const youOf = (/** @type {Caller} */ caller) => ({ hub: Boolean(caller.hub), device: caller.device ?? null, mayChange: caller.hub ? null : [...DEVICES_OWN_MACHINE_SETTINGS], mayChangeOthers: caller.hub || !caller.device ? null : othersOf(caller.device), permissions: DEVICES_PERMISSIONS.filter((p) => may(caller, p)), fromHub: [...DEVICES_PERMISSIONS] });
+  const youOf = (/** @type {Caller} */ caller) => ({ hub: Boolean(caller.hub), device: caller.device ?? null, mayChange: caller.hub ? null : [...DEVICES_OWN_MACHINE_SETTINGS], mayChangeOthers: caller.hub || !caller.device ? null : othersOf(caller.device), permissions: DEVICES_PERMISSIONS.filter((p) => may(caller, p)), fromHub: [...DEVICES_HUB_ONLY_SETTINGS] });
   api.get('/you', need('any'), route((_req, res) => youOf(callerOf(res))));
   /** The value a checked change is about: a recorded change's own (/settings/revert's {id}), else the one it names. @param {*} body @returns {{rule?: *, scope?: *, target?: *}|null} */
   const valueOf = (body) => {
     const { id, rule, scope = 'global', target } = body ?? {};
-    return id !== undefined && id !== null && id !== '' ? store.change(String(id)) ?? null : { rule, scope, target };
+    return settingOf(id, { rule, scope, target }, (known) => store.change(known));
   };
-  /** One of the device's own machine's settings (DEVICES_OWN_MACHINE_SETTINGS). @param {{rule?: *, scope?: *, target?: *}} c @param {string} device */
-  const ownSetting = ({ rule, scope, target }, device) => DEVICES_OWN_MACHINE_SETTINGS.includes(rule) && scope === 'machine' && String(target ?? '') === device;
   /**
    * Refuses a device's POST /settings or /settings/revert that the hub did not permit. With devices.canChangeSettings it
    * may change (and unlock) every setting, else its own machine's own ones, and another device's that a permission
@@ -826,14 +819,12 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     const device = caller.device;
     const c = valueOf(body);
     const detail = { setting: c?.rule ?? null, target: c?.target ?? null };
-    if (DEVICES_PERMISSIONS_FROM_HUB && c && DEVICES_PERMISSIONS.includes(String(c.rule))) {
+    if (DEVICES_PERMISSIONS_FROM_HUB && c && DEVICES_HUB_ONLY_SETTINGS.includes(String(c.rule))) {
       throw new RuleRefusal(activity.decide({ constant: 'devices.DEVICES_PERMISSIONS_FROM_HUB', action: 'refuse', machine: device, summary: `Refused a change to the permission '${rules.def(String(c.rule)).title}' from '${device}': only the hub gives permissions`, detail: { device, ...detail } }));
     }
     if (may(caller, 'devices.canChangeSettings')) return;
-    const locked = body?.unlock === true;
-    if (!locked && c && ownSetting(c, device)) return;
-    const needs = (!locked && c && otherNeeds(c, device)) || 'devices.canChangeSettings';
-    if (!may(caller, needs)) throw new RuleRefusal(refusal(caller, needs, `change ${detail.setting ?? 'a setting'}${detail.target ? ` on '${detail.target}'` : ''}`, detail));
+    const needs = body?.unlock === true ? 'devices.canChangeSettings' : settingPermission(c, device, (id) => id !== device && id !== router.hub() && router.backends.has(id));
+    if (needs && !may(caller, needs)) throw new RuleRefusal(refusal(caller, needs, `change ${detail.setting ?? 'a setting'}${detail.target ? ` on '${detail.target}'` : ''}`, detail));
   };
   /** Who made a change, for its Activity line: a device by name. @param {Caller} caller */
   const whoOf = (caller) => (caller.hub ? {} : { who: `the app on '${caller.device}'` });
@@ -946,14 +937,17 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   /**
    * A device may pair only as a machine with nothing more than itself: a token signs in as that machine, so one for the
    * hub, or for a machine with a permission this device lacks, would hand it what the hub did not give
-   * (DEVICES_PERMISSIONS_FROM_HUB). @param {Caller} caller @param {*} machine
+   * (DEVICES_PERMISSIONS_FROM_HUB); and one for a machine, a new one too, whose agents may read where its own may not.
+   * @param {Caller} caller @param {*} machine
    */
   const checkPairing = (caller, machine) => {
     if (caller.hub || !DEVICES_PERMISSIONS_FROM_HUB) return;
     const id = String(machine ?? '').trim();
-    if (!id) return;
-    const more = id === router.hub() ? 'is the hub' : DEVICES_PERMISSIONS.some((p) => router.backends.has(id) && rules.get(p, { machine: id }) === true && !may(caller, p)) ? 'has permissions it lacks' : null;
-    if (more) throw new RuleRefusal(activity.decide({ constant: 'devices.DEVICES_PERMISSIONS_FROM_HUB', action: 'refuse', machine: caller.device, summary: `Refused to pair '${id}' from '${caller.device}': '${id}' ${more}`, detail: { device: caller.device, target: id } }));
+    const offFor = (/** @type {string|null|undefined} */ m) => /** @type {string[]} */ (m && router.backends.has(m) ? rules.get('devices.files.noReading', { machine: m }) : []);
+    const reads = offFor(caller.device).some((m) => m !== id && !offFor(id).includes(m));
+    if (!id && !reads) return;
+    const more = id === router.hub() ? 'is the hub' : reads ? 'may read files where it may not' : DEVICES_PERMISSIONS.some((p) => router.backends.has(id) && rules.get(p, { machine: id }) === true && !may(caller, p)) ? 'has permissions it lacks' : null;
+    if (more) throw new RuleRefusal(activity.decide({ constant: 'devices.DEVICES_PERMISSIONS_FROM_HUB', action: 'refuse', machine: caller.device, summary: `Refused to pair '${id || 'a new machine'}' from '${caller.device}': '${id || 'a new machine'}' ${more}`, detail: { device: caller.device, target: id } }));
   };
 
   api.post('/devices/:machine/tokens', need('devices.canManageMachines', 'pair a device'), route(async (req, res) => {

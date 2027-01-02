@@ -29,7 +29,7 @@ import { SavedSets } from './saved.js';
 import { relayRouter, startRelay } from './relay.js';
 import { createAppRelayForward } from './forward.js';
 import { checkProblems, describeCheck, relayCause } from './check.js';
-import { insertFolders, insertMaxBytes, readInsertFile } from './insert.js';
+import { checkModelBytes, insertFolders, insertMaxBytes, readInsertFile } from './insert.js';
 import { searchPlace, takeFromPlace } from '../../places/index.js';
 import { SCRIPTS, fillLuau, luauString, luauStringList } from './luau.js';
 import { NETWORK_RELAY_INTERNAL_PORT } from '../../constants/network.js';
@@ -38,7 +38,7 @@ import { DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY } from '../../constants/device
 import {
   TRANSFER_CHECK_FORGET_GONE_STUDIOS, TRANSFER_CHECK_KEEP_WORKING, TRANSFER_CHECK_RECHECK_MS, TRANSFER_CHECK_RETRY_MS, TRANSFER_CHECK_SKIP_TEST_COPIES,
   TRANSFER_CHECK_WAIT_FOR_FORWARD, TRANSFER_INLINE_ALLOWED, TRANSFER_INLINE_COPY_CHUNK_CHARS, TRANSFER_INLINE_PASTE_CHUNK_CHARS,
-  TRANSFER_INSERT_ALWAYS_DELETE, TRANSFER_INSERT_EXAMPLE_PATH, TRANSFER_INSERT_MAX_MB, TRANSFER_PLACE_SEARCH_ROWS, TRANSFER_PASTE_DEFAULT_PARENT, TRANSFER_PASTE_DELETE_AFTER, TRANSFER_PASTE_KEEP_ON_FAILURE,
+  TRANSFER_INSERT_ALWAYS_DELETE, TRANSFER_INSERT_EXAMPLE_PATH, TRANSFER_INSERT_EXTENSIONS, TRANSFER_INSERT_MAX_MB, TRANSFER_PLACE_EXTENSIONS, TRANSFER_PLACE_SEARCH_ROWS, TRANSFER_PASTE_DEFAULT_PARENT, TRANSFER_PASTE_DELETE_AFTER, TRANSFER_PASTE_KEEP_ON_FAILURE,
   TRANSFER_PASTE_KEEP_ON_FAILURE_TEXT, TRANSFER_RELAY_METADATA_MAX_CHARS, TRANSFER_RELAY_TOKEN_BYTES, TRANSFER_RELAY_TOKEN_SECRET_NAME, TRANSFER_RELAY_TTL_HOURS, TRANSFER_RELAY_TTL_HOURS_TEXT,
   TRANSFER_RELAY_V3_DEV_PORT, TRANSFER_REPORT_SNIPPET_CHARS, TRANSFER_TAILSCALE_BINARY, TRANSFER_TAILSCALE_CANDIDATES_UNIX,
   TRANSFER_TAILSCALE_CANDIDATES_WINDOWS, TRANSFER_TAILSCALE_TIMEOUT_MS, TRANSFER_TAILSCALE_UNPUBLISH_TIMEOUT_MS, TRANSFER_URL_ORDER,
@@ -51,6 +51,7 @@ import {
  * @typedef {import('../../core/activity.js').Activity} Activity
  * @typedef {import('../../core/router.js').Router} Router
  * @typedef {import('../../core/text.js').ToolResult} ToolResult
+ * @typedef {import('../../core/callerFiles.js').CallFiles} CallFiles
  * @typedef {import('./check.js').CheckReport} CheckReport
  * @typedef {import('./forward.js').RelayForward} RelayForward
  * @typedef {{error: string, report?: undefined} | {report: Record<string, *>, error?: undefined}} LuauReport
@@ -614,7 +615,37 @@ export function createFeature(ctx) {
     return { url: `${base}/saved`, header, run: [`curl -fsS -H "${header}" -o saved.tar ${base}/saved`, 'tar -xf saved.tar'] };
   }
 
-  /** @param {Record<string, *>} args @param {{session?: string}} [callCtx] @returns {Promise<ToolResult>} */
+  /**
+   * What a call's model or place file is read by: the hub's disk, or another PC's (its agent's own, or the one it names),
+   * through core/callerFiles.js. Only the piece that was asked for, or a whole model file, comes over.
+   * @param {string} given @param {{files?: CallFiles}} callCtx
+   */
+  function diskOf(given, { files }) {
+    const at = files && given ? files.where(given) : { machine: null, path: given };
+    /** @param {{tool?: string, read?: boolean, place?: boolean, studio?: string}} o */
+    const hubs = { file: at.path, read: async (/** @type {*} */ o) => readInsertFile(at.path, { rules, activity, ...o }), search: searchPlace, take: takeFromPlace };
+    if (!files || at.machine === null) return hubs;
+    const kinds = { kinds: [...TRANSFER_INSERT_EXTENSIONS, ...TRANSFER_PLACE_EXTENSIONS] };
+    return {
+      file: at.path,
+      /** @param {{tool?: string, read?: boolean, place?: boolean, studio?: string}} o */
+      read: async (o) => {
+        const from = await files.stat(at, { within: /** @type {string[]} */ (rules.get('transfer.insert.allowedFolders')) });
+        const ok = readInsertFile(at.path, { rules, activity, ...o, from });
+        if ('error' in ok || o.read === false || o.place) return ok;
+        const bytes = await files.bytes(at, from, kinds);
+        checkModelBytes(bytes, at.path, (init) => { throw new RuleRefusal(activity.decide({ ...init, ...(o.studio ? { studio: o.studio, machine: machineOf(o.studio) } : {}) })); });
+        return { ...ok, bytes };
+      },
+      /** @type {typeof searchPlace} */
+      search: (_file, query) => files.search(at, query, kinds),
+      /** @type {typeof takeFromPlace} */
+      take: (_file, paths) => files.take(at, paths, { ...kinds, check: (size) => { if (size > insertMaxBytes()) throw new Error(tooBig(size)); } }),
+    };
+  }
+  const tooBig = (/** @type {number} */ size) => `That piece is ${size} bytes, and one insert takes at most ${TRANSFER_INSERT_MAX_MB} MB. Take it in parts.`;
+
+  /** @param {Record<string, *>} args @param {{session?: string, files?: CallFiles}} [callCtx] @returns {Promise<ToolResult>} */
   async function saveInstances(args = {}, callCtx = {}) {
     const raw = String(args.target_studio_id ?? '').trim();
     if (!raw) return textResult('save_instances requires target_studio_id (the Studio that has the instances, machine-prefixed, from list_roblox_studios).', true);
@@ -640,9 +671,14 @@ export function createFeature(ctx) {
     const { files, failed } = got;
     const { key, expiresAt } = set.finish();
     const device = router.clients.deviceOf(callCtx.session);
+    // On a paired PC the folder is there when the answer is; where its app can't take files yet, the two commands that fetch them.
+    let folder = device ? '' : set.folder;
+    if (device && callCtx.files?.can('files.begin')) {
+      try { folder = await callCtx.files.give(set.folder); } catch (e) { activity.event({ type: 'transfer', machine: device, message: `saved files could not be sent to '${device}': ${errorText(e)}` }); }
+    }
     const bytes = files.reduce((n, f) => n + f.bytes, 0);
     activity.event({ type: 'transfer', machine: machineOf(source), studio: source, message: `saved ${files.length} instance(s) as files, ${bytes} bytes${device ? `, for an agent on '${device}'` : ''} (${check.mode})` });
-    return json({ ok: failed.length === 0, stage: 'saved', mode: check.mode, count: files.length, bytes, ...(device ? { download: downloadFor(device, key) } : { folder: set.folder }), files, ...(failed.length ? { failed } : {}), expiresAt });
+    return json({ ok: failed.length === 0, stage: 'saved', mode: check.mode, count: files.length, bytes, ...(folder ? { folder } : { download: downloadFor(/** @type {string} */ (device), key) }), ...(folder && device ? { files_on: device } : {}), files, ...(failed.length ? { failed } : {}), expiresAt });
   }
 
   /** @param {Record<string, *>} args @returns {Promise<ToolResult>} */
@@ -709,32 +745,43 @@ export function createFeature(ctx) {
     }
     return null;
   }
-  /** A model file as insert_instance reads it (its allowed folders, its size), a refusal as an error. @param {string} file */
-  const readModelFile = (file) => {
-    try { return readInsertFile(file, { rules, activity }); } catch (e) { if (e instanceof RuleRefusal) return { error: e.message }; throw e; }
+  /**
+   * A model file as insert_instance reads it (its allowed folders, its size), a refusal as an error.
+   * @param {string} file @param {boolean} [inside] for a copy of a file on a paired PC: whether it is in an allowed folder there
+   */
+  const readModelFile = (file, inside) => {
+    try {
+      if (inside === undefined) return readInsertFile(file, { rules, activity });
+      const ok = readInsertFile(file, { rules, activity, from: { path: file, kind: 'file', size: fs.statSync(file).size, modifiedAt: 0, inside } });
+      if ('error' in ok) return ok;
+      const bytes = fs.readFileSync(file);
+      checkModelBytes(bytes, file, (init) => { throw new RuleRefusal(activity.decide(init)); });
+      return { ...ok, bytes };
+    } catch (e) { if (e instanceof RuleRefusal) return { error: e.message }; throw e; }
   };
 
-  /** @param {Record<string, *>} args @returns {Promise<ToolResult>} */
-  async function insertInstance(args = {}) {
+  /** @param {Record<string, *>} args @param {{files?: CallFiles}} [callCtx] @returns {Promise<ToolResult>} */
+  async function insertInstance(args = {}, callCtx = {}) {
     const raw = String(args.target_studio_id ?? '').trim();
     if (!raw) return textResult('insert_instance requires target_studio_id (the DESTINATION Studio, machine-prefixed, from list_roblox_studios).', true);
     const destination = targetOf(raw, 'insert_instance');
     const checkOnly = args.check_only === true;
     const pieces = Array.isArray(args.instance_paths) ? args.instance_paths.map((p) => String(p).trim()).filter(Boolean) : [];
     if (!pieces.length && /\.rbxl$/i.test(String(args.file_path ?? '').trim())) return json({ ok: false, stage: 'file', error: 'That is a place file. Name what you need from it in instance_paths; search_place_file finds the paths.' }, true);
-    const read = readInsertFile(args.file_path, { rules, activity, read: !checkOnly, studio: destination, place: pieces.length > 0 });
+    const disk = diskOf(String(args.file_path ?? '').trim(), callCtx);
+    const read = await disk.read({ read: !checkOnly, studio: destination, place: pieces.length > 0 });
     if ('error' in read) return json({ ok: false, stage: 'file', error: read.error }, true);
     const check = await transferCheck(destination);
     const problem = checkProblems(check);
     if (problem) return json({ ok: false, stage: 'preflight', error: problem }, true);
     if (checkOnly) return json({ ok: true, stage: 'preflight', mode: check.mode, file: read.file, bytes: read.size, check: describeCheck(check, { remote: isRemote(machineOf(destination)) }) });
     const parentPath = String(args.destination_parent || TRANSFER_PASTE_DEFAULT_PARENT);
-    const name = path.basename(read.file);
+    const name = /** @type {string} */ (read.file.split(/[\\/]/).at(-1));
     /** @type {Awaited<ReturnType<typeof takeFromPlace>>|null} */
     let piece = null;
     if (pieces.length) {
-      try { piece = await takeFromPlace(read.file, pieces); } catch (e) { return json({ ok: false, stage: 'file', file: read.file, error: errorText(e) }, true); }
-      if (piece.bytes.length > insertMaxBytes()) return json({ ok: false, stage: 'file', file: read.file, error: `That piece is ${piece.bytes.length} bytes, and one insert takes at most ${TRANSFER_INSERT_MAX_MB} MB. Take it in parts.` }, true);
+      try { piece = await disk.take(read.file, pieces); } catch (e) { return json({ ok: false, stage: 'file', file: read.file, error: errorText(e) }, true); }
+      if (piece.bytes.length > insertMaxBytes()) return json({ ok: false, stage: 'file', file: read.file, error: tooBig(piece.bytes.length) }, true);
     }
     const bytes = piece?.bytes ?? /** @type {Buffer} */ (read.bytes);
     const down = await insertBytes(destination, check, bytes, { name, source: `file:${read.file}`, parentPath });
@@ -754,16 +801,17 @@ export function createFeature(ctx) {
     ...(piece.leftOut.length ? { properties_left_out: piece.leftOut } : {}),
   });
 
-  /** @param {Record<string, *>} args @returns {Promise<ToolResult>} */
-  async function searchPlaceFile(args = {}) {
-    const read = readInsertFile(args.file_path, { rules, activity, read: false, place: true, tool: 'search_place_file' });
+  /** @param {Record<string, *>} args @param {{files?: CallFiles}} [callCtx] @returns {Promise<ToolResult>} */
+  async function searchPlaceFile(args = {}, callCtx = {}) {
+    const disk = diskOf(String(args.file_path ?? '').trim(), callCtx);
+    const read = await disk.read({ read: false, place: true, tool: 'search_place_file' });
     if ('error' in read) return json({ ok: false, error: read.error }, true);
     /** @param {*} v */
     const text = (v) => (v === undefined || v === null || v === '' ? undefined : String(v));
     const limit = Number.isInteger(args.limit) && args.limit > 0 ? args.limit : TRANSFER_PLACE_SEARCH_ROWS;
     const offset = Number.isInteger(args.offset) && args.offset > 0 ? args.offset : 0;
     try {
-      const { found, total, saved } = await searchPlace(read.file, { under: text(args.path), name: text(args.name), className: text(args.class_name), tag: text(args.tag), limit, offset });
+      const { found, total, saved } = await disk.search(read.file, { under: text(args.path), name: text(args.name), className: text(args.class_name), tag: text(args.tag), limit, offset });
       const more = total - offset - found.length;
       return json({ ok: true, file: read.file, ...age(saved), total, found, ...(more > 0 ? { more, next_offset: offset + found.length } : {}) });
     } catch (e) { return json({ ok: false, file: read.file, error: errorText(e) }, true); }
@@ -794,7 +842,7 @@ export function createFeature(ctx) {
     {
       name: 'save_instances',
       get description() {
-        return `Save instances from an open Studio (Edit mode) as model files, one .rbxm per instance with its attributes, tags and everything under it, e.g. to put them in git. Reads only. On the hub the answer gives the folder; on any other PC it gives the two commands that fetch the files there. Each file is listed with its instance's path; left_out says how many instances under it Roblox did not save (Archivable off). Copy the files out: they expire after ${TRANSFER_RELAY_TTL_HOURS} hours.`;
+        return `Save instances from an open Studio (Edit mode) as model files, one .rbxm per instance with its attributes, tags and everything under it, e.g. to put them in git. Reads only. The answer gives their folder on the PC you run on (where its app is from before this, the two commands that fetch them there). Each file is listed with its instance's path; left_out says how many instances under it Roblox did not save (Archivable off). Copy the files out: they expire after ${TRANSFER_RELAY_TTL_HOURS} hours.`;
       },
       inputSchema: {
         type: 'object',
@@ -808,7 +856,7 @@ export function createFeature(ctx) {
         additionalProperties: false,
       },
       readOnly: false,
-      handler: (/** @type {Record<string, *>} */ args, /** @type {{session?: string}} */ callCtx) => saveInstances(args, callCtx),
+      handler: (/** @type {Record<string, *>} */ args, /** @type {{session?: string, files?: CallFiles}} */ callCtx) => saveInstances(args, callCtx),
     },
     {
       name: 'paste_instance',
@@ -836,14 +884,14 @@ export function createFeature(ctx) {
     },
     {
       name: 'insert_instance',
-      description: "Load a model file from the hub's disk (.rbxm binary or .rbxmx XML) into any machine's Studio under destination_parent - for generated or exported files, e.g. KeyframeSequences from Blender. The hub reads the file and the bytes travel like paste_instance's, never through your context; prefer this over hand-rolled SerializationService in execute_luau. Only names, count and size come back.",
+      description: "Load a model file from disk (.rbxm binary or .rbxmx XML) into any machine's Studio under destination_parent - for generated or exported files, e.g. KeyframeSequences from Blender. The gateway reads the file and the bytes travel like paste_instance's, never through your context; prefer this over hand-rolled SerializationService in execute_luau. Only names, count and size come back.",
       get inputSchema() {
         const folders = insertFolders(rules);
         return {
           type: 'object',
           properties: {
             target_studio_id: { type: 'string', description: 'The destination Studio, machine-prefixed.' },
-            file_path: { type: 'string', description: `Absolute path on the hub, under an allowed folder (${folders.join(', ') || 'none allowed'}), e.g. ${TRANSFER_INSERT_EXAMPLE_PATH}.` },
+            file_path: { type: 'string', description: `Full path on the PC you run on, under an allowed folder (${folders.join(', ') || 'none allowed'}), e.g. ${TRANSFER_INSERT_EXAMPLE_PATH}.` },
             instance_paths: { type: 'array', items: { type: 'string' }, description: 'Take only these out of the file, which may then be a saved place (.rbxl), e.g. ["game.ServerStorage.House"]. Paths as search_place_file gives them. No services, no Terrain.' },
             destination_parent: { type: 'string', description: `DataModel path to insert under. Default: ${TRANSFER_PASTE_DEFAULT_PARENT}.` },
             check_only: { type: 'boolean', description: 'Only check the file and this Studio; insert nothing.' },
@@ -853,7 +901,7 @@ export function createFeature(ctx) {
         };
       },
       readOnly: false,
-      handler: (/** @type {Record<string, *>} */ args) => insertInstance(args),
+      handler: (/** @type {Record<string, *>} */ args, /** @type {{files?: CallFiles}} */ callCtx) => insertInstance(args, callCtx),
     },
     {
       name: 'search_place_file',
@@ -863,7 +911,7 @@ export function createFeature(ctx) {
         return {
           type: 'object',
           properties: {
-            file_path: { type: 'string', description: `Absolute path on the hub, under an allowed folder (${folders.join(', ') || 'none allowed'}).` },
+            file_path: { type: 'string', description: `Full path on the PC you run on, under an allowed folder (${folders.join(', ') || 'none allowed'}).` },
             path: { type: 'string', description: 'Look in this instance, e.g. game.Workspace.Shop. Default: game.' },
             name: { type: 'string', description: 'Part of a name, in any case; or a whole name with * for anything, e.g. "Shop*".' },
             class_name: { type: 'string', description: 'This exact class, e.g. MeshPart.' },
@@ -876,7 +924,7 @@ export function createFeature(ctx) {
         };
       },
       readOnly: true,
-      handler: (/** @type {Record<string, *>} */ args) => searchPlaceFile(args),
+      handler: (/** @type {Record<string, *>} */ args, /** @type {{files?: CallFiles}} */ callCtx) => searchPlaceFile(args, callCtx),
     },
   ];
 

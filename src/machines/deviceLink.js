@@ -67,6 +67,7 @@
 //   app → hub  {type:'update-ready', version}  an update is unpacked there and waits for the playtests on that machine to
 //              end (DEVICES_UPDATES_WAIT_FOR_TESTS); version null: it no longer waits. Sent only when the welcome said
 //              updateWait: true, and again on each new link. hub → app {type:'update-go', version} nothing is tested there now
+//   app → hub  {type:'form-factor', formFactor}  laptop or desktop, when the app knew it only after its hello (Devices' icon)
 //   hub → app  {type:'request', id, method, params}     app → hub {type:'response', id, result} | {type:'response', id, error:{message}}
 //   both       {type:'ping', t} | {type:'pong', t}
 //   both       {type:'mcp', channel, message}           app → hub {type:'mcp-closed', channel, reason}
@@ -97,6 +98,7 @@
 // (v2's app, which put its token in the hello, is no longer taken).
 // v2: lib/devices.js (the WebSocket server, sessions, heartbeat, pair/unpair), client/rag-client.mjs.
 import { formerIdsOf } from './machineId.js';
+import { formFactorOf } from './formFactor.js';
 import http from 'node:http';
 import net from 'node:net';
 import tls from 'node:tls';
@@ -320,6 +322,7 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   lanAt?: () => string|null,
  *   routesWorkedFile?: string|null,
  *   hubPin?: () => string|null,
+ *   opened?: (machine: string) => void,
  *   hubTls?: () => Promise<import('../tls/hubCert.js').HubCert|null>,
  *   nextPort?: () => number|null,
  *   agentPort?: () => number|null,
@@ -335,6 +338,7 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *     agents' endpoint on it, so an agent's config reads the same on every machine; null: not said
  *   lanAt: this PC's LAN address for the LAN listener (default lanAddress(); tests pass a second loopback address)
  *   routesWorkedFile: where the routes each machine has reached the hub on are kept (DATA_DEVICE_ROUTES_FILE); null: in memory only
+ *   opened: an app connected, and can be asked from now on
  *   hubPin: the hub certificate's pin (tls/hubCert.js), sent in each welcome to a machine paired by code; null: none
  *   hubTls: the hub's certificate (tls/hubCert.js), served on the device port (DEVICES_LINK_TLS): on the LAN only TLS; null: the port stays off the LAN
  *   machines: the router's backends (read at call time); authorize: auth.callerOf (a device's Bearer token);
@@ -344,7 +348,7 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   tailscale: run: the process runner for the Tailscale CLI (only real entry points pass one; tests a fake);
  *   skip: why not to publish this run (a dev run beside v2), named in a Decision
  */
-export function createDeviceLink({ machines, activity, rules, authorize, pairing = () => null, agents = null, dashboard = () => null, tailscale = {}, tailnetHost = null, hub = { name: 'agent-gateway', version: '' }, timing = {}, now = Date.now, lanAt = () => lanAddress(), hubPin = () => null, hubTls = async () => null, nextPort = () => null, agentPort = () => null, routesWorkedFile = null, testsOn = () => [], updateChanged = () => {} }) {
+export function createDeviceLink({ machines, activity, rules, authorize, pairing = () => null, agents = null, dashboard = () => null, tailscale = {}, tailnetHost = null, hub = { name: 'agent-gateway', version: '' }, timing = {}, now = Date.now, lanAt = () => lanAddress(), hubPin = () => null, opened = () => {}, hubTls = async () => null, nextPort = () => null, agentPort = () => null, routesWorkedFile = null, testsOn = () => [], updateChanged = () => {} }) {
   const heartbeatMs = timing.heartbeatMs ?? DEVICES_HEARTBEAT_MS;
   const missed = timing.missedHeartbeats ?? DEVICES_MISSED_HEARTBEATS;
   const helloTimeoutMs = timing.helloTimeoutMs ?? DEVICES_HELLO_TIMEOUT_MS;
@@ -756,6 +760,10 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
         // APP_ERRORS_TO_ACTIVITY: the app on that machine hit an error; Activity shows it, at most APP_ERRORS_TO_ACTIVITY_PER_MINUTE a minute.
         appError(session.machine, m.text, m.serious);
         return;
+      case 'form-factor':
+        // Its laptop-or-desktop probe answered after the hello: Devices' icon is right without a reconnect.
+        if (formFactorOf(m.formFactor)) session.client.formFactor = m.formFactor;
+        return;
       case 'agent':
         // DEVICES_AGENT_MCP_VIA_LINK: an agent on that machine, run as that device.
         void agentCall(session, m);
@@ -974,6 +982,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       backend.backoff = null;
       void backend.connect();
     }
+    opened(machine);
     // Its tunnels are set up again on this connection (the app's listeners went with the last one).
     for (const t of [...linkTunnels]) if (t.machine === machine) t.linkUp();
     return session;

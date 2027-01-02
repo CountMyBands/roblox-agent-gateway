@@ -43,6 +43,8 @@ import { apiRouter } from './api.js';
 import { signInShown } from './tray.js';
 import { createAuth, loadAdminToken } from './auth.js';
 import { createAgentAccess } from './agentAccess.js';
+import { createDeviceSwitches } from './deviceSwitches.js';
+import { createCallerFiles } from './callerFiles.js';
 import { createMachineRegistry, deviceTransport, migrateToAppLink, toAppLink } from '../machines/registry.js';
 import { formerIdsOf } from '../machines/machineId.js';
 import { createPairing } from '../machines/pairing.js';
@@ -84,6 +86,7 @@ import { createProcessListCache, osOf, realPlaceHosts, studioLogPlaceReader, stu
 import { MACHINES_NAME_PATTERN } from '../constants/machines.js';
 import { DEVICES_TAILNET_HOST_FILE } from '../constants/devices.js';
 import { SECRETS_STORE } from '../constants/accounts.js';
+import { UPLOADS_BATCH_MAX_ITEMS } from '../constants/uploads.js';
 import { APP_UPDATE_NAMES_SYNCS_IN_PLAY, APP_UPDATE_SYNCS_IN_PLAY_EVERY_MS } from '../constants/app.js';
 
 /**
@@ -100,7 +103,7 @@ import { APP_UPDATE_NAMES_SYNCS_IN_PLAY, APP_UPDATE_SYNCS_IN_PLAY_EVERY_MS } fro
  * @property {typeof fetch} [fetch]           Roblox (universe lookups, place downloads, uploads)
  * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]
  * @property {() => number} [now]
- * @property {{find: (project: string) => {project: {id: string, name: string, projectPath: string}}|{error: string}, list?: () => {id: string}[]}} [projects]
+ * @property {{find: (project: string, near?: string|null) => {project: {id: string, name: string, projectPath: string}}|{error: string}, list?: () => {id: string}[]}} [projects]
  *   the projects open_test_copy and run_playtest find; default: the Rojo feature's (rojo.projects)
  * @property {Partial<Record<'studios'|'playtests'|'signIn'|'launch'|'rojo'|'testCopies'|'uploads'|'transfer'|'images'|'devices'|'scripted'|'status'|'agentAccess', Record<string, *>>>} [features]  per-feature deps, merged last
  * @property {{start?: (b: Backend) => void, randomCode?: () => string, now?: () => number}} [addMachines]
@@ -210,6 +213,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   let apiRef = null;
   /** @type {import('../tls/hubCert.js').HubCertSource|null} the hub's certificate (encrypted LAN sync), made once the secret store exists */
   let hubCertRef = null;
+  /** @type {import('./callerFiles.js').CallerFiles|null} */
+  let callerFilesRef = null;
   /** The dashboard's API on the device port while the hub stops. @param {*} _req @param {import('express').Response} res */
   const stoppingApi = (_req, res) => { res.status(503).json({ error: 'Roblox Agent Gateway is restarting; try again in a moment.' }); }; // not-a-rule: HTTP status
   // Publishing on the tailnet changes this PC's Tailscale settings, so a dev
@@ -241,6 +246,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     hub: { name: 'agent-gateway', version: VERSION },
     // Each welcome carries the hub certificate's pin, so the app can check it against its pairing's (ROJO_LINKS_LAN_ENCRYPTED).
     hubPin: () => hubCertRef?.pin() ?? null,
+    // An app that connects hears first what of its files other PCs may have.
+    opened: (machine) => { callerFilesRef?.connected(machine); },
     // The device port serves TLS with the same certificate (DEVICES_LINK_TLS).
     hubTls: async () => (hubCertRef ? hubCertRef.ensure() : null),
     // A new devices.port applies at the next start; apps are told it now, only when the hub runs on the rule's port
@@ -381,6 +388,18 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
         if (record.testCopy && (record.outcome === 'failed' || record.outcome === 'open_without_mcp') && !record.signedOut) void signIn.studioMcp.check(record.machine, { maxAgeMs: 0 });
       },
       mcpCause: (machine) => signIn.studioMcp.causeOf(machine),
+      // Where open_place goes by itself (launch/freeMachine.js): who uses a machine, and how much room it has.
+      machineNow: (machine) => {
+        const load = deviceLoad.loadOf(machine);
+        const updating = router.hooks.hostUpdating?.(machine);
+        return {
+          connected: router.backends.get(machine)?.state === 'connected',
+          away: updating ? 'its app is about to update' : router.hooks.linkStale?.(machine) ? 'its Studio link restarts' : router.hooks.hostUnanswered?.(machine) ? 'not answering' : null,
+          signedOut: Boolean(signIn.watch.problem(machine)), person: deviceLoad.personAt(machine), overloaded: Boolean(load?.overloaded),
+          busyCard: load?.gpuPercent != null && load.gpuPercent >= Number(rules.get('health.inUse.gpuPercent', { machine })),
+          freeBytes: deviceLoad.freeMemoryOf(machine), taken: copiesFeature?.copies.openCount(machine) ?? 0,
+        };
+      },
       // STUDIO_LAUNCH_RECORD_LIMIT: the launch of a window still open is never dropped.
       stillOpen: (fullId) => S.stillOpen(fullId),
       ...fd.launch,
@@ -476,6 +495,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       injectHarness: (/** @type {string} */ projectId, /** @type {string} */ target, /** @type {string|null} */ from = null) => scripted.injectHarness(projectId, target, from),
       // open_test_copy and sync_test_copy ref: the project's code at a commit, frozen and served as a run's is.
       codeAt: (/** @type {string} */ projectId, /** @type {{ref: string, linkedRefs: Record<string, string>}} */ at) => scripted.codeAt(projectId, at),
+      // The checkout of a project on a paired PC, as its app reads it there.
+      gitThere: (/** @type {{host?: string|null, projectPath?: string}} */ project) => scripted.gitThere(project),
       unresponsive: () => S.stuckStudios(),
       ...fd.testCopies,
     },
@@ -559,6 +580,13 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       mcpCause: (m) => signIn.studioMcp.causeOf(m),
       // A run's frozen code, served to its copies by its own Rojo server.
       exports: rojo.exports,
+      // Code on a paired PC, frozen by its app.
+      devices,
+      // What of a PC's disk a run for an agent on another one may have.
+      otherPcs: {
+        closedPlaces: (/** @type {string} */ from) => callerFiles.closedPlaces(from), mayRead: (/** @type {string} */ from, /** @type {string|null} */ on, /** @type {string} */ at) => callerFiles.mayRead(from, on, at),
+        told: (/** @type {string} */ machine) => callerFiles.told(machine),
+      },
       // staged_dir's models: read as insert_instance reads a file, and brought into a run's copies as it does.
       models: transfer,
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
@@ -698,6 +726,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     changed: () => scripted.machinesChanged(),
   });
 
+  /** Whether the gateway opened this window: a test copy, or open_place's. @param {string} id */
+  const gatewayOpened = (id) => Boolean(testCopies.copies.testCopyOf(id)) || L.launcher.openedAs(id)?.launched === true;
+
   // Agents a person gave more powers (agentAccess.js), and the tools those open: looking into a machine and fixing it.
   const access = createAgentAccess({ secrets, activity, machines: () => [...router.backends.keys()], dataDir, ...(deps.now ? { now: deps.now } : {}) });
   const agentTools = createAgentTools({
@@ -707,7 +738,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       windows: async (machine) => (await Promise.all(S.snapshot().filter((s) => s.machine === machine).map(async (s) => {
         const id = s.target_studio_id;
         const p = await S.processOf(id).catch(() => null);
-        return p && 'pid' in p ? [{ id, pid: p.pid, byGateway: Boolean(testCopies.copies.testCopyOf(id)) || L.launcher.openedAs(id)?.launched === true }] : [];
+        return p && 'pid' in p ? [{ id, pid: p.pid, byGateway: gatewayOpened(id) }] : [];
       }))).flat(),
       runningOn: (machine) => testsOnRef?.(machine) ?? [],
       inUse: (machine) => { const load = deviceLoad.loadOf(machine); return load ? load.inUse : 'the gateway can\'t tell whether someone uses it'; },
@@ -716,16 +747,27 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     },
   });
 
+  // An agent on a paired device needs the switches its dashboard needs.
+  const switches = createDeviceSwitches({ rules, activity, router, access, change: (id) => store.change(id), gatewayOpened });
   // Settings, one service for the dashboard's /api/settings and the settings_* tools (applyRules is set below, before any call).
   const settings = createSettings({ rules, store, activity, machines: () => [...router.backends.keys()], onRulesChanged: () => { void applyRules(); }, registry: () => machineRegistryRef, access, machineOf: (m) => router.backends.get(m)?.machine ?? null,
     osOf: (m) => { const b = router.backends.get(m); return b ? osOf(b.machine, rules, b.remote) : null; } });
   /** The machines registry, built below (machine_rename reads it once it exists). @type {*} */
   let machineRegistryRef = null;
-  const settingsTools = createSettingsTools({ settings: () => settings, machines: () => [...router.backends.keys()], exampleMachine: () => String(router.hubName?.() ?? router.hub?.() ?? 'machine'), renamer: () => /** @type {*} */ (machineRegistryRef) });
-  const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, deviceTools, scripted, blender, deviceLoad, status, deviceHealth, settingsTools, agentTools];
+  const settingsTools = createSettingsTools({ settings: () => settings, machines: () => [...router.backends.keys()], exampleMachine: () => String(router.hubName?.() ?? router.hub?.() ?? 'machine'), renamer: () => /** @type {*} */ (machineRegistryRef), lacksSwitch: switches.lacksFor });
+  // Whose disk a path in an agent's call is on, and the files of agents on paired PCs (docs/EVERY-PC.md).
+  const callerFiles = createCallerFiles({
+    rules, activity, router, devices, dataDir, projects: () => projects.list(), uploads: { extensionsOf: U.service.extensionsOf, maxFiles: UPLOADS_BATCH_MAX_ITEMS },
+    inUse: (folder) => testCopies.copies.readsFrom(folder) || blender.readsFrom(folder) || scripted.readsFrom(folder),
+  });
+  callerFilesRef = callerFiles;
+  // callerFiles after the features: its first look for copies nothing needs comes once they know what they still do.
+  const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, deviceTools, scripted, blender, deviceLoad, status, deviceHealth, settingsTools, agentTools, callerFiles];
   router.use({
-    tools: features.flatMap((f) => /** @type {*} */ (f.tools)),
+    tools: features.flatMap((f) => /** @type {*} */ (f).tools ?? []),
     hooks: {
+      deviceMay: switches.check,
+      files: callerFiles.forCall,
       guardCall: S.guardCall, timeoutAnswer: S.timeoutAnswer, markedText: S.markedText, targetGone: S.targetGone, transitionBarrier: S.transitionBarrier,
       // STUDIO_USER_RESTART_CLEARS_ON_LIST: a user restart is done once the list shows its window again.
       noteListed: (machine, list) => { S.noteListed(machine, list); L.userActions.listed(machine, list); },
@@ -842,7 +884,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     rules, store, activity, router, server, secrets, leases, auth, adding,
     /** The device link (machines/deviceLink.js): machines paired by code, through their app. */
     devices,
-    features: { studios, playtests, signIn, launch: L, rojo, testCopies, uploads: U, transfer, images, devices: deviceTools, scripted, status, keys, deviceHealth, deviceLoad, blender, staleLinks, problems },
+    features: { studios, playtests, signIn, launch: L, rojo, testCopies, uploads: U, transfer, images, files: callerFiles, devices: deviceTools, scripted, status, keys, deviceHealth, deviceLoad, blender, staleLinks, problems },
     /** The per-install admin token, for the app shell and its dashboard window only. */
     adminToken: () => adminToken,
     /** @type {Map<string, Backend>} */

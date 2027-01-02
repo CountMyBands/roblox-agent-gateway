@@ -34,6 +34,8 @@ import { createMacHost } from './hosts/mac.js';
  * @property {number|null} [session]  Windows session id
  * @property {string|null} [title]    main window title (Windows)
  * @property {string} [commandLine]
+ * @property {number} [mem]           bytes of memory it holds, page file included (Windows)
+ * @property {number} [memFree]       bytes the whole machine can still give out (Windows)
  * @property {number|null} placeId    the published place its command line names
  * @property {number|null} [universeId]
  * @property {string|null} file       the place file its command line names

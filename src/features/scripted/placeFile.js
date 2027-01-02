@@ -9,12 +9,14 @@
 // run's code as those of a published place do. Nothing reads what is in the file: Studio opens it.
 //
 // placeFileFor is the one place that says which file it is and that it is there. A path an agent gives means its own PC
-// (docs/EVERY-PC.md): one from another PC than the hub is refused until its app is asked for it here.
+// (docs/EVERY-PC.md): for one on another PC than the hub, `asked` is the copy of its file that its call brought here
+// (core/callerFiles.js), which has the name the agent gave. The copy stays until the run has frozen it. What a project on
+// another PC names is read and frozen there, by its app (devices/codeHost.js).
 import fs from 'node:fs';
 import path from 'node:path';
 import {
   PLAYTESTS_SCRIPTED_PLACE_FILE_GONE_TEXT, PLAYTESTS_SCRIPTED_PLACE_FILE_INVALID_TEXT, PLAYTESTS_SCRIPTED_PLACE_FILE_KIND_TEXT,
-  PLAYTESTS_SCRIPTED_PLACE_FILE_OTHER_PC_TEXT, PLAYTESTS_SCRIPTED_PLACE_FILE_SUFFIX,
+  PLAYTESTS_SCRIPTED_PLACE_FILE_SUFFIX,
 } from '../../constants/playtests.js';
 import { TEST_COPIES_PLACE_FILE_MATCHES_PROJECT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT_TEXT } from '../../constants/testCopies.js';
 import { parseJsonc } from '../../core/jsonc.js';
@@ -42,16 +44,15 @@ export function placeFileNamed(project, files) {
 
 /**
  * The place file a run of this project is made from, null when it is the published place.
- * @param {{project: {id?: string, name: string, projectPath: string, host?: string|null}, asked?: *, device?: string|null,
+ * @param {{project: {id?: string, name: string, projectPath: string, host?: string|null}, asked?: *,
  *   files: import('./harness.js').Files, others?: {id?: string, name: string}[]}} o
- *   asked: run_playtest's place_file; device: the paired PC its agent is on, null on the hub; others: every known project
+ *   asked: run_playtest's place_file; others: every known project
  * @returns {{file: string}|{error: string}|null}
  */
-export function placeFileFor({ project, asked = null, device = null, files, others = [] }) {
+export function placeFileFor({ project, asked = null, files, others = [] }) {
   let file = asked == null ? '' : String(asked).trim();
   if (asked != null) {
-    if (device) return { error: fill(PLAYTESTS_SCRIPTED_PLACE_FILE_OTHER_PC_TEXT, { machine: device, file }) };
-    if (!path.isAbsolute(file)) return { error: 'place_file is the full path of a .rbxl or .rbxlx file on the hub.' };
+    if (!path.isAbsolute(file)) return { error: 'place_file is the full path of a .rbxl or .rbxlx file.' };
     file = path.resolve(file);
   } else {
     const named = placeFileNamed(project, files);

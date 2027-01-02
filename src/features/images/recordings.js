@@ -19,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { errorText } from '../../machines/backend.js';
 import { isInside } from '../transfer/insert.js';
+import { made } from '../../core/callAtWork.js';
 import { DATA_RECORDINGS_SWEEP_MS } from '../../constants/data.js';
 import { sleep as realSleep } from '../../core/sleep.js';
 import {
@@ -193,7 +194,7 @@ export function createRecordings({ rules, activity, dataDir, hostFor, now = Date
         const bytes = await reach.host.readCapture(segments);
         fs.mkdirSync(folder, { recursive: true });
         const out = path.join(folder, /** @type {string} */ (segments.at(-1)));
-        fs.writeFileSync(out, bytes);
+        fs.writeFileSync(made(out), bytes);
         local[kind] = out;
       } catch (e) {
         const gone = /ENOENT|No such file/i.test(errorText(e));

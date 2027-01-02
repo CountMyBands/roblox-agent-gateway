@@ -1,15 +1,15 @@
 // @ts-check
 // A saved place or model file (.rbxl, .rbxm), looked into and taken apart without Studio. The file is streamed and only
 // read; nothing of it is run. Each job has its own thread (worker.js), one job after another: a big place takes up to
-// 250 MB while it is read.
+// 250 MB while it is read. A file may be given as the number of one that is open already: it is read from there and left open.
 import fs from 'node:fs';
 import { Worker } from 'node:worker_threads';
 
 /** @typedef {import('./pieces.js').Query} Query */
 /** @typedef {{savedAt: string, bytes: number}} Saved when the file was last written, and its size */
 
-/** @param {string} file @returns {Saved} */
-const savedOf = (file) => { const s = fs.statSync(file); return { savedAt: s.mtime.toISOString(), bytes: s.size }; };
+/** @param {string|number} file @returns {Saved} */
+const savedOf = (file) => { const s = typeof file === 'number' ? fs.fstatSync(file) : fs.statSync(file); return { savedAt: s.mtime.toISOString(), bytes: s.size }; };
 
 /** Settles when the thread is gone, and its memory with it. @param {object} workerData @returns {Promise<*>} */
 function onThread(workerData) {
@@ -34,7 +34,7 @@ function inLine(job) {
   return mine;
 }
 
-/** Runs a job and says how old the file is; a file written meanwhile is an error, never half an answer. @param {string} file @param {object} job */
+/** Runs a job and says how old the file is; a file written meanwhile is an error, never half an answer. @param {string|number} file @param {object} job */
 async function readPlace(file, job) {
   const saved = savedOf(file);
   let answer; let failure = null;
@@ -45,10 +45,10 @@ async function readPlace(file, job) {
   return { ...answer, saved };
 }
 
-/** @param {string} file @param {Query} query @returns {Promise<{found: import('./pieces.js').Found[], total: number, saved: Saved}>} */
+/** @param {string|number} file @param {Query} query @returns {Promise<{found: import('./pieces.js').Found[], total: number, saved: Saved}>} */
 export const searchPlace = (file, query) => inLine(() => readPlace(file, { job: 'search', query }));
 
-/** @param {string} file @param {string[]} paths @returns {Promise<import('./pieces.js').Piece & {saved: Saved}>} */
+/** @param {string|number} file @param {string[]} paths @returns {Promise<import('./pieces.js').Piece & {saved: Saved}>} */
 export const takeFromPlace = async (file, paths) => {
   const piece = await inLine(() => readPlace(file, { job: 'take', paths }));
   return { ...piece, bytes: Buffer.from(piece.bytes.buffer, piece.bytes.byteOffset, piece.bytes.byteLength) };

@@ -3,6 +3,7 @@
 // off, start_stop_play's warm-up hold, READY polling and the async-start
 // answer, datamodel hints, the close-your-copy note, the enforced queue, and
 // get_console_output's filters. Nothing touches a real machine.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';

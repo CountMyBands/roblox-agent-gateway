@@ -1,6 +1,7 @@
 // check-hidden-rules.mjs also fails on a documented constant that nothing
 // outside src/constants/ reads (an unread constant is a rule that silently
 // does nothing), unless its comment says `Doc-only: <reason>`.
+import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRegistry } from '../src/rules/catalog/index.js';

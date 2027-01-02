@@ -8,7 +8,7 @@
 // failed write shows its error under the row. "Recent changes" at the foot of
 // the System pages (#/settings/changes) lists each change with Undo. A rule not placed below
 // still shows, under "Other", so a new rule is never hidden.
-import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon, agoText, routeName, routeEntry, MODES, blenderFailed, blenderOffer, blenderPost } from '../ui.js';
+import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon, agoText, routeName, routeEntry, modeChoices, MODES, blenderFailed, blenderOffer, blenderPost } from '../ui.js';
 import { get, getShared, post, del, isHub, can, deviceMayChange } from '../api.js';
 import { agentAccessPage, loadAgents, waiting } from './agentAccess.js';
 
@@ -62,6 +62,7 @@ export const PAGES = {
       // (their own settings were retired 2026-12-04, the user: "remove settings that are already other settings").
       // Which machine fills first (the user 2026-12-07: "like i can pick where playtests go?"): orderRows.
       { title: 'Playtests', rows: ['playtests.order', 'playtests.placesAgentsCantPlaytest', 'playtests.takeOutFailingMachines', 'testCopies.saveSyncHolder', 'testCopies.hubSaveTimeoutSeconds', 'testCopies.idleCloseMinutes'] },
+      { title: 'Files', rows: ['devices.files.closedNames'] },
       { title: 'Blender', rows: ['blender.slots', 'blender.cpuPercent', 'health.inUse.minutes', 'health.inUse.gpuPercent'] },
       { title: 'Overload', note: 'Picked last, never stopped', rows: ['health.overload.cpuPercent', 'health.overload.memoryPercent', 'health.overload.seconds'] },
       { title: 'Tools', rows: ['@tools'] },
@@ -143,13 +144,16 @@ export function approvalLists(R) {
  * A machine's page. '@reach' is the read-only "how it is reached" row, '@blender' the Blender it has with its Install button. Routes: how its app reaches the hub, in the
  * order it tries them (devices.routes, routeRows), only on a machine paired by code.
  */
-const PERMISSION_ROWS = ['devices.canApprove', 'devices.canReviewDeclined', 'devices.canControlStudios', 'devices.canRunBlender', 'devices.canPublish', 'devices.canManageRojo', 'devices.canManageKeys', 'devices.canChangeOtherModes', 'devices.canChangeSettings', 'devices.canManageMachines']; // DEVICES_PERMISSIONS: only the hub flips them
+const PERMISSION_ROWS = ['devices.canApprove', 'devices.canReviewDeclined', 'devices.canControlStudios', 'devices.canRunBlender', 'devices.canWriteOtherFiles', 'devices.canPublish', 'devices.canManageRojo', 'devices.canManageKeys', 'devices.canChangeOtherModes', 'devices.canChangeSettings', 'devices.canManageMachines']; // DEVICES_PERMISSIONS: only the hub flips them
+/** What agents on one machine may read on another (DEVICES_FILE_SETTINGS): only the hub changes them too. */
+const FILE_ROWS = ['devices.files.noReading', 'devices.files.readAnyway', 'devices.files.closedFolders', 'devices.files.closedNames'];
 export const MACHINE_SECTIONS = [
   { title: 'Connection', rows: ['machines.label', 'machines.id', 'machines.formFactor', '@reach', 'machines.enabled', 'app.launchAtLogin'] },
   { title: 'Routes', note: 'Tried in this order', rows: ['devices.routes'] },
-  { title: 'Mode', rows: ['machines.mode', 'testCopies.maxPerMachine', 'studio.launch.placesAgentsCantOpen', 'machines.agentsMayFix'] },
+  { title: 'Mode', rows: ['machines.mode', 'studio.launch.agentsMayOpen', 'testCopies.maxPerMachine', 'studio.launch.placesAgentsCantOpen', 'machines.agentsMayFix'] },
   { title: 'Blender', rows: ['@blender', 'blender.allowed', 'blender.slots', 'blender.cpuPercent', 'health.inUse.minutes', 'health.inUse.gpuPercent'] },
   { title: 'Permissions', rows: PERMISSION_ROWS },
+  { title: 'Files', rows: FILE_ROWS },
   { title: 'Playtests', rows: ['playtests.takeOutFailingMachines', 'testCopies.idleCloseMinutes', 'capture.focusGuard'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync', 'rojo.picker.folders'] },
   { title: 'Tools', rows: ['@tools'] },
@@ -184,15 +188,21 @@ const LINE = {
   'devices.canReviewDeclined': 'Reopen what the screening declined.',
   'devices.canControlStudios': 'Save, restart and close them on every machine. Its own always.',
   'devices.canRunBlender': 'Its agents’ jobs. Off: only on itself.',
+  'devices.canWriteOtherFiles': 'Its agents. Files on itself need no switch.',
+  'devices.files.noReading': 'Its agents read files on every machine but these.',
+  'devices.files.readAnyway': 'Inside places that are closed because programs keep sign-ins there.',
+  'devices.files.closedFolders': 'Besides those places. Its own agents still read them.',
+  'devices.files.closedNames': 'Besides the usual ones for keys and sign-ins. * is anything.',
   'devices.canPublish': 'Updates the live game with the hub’s key.',
   'devices.canManageRojo': 'Add, start, stop, sync and remove them.',
   'devices.canManageKeys': 'Add, replace and remove. Values are never shown.',
   'devices.canChangeOtherModes': 'Off: it changes only its own.',
   'devices.canChangeSettings': 'On every machine and the hub, except these permissions.',
   'devices.canManageMachines': 'Pair, rename, update and remove them.',
+  'studio.launch.agentsMayOpen': 'They pick a PC nobody is using. Off: only when you ask for this one.',
   'studio.launch.placesAgentsCantOpen': "Agents' open_place refuses these here. Your clicks and test copies still open.",
   'playtests.placesAgentsCantPlaytest': 'No test copies of these on any machine, not even to look.',
-  'machines.mode': "Developer: agents open Studios here. Playtest: test copies only. Both: either. Off: neither.", // a machine's page shows its chosen Mode's line instead (modeLine)
+  'machines.mode': 'Developer: no playtests. Playtest: playtests go here. Off: agents open nothing.', // a machine's page shows its chosen Mode's line instead (modeLine)
   'testCopies.maxPerMachine': "Every agent's and run_playtest's copy here. A server and 2 players count as 3.",
   'testCopies.saveSyncHolder': 'Before a copy, save the Studio syncing the game, on any machine.',
   'testCopies.hubSaveTimeoutSeconds': 'How long one save before a copy may take. Past it, the copy goes on.',
@@ -269,11 +279,14 @@ const LIST_EMPTY = {
   'transfer.insert.allowedFolders': 'None yet: insert_instance reads nothing.',
   'capture.saveImage.allowedFolders': 'None: any folder.',
   'rojo.picker.folders': 'None: the usual ones, ~/Documents/GitHub first.',
+  'devices.files.readAnyway': 'None.',
+  'devices.files.closedFolders': 'None.',
+  'devices.files.closedNames': 'None.',
   'studio.launch.placesAgentsCantOpen': 'None.',
   'playtests.placesAgentsCantPlaytest': 'None.',
 };
 /** The greyed example in a list row's new-item box. */
-const LIST_HINT = { 'transfer.insert.allowedFolders': '~/Documents/MyModels', 'capture.saveImage.allowedFolders': '~/Pictures/Screenshots', 'rojo.picker.folders': '~/Code', 'studio.launch.placesAgentsCantOpen': 'Place id or its roblox.com/games link', 'playtests.placesAgentsCantPlaytest': 'Place id or its roblox.com/games link' };
+const LIST_HINT = { 'devices.files.readAnyway': '~/.tools/shared', 'devices.files.closedFolders': '~/Documents/Private', 'devices.files.closedNames': '*.secret', 'transfer.insert.allowedFolders': '~/Documents/MyModels', 'capture.saveImage.allowedFolders': '~/Pictures/Screenshots', 'rojo.picker.folders': '~/Code', 'studio.launch.placesAgentsCantOpen': 'Place id or its roblox.com/games link', 'playtests.placesAgentsCantPlaytest': 'Place id or its roblox.com/games link' };
 
 /**
  * A typed place id as the list keeps it: the digits alone, also from a pasted roblox.com/games/<id> link.
@@ -397,7 +410,7 @@ export const RECENT_CHANGES = 12;
 
 /** Choice labels as shown. */
 /** A machine's Mode rows and what each needs of the chosen Mode (ui.js MODES) to be in use there. */
-const MODE_ROW_NEEDS = /** @type {Record<string, 'studios'|'playtests'>} */ ({ 'testCopies.maxPerMachine': 'playtests', 'studio.launch.placesAgentsCantOpen': 'studios' });
+const MODE_ROW_NEEDS = /** @type {Record<string, 'studios'|'playtests'>} */ ({ 'testCopies.maxPerMachine': 'playtests', 'studio.launch.agentsMayOpen': 'studios', 'studio.launch.placesAgentsCantOpen': 'studios' });
 const CHOICE_LABEL = { off: 'Off', developer: 'Developer', playtest: 'Playtest', both: 'Both', auto: 'Auto', windows: 'Windows', mac: 'Mac', laptop: 'Laptop', desktop: 'Desktop', yes: 'Yes', dashboard: 'When I pick', no: 'No', none: 'None', claude: 'Claude Code', codex: 'Codex', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'X-high', max: 'Max' };
 
 /** Tool groups by purpose, in order; the first that matches a name wins. Unmatched tools go to "Other". */
@@ -860,7 +873,7 @@ export async function mount(ctx) {
    * settings the hub names (GET /settings you.mayChange, DEVICES_OWN_MACHINE_SETTINGS), and other devices' that it permits (you.mayChangeOthers).
    * @param {string} id @param {string} scope @param {*} [m]
    */
-  const mayEdit = (id, scope, m) => hub || (mayAll && !PERMISSION_ROWS.includes(id)) || (scope === 'machine' && deviceMayChange(cache.settings?.you, id, m?.id));
+  const mayEdit = (id, scope, m) => hub || (mayAll && !PERMISSION_ROWS.includes(id) && !FILE_ROWS.includes(id)) || (scope === 'machine' && deviceMayChange(cache.settings?.you, id, m?.id));
   /** @param {boolean} on @param {(v: boolean) => void} set @param {string} label @param {string} fk @param {boolean} [off] */
   const sw = (on, set, label, fk, off = ro) => h('button', { type: 'button', class: `switch${on ? ' on' : ''}`, role: 'switch', 'aria-checked': on ? 'true' : 'false', 'aria-label': label, 'data-fk': fk, disabled: off, onclick: () => set(!on) });
 
@@ -882,8 +895,16 @@ export async function mount(ctx) {
       }
       case 'choice':
         return h('div', { class: 'seg', role: 'radiogroup', 'aria-label': rule.title },
-          (t.options ?? []).map((opt) => h('button', { type: 'button', role: 'radio', 'aria-checked': opt === v ? 'true' : 'false', class: opt === v ? 'on' : null, disabled: ro, 'data-fk': `${o.fk}:${opt}`, onclick: () => { if (opt !== v) set(opt); } }, CHOICE_LABEL[opt] ?? opt)));
+          (t.options ?? []).filter((opt) => rule.id !== 'machines.mode' || modeChoices(v).some((c) => c.value === opt)).map((opt) => h('button', { type: 'button', role: 'radio', 'aria-checked': opt === v ? 'true' : 'false', class: opt === v ? 'on' : null, disabled: ro, 'data-fk': `${o.fk}:${opt}`, onclick: () => { if (opt !== v) set(opt); } }, CHOICE_LABEL[opt] ?? opt)));
       case 'text': case 'machines': {
+        // Machines to pick from, by name: the picked ones are dark.
+        if (rule.id === 'devices.files.noReading') {
+          const picked = new Set(v ?? []);
+          return h('div', { class: 'seg set-machines', role: 'group', 'aria-label': rule.title }, machines().filter((x) => x.id !== o.machine).map((x) => h('button', {
+            type: 'button', class: picked.has(x.id) ? 'on' : null, 'aria-pressed': picked.has(x.id) ? 'true' : 'false', disabled: ro, 'data-fk': `${o.fk}:${x.id}`,
+            onclick: () => set(picked.has(x.id) ? [...picked].filter((id) => id !== x.id) : [...picked, x.id]),
+          }, x.name)));
+        }
         const engine = MODEL_OF_ENGINE[rule.id] ? rules().get(MODEL_OF_ENGINE[rule.id])?.global?.value : undefined;
         const hint = engine === undefined ? null : modelHint(engine, t.suggest?.defaults);
         // Suggested values (e.g. models for the chosen engine, SCREENING_MODEL_SUGGESTIONS):
@@ -1004,7 +1025,7 @@ export async function mount(ctx) {
         errLine(fk)),
       h('div', { class: 'set-ctl' },
         canReset ? resetBtn(reset, `${fk}:reset`, !editable) : null,
-        control(rule, eff, set, { fk, editable, inherited: sharesGlobal && !owns, placeholder: idPlaceholder ?? m?.id, fallback: rule.id === 'machines.label' ? m?.configLabel : undefined, onInput })));
+        control(rule, eff, set, { fk, editable, inherited: sharesGlobal && !owns, placeholder: idPlaceholder ?? m?.id, machine: m?.id, fallback: rule.id === 'machines.label' ? m?.configLabel : undefined, onInput })));
   }
 
   /**
@@ -1208,6 +1229,7 @@ export async function mount(ctx) {
 
   /** A list rule (folders): a head row with Add…, then one row per item with a remove button. */
   function listRows(rule, eff, set, reset, fk, m = null) {
+    const ro = !mayEdit(rule.id, m ? 'machine' : 'global', m);
     const items = eff.value ?? [];
     const isFolders = rule.type.item === 'folder';
     const addKey = `${fk}:add`;

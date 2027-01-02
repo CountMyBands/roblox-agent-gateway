@@ -8,6 +8,9 @@ import { defineRule, t } from '../define.js';
 const group = 'devices';
 const views = ['Devices', 'list_devices'];
 const DELEGATE = { date: '2026-12-26', ref: 'the user: "make a change so the hub can delegate all permissions to different devices, stop hiding permissions in code to hub only"' };
+const FILE_TOOLS = [...views, 'insert_instance', 'search_place_file', 'upload_images', 'open_test_copy', 'run_playtest', 'run_blender'];
+const READING = { date: '2027-01-01', ref: 'the user: reading files between PCs needs no permission and can be turned off on the hub, per pair; files with sign-ins stay out of reach (docs/EVERY-PC.md)' };
+const OWN_FILES = { date: '2027-01-01', ref: 'the user: every PC is a full gateway for its own agents, and only the hub controls what each PC may do (docs/EVERY-PC.md)' };
 
 export default [
   // Was the constant DEVICES_PORT until the user made the hub's ports settings (the user, 2026-12-08). Read by
@@ -55,7 +58,7 @@ export default [
   defineRule({
     id: 'devices.canChangeOtherModes', title: "Can change other devices' Mode", group,
     type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
-    why: "On: this machine's dashboard can change the Mode of every other paired device, never the hub's. Off: only its own Mode, which every device can always change. Only the hub can change this.",
+    why: "On: this machine's dashboard and agents can change the Mode of every other paired device, never the hub's. Off: only its own Mode, which every device can always change. Only the hub can change this.",
     learnedFrom: { date: '2026-12-24', ref: 'the user: "all devices should be allowed to change their own device mode, and then also make it a permission switch for the gateway to give out", then "the permission should be can change other devices mode"' },
     applies: 'immediately',
     agentText: "'{device}' may not change another device's Mode: turn on \"Can change other devices' Mode\" for it on the hub.",
@@ -73,7 +76,7 @@ export default [
   defineRule({
     id: 'devices.canControlStudios', title: 'Can control Studio windows', group,
     type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
-    why: "On: this machine's dashboard can save, restart and close Studio windows on every machine, the hub included. Off: only the windows on its own machine, which it can always control. Only the hub can change this.",
+    why: "On: this machine's dashboard and agents can save, restart and close Studio windows on every machine, the hub included. Off: only the windows on its own machine, which they can always control; its agents also the ones the gateway opened, such as their test copies. Only the hub can change this.",
     learnedFrom: DELEGATE, applies: 'immediately',
     agentText: "'{device}' may not control Studio windows on another machine: turn on \"Can control Studio windows\" for it on the hub.",
     appliesTo: [...views], v2: 'lib/request-guard.js:27-42 (HUB_ONLY: no device could)',
@@ -89,7 +92,7 @@ export default [
   defineRule({
     id: 'devices.canManageRojo', title: 'Can manage Rojo projects', group,
     type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
-    why: "On: this machine can add, start, stop, open and remove Rojo projects, move their syncs, browse and clone into project folders and install the plugin, on every machine, from the dashboard or its Studio plugin. Off: only the hub can. Only the hub can change this.",
+    why: "On: this machine can add, start, stop, open and remove Rojo projects, move their syncs, browse and clone into project folders and install the plugin, on every machine, from the dashboard, its Studio plugin or its agents. Off: only the hub can. Test copies still get their project's code. Only the hub can change this.",
     learnedFrom: DELEGATE, applies: 'immediately',
     agentText: "'{device}' may not manage Rojo projects: turn on \"Can manage Rojo projects\" for it on the hub.",
     appliesTo: [...views, 'Projects', 'rojo_connect'], v2: 'lib/request-guard.js:27-42 (HUB_ONLY: no device could)',
@@ -97,10 +100,45 @@ export default [
   defineRule({
     id: 'devices.canManageKeys', title: 'Can manage keys', group,
     type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
-    why: "On: this machine's dashboard can see, add, replace, assign, hold and remove the hub's Roblox keys and cookie; their values are still never shown. Off: only the hub can. Only the hub can change this.",
+    why: "On: this machine's dashboard can see, add, replace, assign, hold and remove the hub's Roblox keys and cookie, and its agents can add a key; their values are still never shown. Off: only the hub can. Only the hub can change this.",
     learnedFrom: DELEGATE, applies: 'immediately',
     agentText: "'{device}' may not manage keys: turn on \"Can manage keys\" for it on the hub.",
     appliesTo: [...views, 'Keys'], v2: 'lib/request-guard.js:27-42 (HUB_ONLY: no device could)',
+  }),
+  // Read by src/core/callerFiles.js, for agents on that machine (noReading) and for its files. Only the hub changes them (DEVICES_FILE_SETTINGS).
+  defineRule({
+    id: 'devices.files.noReading', title: "Can't read files on", group,
+    type: t.machines(), default: [], scopes: ['machine'], safetyRail: true, level: 'essential',
+    why: "Agents on this machine can use files on every other machine, by putting that machine's name before the path, except on the machines named here. Each use is in the Activity, and files with sign-ins stay closed. Turning one off also stops a file that is on its way. Only the hub can change this.",
+    learnedFrom: READING, applies: 'immediately',
+    agentText: "Agents on '{device}' may not read files on '{machine}' ({path}): the user turned that off on the hub, in Settings > '{device}' > \"Can't read files on\". Files on '{device}' are always open: give their path as it is there.",
+    appliesTo: FILE_TOOLS, v2: 'none: new in v3',
+  }),
+  defineRule({
+    id: 'devices.files.readAnyway', title: 'Folders other PCs may read anyway', group,
+    type: t.list('folder'), default: [], scopes: ['machine'], safetyRail: true, level: 'advanced',
+    why: 'Agents on other machines get nothing from the folders programs keep their own data in: AppData, ProgramData and Windows, or Library and the system folders on a Mac, and everything in a home folder whose name starts with a dot. The folders named here are open all the same. Files whose name or content is a sign-in stay closed in them too. Only the hub can change this.',
+    learnedFrom: READING, applies: 'immediately', appliesTo: FILE_TOOLS, v2: 'none: new in v3',
+  }),
+  defineRule({
+    id: 'devices.files.closedFolders', title: 'Folders other PCs may never read', group,
+    type: t.list('folder'), default: [], scopes: ['machine'], safetyRail: true, level: 'advanced',
+    why: 'Closed to agents on other machines, besides the folders programs keep their own data in. Agents on this machine still read them. Only the hub can change this.',
+    learnedFrom: READING, applies: 'immediately', appliesTo: FILE_TOOLS, v2: 'none: new in v3',
+  }),
+  defineRule({
+    id: 'devices.files.closedNames', title: 'File names other PCs may never read', group,
+    type: t.list('string'), default: [], scopes: ['global', 'machine'], safetyRail: true, level: 'advanced',
+    why: 'Files and folders of these names are closed to agents on other machines wherever they are, besides the usual ones for keys and sign-ins (.env, .ssh, .git, *.pem, credentials and the like). * stands for anything, as in *.secret. Only the hub can change this.',
+    learnedFrom: READING, applies: 'immediately', appliesTo: FILE_TOOLS, v2: 'none: new in v3',
+  }),
+  defineRule({
+    id: 'devices.canWriteOtherFiles', title: 'Can write files on other machines', group,
+    type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
+    why: "On: agents on this machine can save pictures on the hub's disk and add a Rojo project there, by putting the hub's name before the path. Each one is in the Activity, and the places of programs' own data stay closed. Off: they save on their own machine only, which needs no switch. Only the hub can change this.",
+    learnedFrom: OWN_FILES, applies: 'immediately',
+    agentText: "'{device}' may not write files on '{machine}' ({path}): the user turns on \"Can write files on other machines\" for it on the hub. Files on '{device}' need no switch: give their path as it is there.",
+    appliesTo: [...views, 'save_image', 'rojo_project'], v2: 'none: new in v3',
   }),
   // Read by src/features/blender for an agent whose calls come through that machine's app.
   defineRule({
@@ -114,7 +152,7 @@ export default [
   defineRule({
     id: 'devices.canChangeSettings', title: 'Can change all settings', group,
     type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
-    why: "On: this machine's dashboard can change every setting for every machine, the hub included, except these permissions. Off: only its own Mode, test copies and notifications, which it can always change. Only the hub can change this.",
+    why: "On: this machine's dashboard can change every setting for every machine, the hub included, except these permissions, and its agents every setting agents may change. Off: only its own Mode, test copies and notifications, which it can always change. Only the hub can change this.",
     learnedFrom: DELEGATE, applies: 'immediately',
     agentText: "'{device}' may not change this setting: turn on \"Can change all settings\" for it on the hub.",
     appliesTo: [...views, 'Settings'], v2: 'lib/request-guard.js:27-42 (HUB_ONLY: no device could)',
@@ -122,7 +160,7 @@ export default [
   defineRule({
     id: 'devices.canManageMachines', title: 'Can manage machines', group,
     type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
-    why: "On: this machine's dashboard can pair, unpair, rename and remove machines, update their apps, turn on Studio's MCP server and re-check sign-ins. It can never pair a machine that has a permission it lacks. Off: only the hub can. Only the hub can change this.",
+    why: "On: this machine's dashboard can pair, unpair, rename and remove machines, update their apps, turn on Studio's MCP server and re-check sign-ins, and its agents can rename a machine, turn on its MCP server and restart its link. It can never pair a machine that has a permission it lacks. Off: only the hub can. Only the hub can change this.",
     learnedFrom: DELEGATE, applies: 'immediately',
     agentText: "'{device}' may not manage machines: turn on \"Can manage machines\" for it on the hub.",
     appliesTo: [...views, 'Settings', 'Updates'], v2: 'lib/request-guard.js:27-42 (HUB_ONLY: no device could)',

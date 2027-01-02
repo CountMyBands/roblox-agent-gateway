@@ -340,6 +340,12 @@ test("sync_test_copy (the user 2026-12-11): syncs only a gateway test copy, of i
   await s.close(copy.opened.target_studio_id);
   assert.equal((await sync(copy.opened.target_studio_id)).ok, false, 'a closed copy is no copy');
   assert.equal(asked.length, 2);
+  // For an agent on another PC, both answers say that it is the hub's folder.
+  const files = { device: 'den_pc' };
+  const opened = await s.open({ project: 'harbor', place_id: PLACE }, { files });
+  const there = (await tool.handler({ target_studio_id: opened.opened.target_studio_id }, { files })).structuredContent;
+  assert.deepEqual([out.code_on, copy.code_on, there.code_on, opened.code_on], [undefined, undefined, 'win', 'win']);
+  assert.ok(there.code_folder && there.code_folder === opened.code_folder && !('code_folder' in copy), 'and which folder');
 });
 
 /** Two checkouts of one game and a project whose files are on another machine. @param {string[]} [gone] ids no longer there */
@@ -989,6 +995,20 @@ test('TEST_COPIES_TICKET_AFTER_ROOM_WAIT: an open_test_copy behind others answer
   const again = await s.open({ project: 'harbor', ticket: behind.ticket });
   assert.equal(again.ok, false);
   assert.match(again.error, /is not known/);
+});
+
+test('a place file of a ticket is needed while it waits for room (core/callerFiles.js keeps the copy of it)', async () => {
+  const s = await setup(CAP(1));
+  s.hosts.get('agent').addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.v3.rbxl' }, 60);
+  const dir = fs.mkdtempSync(path.join(s.dataDir, 'art-'));
+  const file = path.join(dir, 'harbor.rbxl');
+  fs.writeFileSync(file, 'x');
+  assert.equal(s.tc.copies.readsFrom(dir), false);
+  const t = await s.open({ place_file: file });
+  assert.equal(t.status, 'queued', JSON.stringify(t));
+  assert.deepEqual([s.tc.copies.readsFrom(dir), s.tc.copies.readsFrom(s.dataDir + 'x')], [true, false]);
+  await s.open({ ticket: t.ticket, release: true });
+  assert.equal(s.tc.copies.readsFrom(dir), false);
 });
 
 test('a ticket whose copy already has room is not released: it is collected and closed', async () => {

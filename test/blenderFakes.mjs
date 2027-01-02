@@ -61,7 +61,7 @@ export const exports = (p) => {
 const QUIET = { read: async () => ({ cpuPercent: 5, memoryPercent: 10, memoryCritical: false, memoryBytes: 32 * 1024 ** 3, gpuPercent: null, idleSeconds: null }) };
 
 /** A gateway with a paired laptop whose app has the given Blender (blender: null: an app from before Blender jobs); load: how busy the hub is. */
-export async function withLaptop({ hub = null, blender = fakeBlender({ do: exports }), values = [], fetch: get = undefined, load = QUIET } = /** @type {*} */ ({})) {
+export async function withLaptop({ hub = null, blender = fakeBlender({ do: exports }), values = [], fetch: get = undefined, load = QUIET, filesHost = null } = /** @type {*} */ ({})) {
   const dataDir = tmpDir();
   const hubHost = new FakePlaceHost({ machine: 'win', os: 'windows', remote: false, clock: new FakeClock() });
   const gw = await createGateway({
@@ -75,7 +75,7 @@ export async function withLaptop({ hub = null, blender = fakeBlender({ do: expor
     connect: (url, o) => { const ws = new WebSocket(url, o); sockets.push(ws); return ws; },
     secrets: new MemorySecretStore(), version: '3.0.0-test', hostname: 'laptop', platform: 'win32', placeHost: /** @type {*} */ (new FakePlaceHost({ machine: 'laptop', os: 'windows', remote: false, clock: new FakeClock() })),
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'laptop' } },
-    ...(blender ? { blenderHost: blender.host } : {}), loadMeter: QUIET, timing: { reconnectMinMs: 50, reconnectMaxMs: 200 },
+    ...(blender ? { blenderHost: blender.host } : {}), ...(filesHost ? { filesHost } : {}), loadMeter: QUIET, timing: { reconnectMinMs: 50, reconnectMaxMs: 200 },
   });
   const api = async (/** @type {string} */ method, /** @type {string} */ route, /** @type {*} */ body) => {
     const res = await fetch(`${base}/api${route}`, { method, headers: { 'content-type': 'application/json', [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() }, ...(body ? { body: JSON.stringify(body) } : {}) });
@@ -96,7 +96,8 @@ export async function withLaptop({ hub = null, blender = fakeBlender({ do: expor
     call: async (/** @type {string} */ name, /** @type {*} */ args, /** @type {string|null} */ via = null) => {
       const session = `s-${via ?? 'hub'}`;
       gw.router.clients.open(session, { name: 'test-agent', version: '1' }, ...(via ? [`device:${via}`] : []));
-      const r = await gw.router.call(name, { intent: 'test', ...args }, { session });
+      const over = via ? filesHost?.calling({ method: 'tools/call', params: { arguments: args } }) : null; // as its agent endpoint does (client.js)
+      const r = await gw.router.call(name, { intent: 'test', ...args }, { session }).finally(() => over?.());
       return { ...(r.structuredContent ?? {}), text: r.content?.[0]?.text ?? '', isError: r.isError === true };
     },
     close,

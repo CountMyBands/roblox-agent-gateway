@@ -4,9 +4,10 @@
 // the project uses, git's part of it included, copied at one moment. The hub then reads that copy, and the run goes on there
 // as with a project of its own. The hub's side is features/scripted/codeThere.js.
 //
-//   code.start {format, code, name, project, inRepo?, change?, sourceDir?, stagedDir?, ref?, linkedRefs?, place?, rules}
+//   code.start {format, code, name, project, inRepo?, change?, sourceDir?, stagedDir?, ref?, linkedRefs?, place?, from?, rules}
 //                                   {format}: begins; project: a .project.json here; inRepo {file, origin}: instead, that file in
-//                                   sourceDir's repo; place: true: with the place file the project names (placeFile.js), if any
+//                                   sourceDir's repo; place: true: with the place file the project names (placeFile.js), if any;
+//                                   from: the PC of the agent, when it runs on another one: then files with sign-ins stay here (closedPlaces.js)
 //   code.state {code, turn}         {doing, began, late?: {why, inMs}, done?: {size}, error?, fault?}: as soon as it changes, else
 //                                   after DEVICES_FILES_ANSWER_HOLD_MS; turn: whether the run's turn in line has come
 //   code.read {code, parts: [{file, offset, length}]}   {data}: those bytes one after another, gzip and base64. File 0 is
@@ -38,14 +39,14 @@ import { createRegistry } from '../rules/catalog/index.js';
 import { isPlaceFile } from '../machines/placeHost.js';
 import { RuleRefusal } from '../rules/decision.js';
 import { safeRelative } from './blenderHost.js';
-import { DEVICES_CODE_FORMAT, DEVICES_CODE_RULES, DEVICES_FILES_ANSWER_HOLD_MS, DEVICES_FILES_NETWORK_TEXT, DEVICES_FILES_OWN_DATA_TEXT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PIECES_ABANDONED_MS } from '../constants/devices.js';
+import { DEVICES_CODE_FORMAT, DEVICES_CODE_RULES, DEVICES_FILES_ANSWER_HOLD_MS, DEVICES_FILES_NETWORK_TEXT, DEVICES_FILES_OWN_DATA_TEXT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PIECES_ABANDONED_MS, DEVICES_SHARE_NO_LIST_TEXT } from '../constants/devices.js';
 import { PLAYTESTS_SCRIPTED_PLACE_FILE_KIND_TEXT } from '../constants/playtests.js';
 
 const pack = promisify(gzip);
 /** The names the hub gives: a run's or a copy's id. */
 const CODE_ID = /^[A-Za-z0-9_-]{1,128}$/; // not-a-rule: the shape of the ids the hub gives
 /** What code.start takes. */
-const ASKS = new Set(['format', 'code', 'name', 'project', 'inRepo', 'change', 'sourceDir', 'stagedDir', 'ref', 'linkedRefs', 'place', 'rules']);
+const ASKS = new Set(['format', 'code', 'name', 'project', 'inRepo', 'change', 'sourceDir', 'stagedDir', 'ref', 'linkedRefs', 'place', 'from', 'rules']);
 
 /**
  * @typedef {Omit<import('../features/scripted/sources.js').Manifest, 'repo'|'files'|'format'> & {files: [string, string, number][]}} About
@@ -67,14 +68,15 @@ const ASKS = new Set(['format', 'code', 'name', 'project', 'inRepo', 'change', '
  */
 
 /**
- * @param {{dataDir: string, files: Pick<import('./filesHost.js').FilesHost, 'touch'>, log?: (line: string) => void, git?: import('../features/scripted/gitSources.js').RunGit,
- *   holdMs?: number, chunkBytes?: number, now?: () => number}} o  files: what may be opened, and the first look at a folder
+ * @param {{dataDir: string, files: Pick<import('./filesHost.js').FilesHost, 'touch'>, share?: Pick<import('./shareHost.js').ShareHost, 'closed'>|null, log?: (line: string) => void, git?: import('../features/scripted/gitSources.js').RunGit,
+ *   holdMs?: number, chunkBytes?: number, now?: () => number}} o  files: what may be opened, and the first look at a folder; share: what is closed to agents on other PCs
  */
-export function createCodeHost({ dataDir, files, log = () => {}, git = runGit, holdMs = DEVICES_FILES_ANSWER_HOLD_MS, chunkBytes = DEVICES_LINK_CHUNK_BYTES, now = Date.now }) {
+export function createCodeHost({ dataDir, files, share = null, log = () => {}, git = runGit, holdMs = DEVICES_FILES_ANSWER_HOLD_MS, chunkBytes = DEVICES_LINK_CHUNK_BYTES, now = Date.now }) {
   const rules = createRegistry();
   const activity = new Activity(rules);
+  const closedPlaces = (/** @type {string} */ from) => { if (!share) throw new Error(DEVICES_SHARE_NO_LIST_TEXT); return share.closed({ from }); };
   const sources = createSources({
-    rules, activity, dataDir, git, closed: dataDir,
+    rules, activity, dataDir, git, closed: dataDir, closedPlaces,
     readModelFile: (file) => { try { return readInsertFile(file, { rules, activity, tool: 'run_playtest' }); } catch (e) { if (e instanceof RuleRefusal) return { error: e.message }; throw e; } },
   });
   /** @type {Map<string, Code>} */
@@ -138,13 +140,14 @@ export function createCodeHost({ dataDir, files, log = () => {}, git = runGit, h
     await files.touch(path.dirname(project));
     const place = p.place === true ? await placeOf(project) : null;
     if (place && 'error' in place) throw Object.assign(new Error(place.error), { fault: 'yours' });
+    if (place && p.from) closedPlaces(String(p.from)).check(await fs.promises.realpath(place.file));
     halt();
     tell(c, { began: true });
     /** @type {() => void} */
     let wake = () => {};
     const frozen = await sources.freeze({
       id, project: { name: String(p.name ?? path.basename(project)), projectPath: project }, origin: text(p.inRepo?.origin),
-      change: Array.isArray(p.change) ? p.change.map(String) : null, sourceDir, stagedDir, ref: text(p.ref), linkedRefs: p.linkedRefs ?? null, localPlace: place?.file ?? null,
+      change: Array.isArray(p.change) ? p.change.map(String) : null, sourceDir, stagedDir, ref: text(p.ref), linkedRefs: p.linkedRefs ?? null, localPlace: place?.file ?? null, askedFrom: text(p.from),
       halt, say: (doing) => tell(c, { doing }),
       line: {
         join: (why, readyAt) => { if (c.late?.why !== why || c.late.readyAt !== readyAt) tell(c, { late: { why, readyAt } }); },

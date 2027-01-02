@@ -87,12 +87,12 @@ export const AGENT_TEXT_MACHINE_RENAMED = "Machine '{old}' is now '{id}'. The ol
 /**
  * Every call says why.
  *
- * Why: The user follows what agents do on the History page.
+ * Why: The user follows what agents do on the Activity page.
  * v2: server.js:2700-2717 (instructions())
  * Applies to: MCP instructions
  * Was the fixed rule agentText.instructions.intent.
  */
-export const AGENT_TEXT_INSTRUCTIONS_INTENT = 'Every call also takes an intent: one specific sentence on why, which the user reads in History.';
+export const AGENT_TEXT_INSTRUCTIONS_INTENT = 'Every call also takes an intent: one specific sentence on why, which the user reads in Activity.';
 
 /**
  * Heading before the rule lines.
@@ -118,15 +118,13 @@ export const AGENT_TEXT_INSTRUCTIONS_RULES_HEADING = 'Rules:';
 export const AGENT_TEXT_INSTRUCTIONS_OPEN_CLOSE = "Open Studio only through open_place (or open_test_copy), never any other way. Close a window you opened with close_studio once you are done with it; leave the user's own Studios open unless they ask you to close one.";
 
 /**
- * Agents' open_place opens Studio only on machines whose Mode lets it (machines.mode Developer or Both).
+ * Agents leave the machine to open_place, which picks one nobody is using (features/launch/freeMachine.js).
  *
- * Why: Sent when some enabled machine is in Playtest or Off mode, so agents open places where they may instead of
- * being refused (MACHINES_MODE_OPEN_PLACE_TEXT); left out when every machine allows it. {openMachines} is filled in
- * at runtime ("no machine" when none does).
+ * Why: Sent when there is more than one machine, so nothing opens on the PC someone works on (the user 2027-01-01).
  * v2: none
  * Applies to: MCP instructions
  */
-export const AGENT_TEXT_INSTRUCTIONS_OPEN_PLACE_WHERE = "open_place opens Studio only on machines in Developer or Both mode: {openMachines}.";
+export const AGENT_TEXT_INSTRUCTIONS_OPEN_PLACE_WHERE = "Leave out machine: open_place picks one nobody is using, and sends it a file from this PC. Name a machine only when the user asked for that one.";
 
 /**
  * Playtests go only to machines that allow them.
@@ -253,7 +251,7 @@ export const AGENT_TEXT_INSTRUCTIONS_SAME_LINE = Object.freeze(['openPlaceWhere'
  * Applies to: MCP instructions
  * Was the fixed rule agentText.instructions.useGatewayTools.
  */
-export const AGENT_TEXT_INSTRUCTIONS_USE_GATEWAY_TOOLS = "Use the gateway's tools instead of hand-rolled execute_luau for moving instances (copy_instance/paste_instance), loading .rbxm/.rbxmx files from the hub's disk (insert_instance), Rojo syncs (rojo_connect) and animation uploads (upload_animations).";
+export const AGENT_TEXT_INSTRUCTIONS_USE_GATEWAY_TOOLS = "Use the gateway's tools instead of hand-rolled execute_luau for moving instances (copy_instance/paste_instance), loading .rbxm/.rbxmx files from disk (insert_instance), Rojo syncs (rojo_connect) and animation uploads (upload_animations).";
 
 /**
  * Blender runs through run_blender.
@@ -277,7 +275,7 @@ export const AGENT_TEXT_INSTRUCTIONS_BLENDER = 'Run Blender scripts (exports, re
  * Applies to: MCP instructions
  * Was the fixed rule agentText.instructions.uploadsWaitForApproval.
  */
-export const AGENT_TEXT_INSTRUCTIONS_UPLOADS_WAIT_FOR_APPROVAL = "Every upload to Roblox goes through the gateway's upload tools and waits for the user's approval; never use another path or resend a request that is still pending.";
+export const AGENT_TEXT_INSTRUCTIONS_UPLOADS_WAIT_FOR_APPROVAL = "Every upload to Roblox goes through the gateway's upload tools, and some wait for the user's approval; never use another path or resend a request that is still pending.";
 
 /**
  * Cancel your own requests.
@@ -298,7 +296,7 @@ export const AGENT_TEXT_INSTRUCTIONS_CANCEL_NOT_DECLINE = 'To withdraw a pending
  * Applies to: MCP instructions
  * Was the fixed rule agentText.instructions.imagesSavedOnHub.
  */
-export const AGENT_TEXT_INSTRUCTIONS_IMAGES_SAVED_ON_HUB = 'Every image a tool returns is also saved on the hub and the result says where.';
+export const AGENT_TEXT_INSTRUCTIONS_IMAGES_SAVED_ON_HUB = 'A path you give a tool is on the PC you run on, and so are the paths in its answer unless it says otherwise. Every image a tool returns is also saved there and the result says where.';
 
 /**
  * Copy images with save_image, never a shell.
@@ -442,6 +440,13 @@ export const AGENT_TEXT_REFUSALS_TOOL_DISABLED_ON_MACHINE = "Tool '{tool}' is di
  * Was the fixed rule agentText.refusals.toolNotOnMachine.
  */
 export const AGENT_TEXT_REFUSALS_TOOL_NOT_ON_MACHINE = "Tool '{tool}' is not provided by machine '{machine}' ({label}). Choose a target_studio_id on a machine that provides it.";
+
+/**
+ * Refusal: no machine and no part of the gateway has the tool.
+ *
+ * Why: it was answered with "needs a target_studio_id", so the agent looked for a Studio (machine_check, 16 times by 2027-01-01).
+ */
+export const AGENT_TEXT_REFUSALS_NO_SUCH_TOOL = "There is no tool '{tool}' here. Use one from this session's tool list.";
 
 /**
  * Refusal: no usable target_studio_id.
