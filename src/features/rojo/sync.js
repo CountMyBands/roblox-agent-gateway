@@ -61,7 +61,7 @@ const syncs = (report, projectId) => Boolean(report) && (typeof report.status ==
  * @property {boolean} [testCopy]
  *
  * @typedef {object} SyncDeps
- * @property {{snapshot: () => StudioRow[], linkUp?: (machine: string) => boolean, refreshMachine?: (machine: string) => Promise<boolean>, studioState?: (fullId: string) => Promise<{mode: string}|null>}} [studios]
+ * @property {{snapshot: () => StudioRow[], linkUp?: (machine: string) => boolean, refreshMachine?: (machine: string) => Promise<boolean>, readPlaces?: (machine: string) => Promise<void>[], studioState?: (fullId: string) => Promise<{mode: string}|null>}} [studios]
  *   the studios feature's state (window names, the picker's windows); linkUp: whether a machine's windows may be shown
  *   to people (HEALTH_MAP_WINDOWS_NEED_LINK; unset: every machine's); studioState: a window's mode now (ROJO_SYNC_REATTACH_WAIT_FOR_EDIT)
  * @property {(fullId: string) => boolean} [isGatewayWindow] the gateway opened this window (test copy or open_place launch); unset: only test copies in the snapshot count
@@ -1076,6 +1076,8 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     reachable,
     /** Refreshes one machine's Studio list when a plugin reports a window not yet in snapshot(). @param {string} machine */
     refreshMachine: (machine) => deps.studios?.refreshMachine?.(machine) ?? Promise.resolve(false),
+    /** Asks the machine's windows whose place is not known for it, now: one promise per window. @param {string} machine @returns {Promise<void>[]} */
+    readPlaces: (machine) => deps.studios?.readPlaces?.(machine) ?? [],
     /** The window reported its sync (or let it go): its grace ends. @param {string} fullId */
     connectDone(fullId) { connecting.delete(fullId); },
     /** Whether the Studio list has this window now. @param {string} fullId */
