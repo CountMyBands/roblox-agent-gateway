@@ -3344,7 +3344,7 @@ export function createFeature(ctx) {
   let saveAgain = false;
   /** Why the runs' last write did not reach the disk; null: it did. @type {string|null} */
   let unsavedWhy = null;
-  /** Each kept answer as JSON, made once: an ended run's answer stays as it is, and together they are over 4 MB. @type {WeakMap<object, string>} */
+  /** Each kept answer as JSON, made once: an ended run's answer stays as it is. @type {WeakMap<object, string>} */
   const answersAsJson = new WeakMap();
   const answerJson = (/** @type {*} */ value) => {
     const json = answersAsJson.get(value) ?? JSON.stringify(value);
