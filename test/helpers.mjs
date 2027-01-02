@@ -73,6 +73,18 @@ export const BUSY_PC_MS = 60_000;
 /** fetch for a device client: pairing gets BUSY_PC_MS, not the link's own short dial limit. @type {typeof fetch} */
 export const patientFetch = (url, init) => fetch(url, String(url).endsWith('/api/pair') ? { ...init, signal: AbortSignal.timeout(BUSY_PC_MS) } : init);
 
+/**
+ * An MCP client whose calls may take 4 x BUSY_PC_MS each, in place of the SDK's 60 s (a call's own limit still wins): a
+ * call held through a gateway restart takes as long as the whole restart (2027-01-01: the client gave up at 60 s, and the
+ * gateway ran the call just after). @param {{name: string, version: string}} info
+ */
+export function mcpClient(info) {
+  const client = new Client(info);
+  const request = client.request.bind(client);
+  client.request = /** @type {*} */ ((/** @type {*} */ message, /** @type {*} */ schema, /** @type {*} */ options) => request(message, schema, { timeout: 4 * BUSY_PC_MS, ...options }));
+  return client;
+}
+
 /** Waits until check() is true, at least BUSY_PC_MS. @param {() => any} check @param {number} [ms] @param {string} [what] */
 export async function waitFor(check, ms = BUSY_PC_MS, what = 'condition') {
   const end = Date.now() + Math.max(ms, BUSY_PC_MS);
@@ -135,7 +147,7 @@ export async function startGateway(machines, { values = [], waitConnected = true
   const gw = await createGateway({ machines, dataDir, port: 0, ...(withApps.length ? { devicePort: 0 } : {}), ...(mode ? { mode } : {}), ...(machinesFile ? { machinesFile } : {}), deps: testDeps(deps) });
   /** @type {ReturnType<typeof createDeviceClient>[]} */
   const apps = [];
-  const client = new Client({ name: 'test-agent', version: '1.0.0' });
+  const client = mcpClient({ name: 'test-agent', version: '1.0.0' });
   try {
     for (const m of withApps) {
       const { studioMcp, placeHost, rojoHost, repairHost } = /** @type {{studioMcp: *, placeHost: *, rojoHost: *, repairHost: *}} */ (APPS.get(m));

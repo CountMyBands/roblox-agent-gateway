@@ -17,6 +17,7 @@ import net from 'node:net';
 import tls from 'node:tls';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';
 import { createRelay } from '../src/features/rojo/relay.js';
@@ -284,4 +285,85 @@ test('the plugin sends the secret only as a header: no URL carries it, and the i
     const text = fs.readFileSync(path.join(dir, file), 'utf8');
     if (path.basename(file) !== 'GatewayAuth.lua' && path.basename(file) !== 'Loader.lua') assert.doesNotMatch(text, /GatewayConfig\.SECRET\b/, `${file} reads no secret`);
   }
+});
+
+/** A relay that lets everyone in, before a stand-in Rojo. @param {import('node:test').TestContext} t @param {http.RequestListener} rojo @param {object} [o] */
+async function openRelay(t, rojo, o = {}) {
+  const server = http.createServer(rojo);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const relay = createRelay({ address: '127.0.0.1', port: 0, targetPort: server.address().port, check: async () => ({ ok: true }), ...o });
+  assert.deepEqual(await relay.start(), {});
+  t.after(async () => { await relay.close(); server.closeAllConnections(); await new Promise((r) => server.close(r)); });
+  return relay.address().port;
+}
+
+/** One request and its answer as it came over the wire. @param {number} port @param {Record<string, string>} headers @param {string} [path] */
+const raw = (port, headers, path = '/api/read/1') => new Promise((resolve, reject) => {
+  http.get({ host: '127.0.0.1', port, path, agent: false, headers }, (res) => {
+    const chunks = [];
+    res.on('data', (c) => chunks.push(c));
+    res.on('end', () => resolve({ headers: res.headers, body: Buffer.concat(chunks) }));
+    res.on('error', reject);
+  }).on('error', reject);
+});
+
+test('a large answer crosses compressed for a client that takes it, and is the same answer', async (t) => {
+  const tree = Buffer.from(Array.from({ length: 40_000 }, (_, i) => `part ${i % 977} of the yard; `).join(''));
+  const port = await openRelay(t, (req, res) => { const body = req.url === '/api/rojo' ? Buffer.from('small') : tree; res.writeHead(200, { 'content-type': 'application/msgpack', 'content-length': body.length }); res.end(body); });
+
+  const studio = { 'accept-encoding': 'deflate, gzip, zstd' };
+  const zstd = await raw(port, studio);
+  assert.equal(zstd.headers['content-encoding'], 'zstd');
+  assert.equal(zstd.headers['content-length'], undefined, "the plain answer's length is not claimed for it");
+  assert.ok(zstd.body.length < tree.length / 3);
+  assert.ok(zlib.zstdDecompressSync(zstd.body).equals(tree));
+
+  const gzip = await raw(port, { 'accept-encoding': 'gzip, zstd;q=0' });
+  assert.equal(gzip.headers['content-encoding'], 'gzip');
+  assert.ok(zlib.gunzipSync(gzip.body).equals(tree));
+
+  for (const [headers, path, body] of [[{}, '/api/read/1', tree], [studio, '/api/rojo', Buffer.from('small')]]) {
+    const plain = await raw(port, headers, path);
+    assert.equal(plain.headers['content-encoding'], undefined);
+    assert.equal(plain.headers['content-length'], String(body.length));
+    assert.ok(plain.body.equals(body));
+  }
+});
+
+test('a transfer goes on for as long as the client takes some of it, and one that stands still is ended', async (t) => {
+  const stallMs = 800;
+  const said = [];
+  const big = Buffer.alloc(48 * 1024 * 1024, 7);
+  const port = await openRelay(t, (req, res) => {
+    res.writeHead(200);
+    if (req.url !== '/stuck') res.end(big); else res.write(big.subarray(0, 1000));
+  }, { stallMs, log: (line) => said.push(line) });
+
+  // Takes a little at a time: in all over twice the limit, but never nothing for that long.
+  const slow = await new Promise((resolve, reject) => {
+    const began = performance.now();
+    let got = 0;
+    http.get({ host: '127.0.0.1', port, path: '/slow', agent: false }, (res) => {
+      let rest = big.length / 12;
+      res.on('data', (c) => { got += c.length; if (got < rest) return; rest += big.length / 12; res.pause(); setTimeout(() => res.resume(), stallMs / 4); });
+      res.on('end', () => resolve({ got, ms: performance.now() - began }));
+      res.on('error', reject);
+    }).on('error', reject);
+  });
+  assert.equal(slow.got, big.length);
+  assert.ok(slow.ms > stallMs * 2, `${slow.ms} ms`);
+  assert.deepEqual(said, []);
+
+  await assert.rejects(raw(port, {}, '/stuck'), 'Rojo stops in the middle: the client hears of it instead of waiting for the rest');
+  assert.equal(said.length, 1);
+
+  // Stops reading. What the relay could still put into buffers on this PC does not count as moving.
+  const reader = net.connect(port, '127.0.0.1');
+  t.after(() => reader.destroy());
+  reader.on('error', () => {});
+  reader.write('GET /full HTTP/1.1\r\nhost: x\r\n\r\n');
+  await new Promise((resolve) => { reader.once('data', () => { reader.pause(); resolve(undefined); }); });
+  const by = performance.now() + stallMs * 10;
+  while (said.length < 2 && performance.now() < by) await new Promise((r) => { setTimeout(r, 50); });
+  assert.match(String(said[1]), /nothing of it moved for/);
 });

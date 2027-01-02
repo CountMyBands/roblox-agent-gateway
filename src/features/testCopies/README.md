@@ -61,7 +61,7 @@ const testCopies = createTestCopies({ ...ctx, deps: { ...deps, launch, signIn: s
 | `gitState(folder)` | the repo commit a copy was made next to | read-only `git rev-parse` / `git status` |
 | `queueLength(machine)` | the playtests feature | 0 |
 | `isActive(targetStudioId)` | a playtest is held or a call is running there, or in any Studio of its multi-client test (`studios.sessionOf`) | never active |
-| `unresponsive()` | the health feature's quarantined Studios `[{targetStudioId, since, quarantined}]` | none |
+| `unresponsive()` | the studios feature's Studios that stopped answering `[{targetStudioId, since}]` (`stuckStudios`) | none |
 
 Picking a machine waits at most `TEST_COPIES_PICK_SIGN_IN_WAIT_MS` for each machine's sign-in check, and a check already past that wait is not waited for again, so one slow machine does not hold every copy. On the hub, the copies folder keeps `TEST_COPIES_KEEP_ON_HUB` files; a new copy gets the current time (an old `place_file` keeps its own otherwise) and is never pruned, nor is the file of a copy still listed.
 

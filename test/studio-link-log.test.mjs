@@ -26,9 +26,9 @@ const NETSTAT = ['', 'Active Connections', '', '  Proto  Local Address          
 const lines = async (log) => { await log.flush(); return fs.existsSync(log.file ?? '') ? fs.readFileSync(log.file ?? '', 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []; };
 
 test('the log keeps what happened to a Studio MCP server, and nothing else', () => {
-  for (const type of ['machine', 'stderr', 'health']) assert.equal(isLinkEntry({ kind: 'event', type }), true, type);
+  for (const type of ['machine', 'stderr', 'health', 'sign-in']) assert.equal(isLinkEntry({ kind: 'event', type }), true, type);
   for (const type of ['call', 'rojo', 'device']) assert.equal(isLinkEntry({ kind: 'event', type }), false, type);
-  for (const constant of ['health.HEALTH_PING_TIMEOUT_MS', 'testCopies.TEST_COPIES_NOT_CONNECTING_AFTER']) assert.equal(isLinkEntry({ kind: 'decision', constant }), true, constant);
+  for (const constant of ['health.HEALTH_PING_TIMEOUT_MS', 'testCopies.TEST_COPIES_NOT_CONNECTING_AFTER', 'signIn.SIGN_IN_STUDIO_MCP_OFF', 'signIn.SIGN_IN_STUDIO_MCP_TURN_ON', 'signIn.SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND']) assert.equal(isLinkEntry({ kind: 'decision', constant }), true, constant);
   assert.equal(isLinkEntry({ kind: 'decision', rule: 'playtests.takeOutFailingMachines' }), true);
   assert.equal(isLinkEntry({ kind: 'decision', rule: 'playtests.order' }), false);
 });

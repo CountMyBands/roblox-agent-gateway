@@ -44,9 +44,10 @@ export const SIGN_IN_DIALOG_MEANS_SIGNED_OUT = true;
 export const SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO = true;
 
 /**
- * A machine whose live link lists Studio's tools has Studio's MCP server on, whatever the settings file says: the
+ * A machine with a Studio on its Studio MCP's own list has Studio's MCP server on, whatever the settings file says: the
  * "Studio MCP is off" alert clears at once (and the machine is read again), and the gateway never turns the switch on
- * in a settings file then. Studio MCP lists its tools only while a Studio is connected to it.
+ * in a settings file then. That list is asked before every write; when it can't be read, nothing is written and the
+ * alert says why. The tools Studio MCP lists say nothing: it lists them all with no Studio connected.
  *
  * Why: the account is read from the newest Studio log that names one. After edu rebooted, its new Studio named no
  * account until 14:29:44Z, so the check read a log from months before, whose account's settings file has no
@@ -54,7 +55,9 @@ export const SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO = true;
  * was listed and its 41 tools answered.
  * Same for everyone: what Devices says.
  * v2: none
- * Learned from: the user, 2026-12-07 ("mcp off shouldnt be an error if its able to see what place is open", edu)
+ * Learned from: the user, 2026-12-07 ("mcp off shouldnt be an error if its able to see what place is open", edu);
+ *   2027-01-01 (a playtest machine's new account had it off for over two hours: its Studio MCP listed 50 tools a second
+ *   after it started, which this took for a connected Studio, so the switch was neither turned on nor reported)
  * Applies to: GET /api/devices-map (alerts, health, studioAccount), the Studio MCP check (SIGN_IN_STUDIO_MCP_TURN_ON)
  */
 export const SIGN_IN_STUDIO_MCP_WORKING_WINS = true;
@@ -334,6 +337,21 @@ export const SIGN_IN_STUDIO_MCP_OFF = true;
  * The alert's sentence when SIGN_IN_STUDIO_MCP_OFF acts; {placeholders} are filled in at runtime.
  */
 export const SIGN_IN_STUDIO_MCP_OFF_TEXT = "{machine}: Studio's MCP server is off for {account}. In Studio there, open Assistant settings and turn on Studio as MCP server, or sign in with an account that has it on.";
+
+/**
+ * The alert's sentence when SIGN_IN_STUDIO_MCP_OFF acts and the switch could not be read (its settings file is damaged or
+ * can't be opened) while a Studio open there is not connected; {placeholders} are filled in at runtime.
+ */
+export const SIGN_IN_STUDIO_MCP_UNREAD_TEXT = "{machine}: the gateway can't read whether Studio's MCP server is on for {account}, and no Studio there is connected to it. In Studio there, open Assistant settings and make sure Studio as MCP server is on.";
+
+/**
+ * Why test copies on a machine don't connect, when its switch was off at the last read: on a machine out of the playtest
+ * pool and in the "test copies aren't connecting" alert. {why}: why the gateway did not turn it on.
+ */
+export const SIGN_IN_STUDIO_MCP_OFF_CAUSE_TEXT = "Studio's MCP server is off for the signed-in account; not turned on: {why}";
+
+/** The same when the switch could not be read. {why}: what the read said. */
+export const SIGN_IN_STUDIO_MCP_UNREAD_CAUSE_TEXT = "the gateway can't read whether Studio's MCP server is on for the signed-in account: {why}";
 
 /**
  * Turning it on at most this many times an hour per machine and account.

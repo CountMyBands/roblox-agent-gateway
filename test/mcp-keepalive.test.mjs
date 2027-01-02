@@ -31,8 +31,8 @@ function stubRouter(ms) {
   };
 }
 
-async function connect(router) {
-  const endpoint = createAgentEndpoint({ rules: createRegistry(), router: /** @type {*} */ (router), version: 't', keepAliveMs: 40 });
+async function connect(router, keepAliveMs = 40) {
+  const endpoint = createAgentEndpoint({ rules: createRegistry(), router: /** @type {*} */ (router), version: 't', keepAliveMs });
   const server = endpoint.makeMcpServer('session-1');
   const [a, b] = InMemoryTransport.createLinkedPair();
   await server.connect(a);
@@ -77,12 +77,12 @@ test('push sends a progress notification at once; the router gets push and the r
 });
 
 test('with a progressToken: progress notifications name what the call does, and keep a client timeout from firing', async () => {
-  const router = stubRouter(400);
+  const router = stubRouter(3000);
   const { client, server } = await connect(router);
   const seen = [];
   try {
-    // timeout 150 ms would fail a silent 400 ms call; progress resets it.
-    const result = await client.callTool({ name: 'slow', arguments: {} }, undefined, { onprogress: (p) => seen.push(p), timeout: 150, resetTimeoutOnProgress: true });
+    // timeout 1500 ms would fail a silent 3000 ms call; progress resets it.
+    const result = await client.callTool({ name: 'slow', arguments: {} }, undefined, { onprogress: (p) => seen.push(p), timeout: 1500, resetTimeoutOnProgress: true });
     assert.equal(result.content[0].text, 'done');
     assert.ok(seen.length >= 3, `progress kept coming (${seen.length})`);
     assert.match(seen.at(-1).message, /^slow still running \(\d+ s\): queued, 2nd in line$/);
@@ -94,7 +94,7 @@ test('with a progressToken: progress notifications name what the call does, and 
 });
 
 test('without a progressToken: debug log messages move bytes on the stream instead', async () => {
-  const { client, server } = await connect(stubRouter(200));
+  const { client, server } = await connect(stubRouter(1500));
   const logs = [];
   client.setNotificationHandler(LoggingMessageNotificationSchema, (n) => { logs.push(n.params); });
   try {
@@ -109,11 +109,11 @@ test('without a progressToken: debug log messages move bytes on the stream inste
 });
 
 test('a short call sends nothing; the keep-alive stops with the call and when its stream is gone', async () => {
-  const { client, server } = await connect(stubRouter(5));
+  const { client, server } = await connect(stubRouter(5), 2000);
   const seen = [];
   try {
     await client.callTool({ name: 'slow', arguments: {} }, undefined, { onprogress: (p) => seen.push(p) });
-    await sleep(120);
+    await sleep(2500);
     assert.equal(seen.length, 0);
   } finally {
     await client.close(); await server.close();

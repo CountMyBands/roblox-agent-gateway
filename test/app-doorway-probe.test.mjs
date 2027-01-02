@@ -10,7 +10,7 @@ import { createDoorwayControl } from '../app/doorwayControl.js';
 import { createWorkerProbe } from '../app/doorwayProbe.js';
 import { tmpDir } from './helpers.mjs';
 
-const TIMEOUT_MS = 200;
+const TIMEOUT_MS = 1500;
 const BLOCK_MS = TIMEOUT_MS * 4;
 
 // A doorway stand-in in another thread: /__doorway answers (or, with silent, never does).

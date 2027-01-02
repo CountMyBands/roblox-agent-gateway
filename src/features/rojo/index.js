@@ -42,7 +42,7 @@ import { hubAddresses, pluginsFolder, realProcesses, resolveRojoCommand } from '
 import { installOverDeviceLink, writePluginFiles } from './install.js';
 import {
   ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_CONNECT_CARRY_ON_RESTART, ROJO_CONNECT_CARRY_PLUGIN_WAIT_MS, ROJO_CONNECT_CARRY_RETRY_MS, ROJO_CONNECT_EXCLUSIVE, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_ONE_PER_STUDIO,
-  ROJO_CONNECT_START_WAIT_SECONDS, ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_MAX_SECONDS, ROJO_CONNECT_TIMEOUT_MIN_SECONDS, ROJO_CONNECT_TIMEOUT_SECONDS,
+  ROJO_CONNECT_START_WAIT_SECONDS, ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_MAX_SECONDS, ROJO_CONNECT_TIMEOUT_MIN_SECONDS, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_FIRST_SYNC_SECONDS,
   ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_SWAP, ROJO_LEASES_FILE, ROJO_LEASES_KEEP_ACROSS_RESTARTS, ROJO_LEASES_SCHEMA_VERSION, ROJO_MANAGER_PORT,
   ROJO_PLUGIN_NOT_LOADED, ROJO_PLUGIN_NOT_LOADED_TEXT, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT, ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT,
   ROJO_PLUGIN_MISSING_TEXT, ROJO_SYNC_TEST_COPIES_ONLY_TEXT, ROJO_SYNC_PREFER_HUB_WINDOW, ROJO_SYNC_PREFER_HUB_WINDOW_NONE_TEXT, ROJO_SYNC_PREFER_HUB_WINDOW_TEXT, ROJO_START_WAIT_MAX_SECONDS, ROJO_LOG_SYNC_LINES, ROJO_LOG_SYNC_READ_BYTES,
@@ -786,7 +786,7 @@ export function createFeature(ctx) {
         if (holder && holder.studioId !== fromId) { taken = true; break; } // taken since (or already here): theirs now
         if (holder) leases.release(id, fromId);
         try {
-          const r = await sync.connect({ target: t, project, by, picked: by === 'user', timeoutSeconds: ROJO_CONNECT_TIMEOUT_SECONDS });
+          const r = await sync.connect({ target: t, project, by, picked: by === 'user', timeoutSeconds: ROJO_FIRST_SYNC_SECONDS });
           error = r.error ?? null;
         } catch (e) {
           error = e instanceof RuleRefusal ? e.decision.summary : errorText(e);
@@ -814,7 +814,7 @@ export function createFeature(ctx) {
     if (!['connect', 'disconnect', 'status'].includes(action)) return reply({ error: `Unknown action '${action}'. Use connect, disconnect or status.` });
     const named = typeof args.target_studio_id === 'string' && args.target_studio_id.trim() !== '';
     if (!named && action !== 'connect') return reply({ error: `${action} needs target_studio_id: the Studio to ${action === 'disconnect' ? 'disconnect' : 'ask'}.` });
-    const timeoutSeconds = clamp(args.timeout_seconds, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_CONNECT_TIMEOUT_MIN_SECONDS, ROJO_CONNECT_TIMEOUT_MAX_SECONDS);
+    const timeoutSeconds = clamp(args.timeout_seconds, action === 'connect' ? ROJO_FIRST_SYNC_SECONDS : ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_CONNECT_TIMEOUT_MIN_SECONDS, ROJO_CONNECT_TIMEOUT_MAX_SECONDS);
     const forward = callCtx.forward;
     if (action === 'connect') {
       const found = projects.find(args.project, callCtx.files?.device ?? null);
@@ -923,7 +923,7 @@ export function createFeature(ctx) {
             target_studio_id: { type: 'string', description: `A Studio on ${machineList()} (e.g. '${exampleMachine()}:<id>'). For connect, leave it out to let the gateway pick (needed for disconnect and status).` },
             project: PROJECT_ARG,
             action: { type: 'string', enum: ['connect', 'disconnect', 'status'], description: 'Default connect.' },
-            timeout_seconds: { type: 'number', description: `For connect: seconds to wait, ${ROJO_CONNECT_TIMEOUT_MIN_SECONDS}-${ROJO_CONNECT_TIMEOUT_MAX_SECONDS}. Default ${ROJO_CONNECT_TIMEOUT_SECONDS}.` },
+            timeout_seconds: { type: 'number', description: `For connect: seconds to wait, ${ROJO_CONNECT_TIMEOUT_MIN_SECONDS}-${ROJO_CONNECT_TIMEOUT_MAX_SECONDS}. Default ${ROJO_FIRST_SYNC_SECONDS}: it answers as soon as it is connected.` },
             takeover: { type: 'boolean', description: `For connect: move the project here from the window syncing it${ROJO_CONNECT_KEEP_USER_STUDIO ? " (only a window the gateway opened, never the user's own Studio)" : ''}. Default false.` },
           },
           required: [],

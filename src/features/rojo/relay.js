@@ -16,6 +16,10 @@
 // instead of Rojo, so a program on the far machine can't reach Rojo without
 // the lease holder's secret either.
 //
+// A large answer (the project's whole tree, a model) leaves compressed when the client takes that, as Studio does by itself
+// (ROJO_RELAY_COMPRESS_MIN_BYTES): what crosses to the other machine is about a quarter. A transfer may take as long as it
+// moves; one of which nothing moved for ROJO_RELAY_STALL_MS is ended, so Studio's request fails at once.
+//
 // On the LAN it speaks only TLS (ROJO_LINKS_LAN_ENCRYPTED, `tls`): the hub's
 // certificate (tls/hubCert.js), which the app on the machine syncing pins
 // (devices/rojoForward.js); the secret check is the same, inside TLS. There is
@@ -25,12 +29,15 @@
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
-import { ROJO_PLUGIN_SECRET_HEADER, ROJO_SERVE_ADDRESS } from '../../constants/rojo.js';
+import { pipeline } from 'node:stream';
+import zlib from 'node:zlib';
+import { ROJO_PLUGIN_SECRET_HEADER, ROJO_RELAY_COMPRESS_LEVEL, ROJO_RELAY_COMPRESS_MIN_BYTES, ROJO_RELAY_COMPRESS_PIECE_BYTES, ROJO_RELAY_STALL_MS, ROJO_SERVE_ADDRESS } from '../../constants/rojo.js';
 import { serverOptions } from '../../tls/hubCert.js';
 
 const UNAUTHORIZED = 401; // not-a-rule: HTTP status
 const FORBIDDEN = 403; // not-a-rule: HTTP status
 const BAD_GATEWAY = 502; // not-a-rule: HTTP status
+const SECOND = 1000;
 const STATUS_TEXT = { [UNAUTHORIZED]: 'Unauthorized', [FORBIDDEN]: 'Forbidden' };
 
 /**
@@ -45,6 +52,7 @@ const STATUS_TEXT = { [UNAUTHORIZED]: 'Unauthorized', [FORBIDDEN]: 'Forbidden' }
  * @property {(() => Promise<{key: string, cert: string}|null>)|null} [tls]  serve TLS with this certificate (the LAN), never plain HTTP; null resolves: it does not start
  * @property {(o: {status: number, why: string, method: string, path: string, websocket: boolean}) => void} [onRefuse]  a request was refused (the caller records it)
  * @property {(message: string) => void} [log]
+ * @property {number} [stallMs]       default ROJO_RELAY_STALL_MS (tests)
  * @typedef {{start: () => Promise<{error?: string}>, close: () => Promise<void>, state: () => 'starting'|'listening'|'failed'|'closed', error: () => string|null, address: () => {address: string, port: number}|null, secure?: () => boolean}} Relay
  */
 
@@ -76,8 +84,38 @@ function forwarded(headers, host) {
   return out;
 }
 
+/**
+ * How a large answer is compressed for a client: the first of these it takes, or null (a small answer, one Rojo
+ * compressed itself, a client that takes neither).
+ * @param {http.IncomingMessage} req @param {http.IncomingMessage} answer @returns {{name: string, stream: zlib.Gzip|zlib.ZstdCompress}|null}
+ */
+function compression(req, answer) {
+  const size = Number(answer.headers['content-length']);
+  if (req.method === 'HEAD' || answer.headers['content-encoding'] || !(size >= ROJO_RELAY_COMPRESS_MIN_BYTES)) return null;
+  const takes = String(req.headers['accept-encoding'] ?? '').split(',').filter((one) => !/;\s*q=0(\.0*)?\s*$/.test(one)).map((one) => one.split(';')[0].trim().toLowerCase());
+  if (takes.includes('zstd')) return { name: 'zstd', stream: zlib.createZstdCompress({ chunkSize: ROJO_RELAY_COMPRESS_PIECE_BYTES, params: { [zlib.constants.ZSTD_c_compressionLevel]: ROJO_RELAY_COMPRESS_LEVEL } }) };
+  if (takes.includes('gzip')) return { name: 'gzip', stream: zlib.createGzip({ chunkSize: ROJO_RELAY_COMPRESS_PIECE_BYTES, level: ROJO_RELAY_COMPRESS_LEVEL }) };
+  return null;
+}
+
+/** An answer in larger pieces (ROJO_RELAY_COMPRESS_PIECE_BYTES). @param {AsyncIterable<Buffer>} answer */
+async function* inPieces(answer) {
+  /** @type {Buffer[]} */
+  let parts = [];
+  let size = 0;
+  for await (const chunk of answer) {
+    parts.push(chunk);
+    size += chunk.length;
+    if (size < ROJO_RELAY_COMPRESS_PIECE_BYTES) continue;
+    yield Buffer.concat(parts);
+    parts = [];
+    size = 0;
+  }
+  if (size) yield Buffer.concat(parts);
+}
+
 /** @param {RelayOptions} o @returns {Relay} */
-export function createRelay({ address, port, targetPort, targetHost = ROJO_SERVE_ADDRESS, check, tls = null, onRefuse = () => {}, log = () => {} }) {
+export function createRelay({ address, port, targetPort, targetHost = ROJO_SERVE_ADDRESS, check, tls = null, onRefuse = () => {}, log = () => {}, stallMs = ROJO_RELAY_STALL_MS }) {
   /** @type {'starting'|'listening'|'failed'|'closed'} */
   let state = 'starting';
   /** @type {string|null} */
@@ -104,12 +142,25 @@ export function createRelay({ address, port, targetPort, targetHost = ROJO_SERVE
         return;
       }
       const upstream = http.request({ host: targetHost, port: targetPort, method: req.method, path, headers: forwarded(req.headers, rojoHost) }, (answer) => {
-        res.writeHead(answer.statusCode ?? BAD_GATEWAY, answer.headers);
-        answer.pipe(res);
+        const smaller = compression(req, answer);
+        const headers = { ...answer.headers };
+        if (smaller) { delete headers['content-length']; headers['content-encoding'] = smaller.name; }
+        res.writeHead(answer.statusCode ?? BAD_GATEWAY, headers);
+        // One that breaks off on either side ends on both (pipeline): Studio must not wait for the rest.
+        const ended = () => {};
+        if (smaller) pipeline(answer, inPieces, smaller.stream, res, ended); else pipeline(answer, res, ended);
+      });
+      // Bytes moving on Studio's connection start the clock again.
+      res.setTimeout(stallMs, () => {
+        log(`a transfer was ended: nothing of it moved for ${Math.round(stallMs / SECOND)} s (${req.method} ${shown})`);
+        upstream.destroy();
+        res.destroy();
       });
       upstream.on('error', (e) => {
-        if (!res.headersSent) res.writeHead(BAD_GATEWAY, { 'content-type': 'application/json' });
-        res.end(res.headersSent ? undefined : JSON.stringify({ error: `Rojo did not answer on port ${targetPort}: ${e.message}` }));
+        // Part of an answer never ends as if it were all of it.
+        if (res.headersSent) { res.destroy(); return; }
+        res.writeHead(BAD_GATEWAY, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: `Rojo did not answer on port ${targetPort}: ${e.message}` }));
       });
       req.pipe(upstream);
     });
