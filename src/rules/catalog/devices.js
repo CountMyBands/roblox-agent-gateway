@@ -8,6 +8,9 @@ import { defineRule, t } from '../define.js';
 const group = 'devices';
 const views = ['Devices', 'list_devices'];
 const DELEGATE = { date: '2026-12-26', ref: 'the user: "make a change so the hub can delegate all permissions to different devices, stop hiding permissions in code to hub only"' };
+const FILE_TOOLS = [...views, 'insert_instance', 'search_place_file', 'upload_images', 'open_test_copy', 'run_playtest', 'run_blender'];
+const READING = { date: '2027-01-01', ref: 'the user: reading files between PCs needs no permission and can be turned off on the hub, per pair; files with sign-ins stay out of reach (docs/EVERY-PC.md)' };
+const OWN_FILES = { date: '2027-01-01', ref: 'the user: every PC is a full gateway for its own agents, and only the hub controls what each PC may do (docs/EVERY-PC.md)' };
 
 export default [
   // Was the constant DEVICES_PORT until the user made the hub's ports settings (the user, 2026-12-08). Read by
@@ -101,6 +104,41 @@ export default [
     learnedFrom: DELEGATE, applies: 'immediately',
     agentText: "'{device}' may not manage keys: turn on \"Can manage keys\" for it on the hub.",
     appliesTo: [...views, 'Keys'], v2: 'lib/request-guard.js:27-42 (HUB_ONLY: no device could)',
+  }),
+  // Read by src/core/callerFiles.js, for agents on that machine (noReading) and for its files. Only the hub changes them (DEVICES_FILE_SETTINGS).
+  defineRule({
+    id: 'devices.files.noReading', title: "Can't read files on", group,
+    type: t.machines(), default: [], scopes: ['machine'], safetyRail: true, level: 'essential',
+    why: "Agents on this machine can use files on every other machine, by putting that machine's name before the path, except on the machines named here. Each use is in the Activity, and files with sign-ins stay closed. Turning one off also stops a file that is on its way. Only the hub can change this.",
+    learnedFrom: READING, applies: 'immediately',
+    agentText: "Agents on '{device}' may not read files on '{machine}' ({path}): the user turned that off on the hub, in Settings > '{device}' > \"Can't read files on\". Files on '{device}' are always open: give their path as it is there.",
+    appliesTo: FILE_TOOLS, v2: 'none: new in v3',
+  }),
+  defineRule({
+    id: 'devices.files.readAnyway', title: 'Folders other PCs may read anyway', group,
+    type: t.list('folder'), default: [], scopes: ['machine'], safetyRail: true, level: 'advanced',
+    why: 'Agents on other machines get nothing from the folders programs keep their own data in: AppData, ProgramData and Windows, or Library and the system folders on a Mac, and everything in a home folder whose name starts with a dot. The folders named here are open all the same. Files whose name or content is a sign-in stay closed in them too. Only the hub can change this.',
+    learnedFrom: READING, applies: 'immediately', appliesTo: FILE_TOOLS, v2: 'none: new in v3',
+  }),
+  defineRule({
+    id: 'devices.files.closedFolders', title: 'Folders other PCs may never read', group,
+    type: t.list('folder'), default: [], scopes: ['machine'], safetyRail: true, level: 'advanced',
+    why: 'Closed to agents on other machines, besides the folders programs keep their own data in. Agents on this machine still read them. Only the hub can change this.',
+    learnedFrom: READING, applies: 'immediately', appliesTo: FILE_TOOLS, v2: 'none: new in v3',
+  }),
+  defineRule({
+    id: 'devices.files.closedNames', title: 'File names other PCs may never read', group,
+    type: t.list('string'), default: [], scopes: ['global', 'machine'], safetyRail: true, level: 'advanced',
+    why: 'Files and folders of these names are closed to agents on other machines wherever they are, besides the usual ones for keys and sign-ins (.env, .ssh, .git, *.pem, credentials and the like). * stands for anything, as in *.secret. Only the hub can change this.',
+    learnedFrom: READING, applies: 'immediately', appliesTo: FILE_TOOLS, v2: 'none: new in v3',
+  }),
+  defineRule({
+    id: 'devices.canWriteOtherFiles', title: 'Can write files on other machines', group,
+    type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
+    why: "On: agents on this machine can save pictures on the hub's disk and add a Rojo project there, by putting the hub's name before the path. Each one is in the Activity, and the places of programs' own data stay closed. Off: they save on their own machine only, which needs no switch. Only the hub can change this.",
+    learnedFrom: OWN_FILES, applies: 'immediately',
+    agentText: "'{device}' may not write files on '{machine}' ({path}): the user turns on \"Can write files on other machines\" for it on the hub. Files on '{device}' need no switch: give their path as it is there.",
+    appliesTo: [...views, 'save_image', 'rojo_project'], v2: 'none: new in v3',
   }),
   // Read by src/features/blender for an agent whose calls come through that machine's app.
   defineRule({

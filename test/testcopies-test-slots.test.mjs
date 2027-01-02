@@ -82,6 +82,20 @@ test("run_playtest's held room and the test that then fills it are the same 3 sl
   assert.match((await s.open('full')).error, /'agent': 4 of 4 in use \(2 open, 2 more for/);
 });
 
+test('a second copy waits while the memory only fits one, and opens once there is room for it (EDU, 2027-01-01)', async () => {
+  const GB = 1024 ** 3;
+  const s = await setup(3);
+  const mine = await s.open('big game');
+  assert.equal(mine.ok, true, JSON.stringify(mine));
+  const copy = s.host.processes.get(pidOf(s.host, mine.file));
+  Object.assign(copy, { mem: 17.6 * GB, memFree: 7.4 * GB, startedAt: copy.startedAt - 164_000 });
+  assert.match((await s.open('second')).error, /'agent': 1 of 3 in use \(1 open\), and its memory fits 1/);
+
+  copy.memFree = 24 * GB; // someone closed another program
+  assert.equal((await s.open('second')).ok, true);
+  assert.match((await s.open('third')).error, /its memory fits 2/, 'the second has not grown yet, but its memory is counted');
+});
+
 test('a test that needs more slots than its machine allows has the machine to itself, never a wait with no end', async () => {
   const s = await setup(2);
   const other = await s.open('other');

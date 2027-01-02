@@ -499,9 +499,8 @@ test('a project hosted on another machine, end to end: added through the API, se
   assert.equal((await m.api('POST', '/rojo/projects', { projectPath: 'C:/nowhere/x.txt' })).status, 400, 'adding without starting still answers for itself');
 });
 
-test('Close (POST /api/studios/close): a playtest says so plainly; a failure shows the route\'s error without its "(fixed in code" tail', () => {
+test('Close (POST /api/studios/close): a failure shows the route\'s error without its "(fixed in code" tail', () => {
   const err = (/** @type {number} */ status, /** @type {*} */ body) => Object.assign(new Error(body.error ?? 'x'), { status, body });
-  assert.equal(D.closeErrorText(err(409, { ok: false, reason: 'playtest_running', error: 'refused: a playtest is running (fixed in code: STUDIO_CLOSE_NOT_DURING_PLAYTEST)' })), 'A playtest is running in this window');
   assert.equal(D.closeErrorText(err(500, { ok: false, status: 'failed', error: "No Studio process on 'agent' matches it (fixed in code: closer.js)" })), "No Studio process on 'agent' matches it");
   assert.equal(D.closeErrorText(err(400, { error: 'bad target' })), 'bad target');
   assert.equal(D.closeErrorText({}), 'It could not be closed');
@@ -550,8 +549,13 @@ test("a window panel's buttons (Alex): Save, Publish, Restart, Close; Alex's own
   assert.deepEqual(by(D.windowActions(stuck, 'win:harbor', { control: true, mayPublish: true, now: NOW, publish: { off: null } })), { save: ['Studio is not answering', false], publish: ['Studio is not answering', true], restart: [null, true], stop: [null, true] }, 'a stuck Studio can still be stopped or restarted, not saved or published');
   const playing = sampleMap();
   playing.studios.find((s) => s.id === 'win:harbor').heldBy = { label: 'tester', state: 'playing' };
-  assert.equal(D.windowActions(playing, 'win:harbor', { control: true, mayPublish: true, now: NOW })?.actions[2].off, 'A playtest is running: stop it first');
-  assert.equal(D.windowActions(playing, 'win:harbor', { control: true, mayPublish: true, now: NOW, publish: { off: null } })?.actions[1].off, 'A playtest is running: stop it first', 'Publish too');
+  const inPlay = D.windowActions(playing, 'win:harbor', { control: true, mayPublish: true, now: NOW, publish: { off: null } });
+  assert.deepEqual([inPlay?.off, inPlay?.playing, harbor.playing], [null, true, false]);
+  assert.deepEqual(by(inPlay), by(harbor), 'a playtest turns no button off (the user 2027-01-01: "why do i have to stop the playtest to use the buttons")');
+  playing.studios.find((s) => s.id === 'agent:wave3').heldBy = { label: 'run_playtest', state: 'playing' };
+  const copyInPlay = D.windowActions(playing, 'agent:wave3', { control: true, mayPublish: true, now: NOW });
+  assert.deepEqual([copyInPlay?.off, copyInPlay?.playing], [null, true]);
+  assert.ok(copyInPlay?.actions.every((x) => x.off === null), 'nor on a test copy');
   const opening = sampleMap();
   opening.testCopies[0].state = 'starting';
   assert.deepEqual(D.windowActions(opening, 'agent:wave3', { control: true, mayPublish: true, now: NOW })?.actions, [], 'a copy still opening has no buttons yet');
@@ -925,7 +929,9 @@ test('QA 2026-12-06: Alex\'s own window asks before Restart and Close (also whil
   const copy = D.windowActions(map, 'agent:wave3', { control: true, mayPublish: true, now: NOW });
   assert.equal(D.actionAsk(act(copy, 'restart'), { agentWorking: false, copy: true }), null);
   assert.equal(D.actionAsk(act(copy, 'stop'), { agentWorking: false, copy: true }), null);
-  assert.deepEqual(D.actionAsk(act(copy, 'stop'), { agentWorking: true, copy: true }), { kind: 'close-active' });
+  assert.equal(D.actionAsk(act(copy, 'stop'), { agentWorking: true, copy: true, playing: true }), null, 'a copy is throwaway: its playtest ends with it');
+  assert.equal(D.actionAsk(act(copy, 'restart'), { agentWorking: true, copy: true, playing: true }), null);
+  for (const wa of [mine, copy]) assert.deepEqual(D.actionAsk(act(wa, 'save'), { agentWorking: true, copy: wa === copy, playing: true }), { kind: 'save' }, 'Save has to stop the playtest, so it asks');
 });
 
 test('QA 2026-12-06: a Rojo sync change asks first when it pulls the sync from a window an agent works in (Move elsewhere, Disconnect, None) or lands on one; otherwise it runs at once', () => {
@@ -1417,11 +1423,11 @@ test('a machine panel\'s Playtests section (the user 2026-12-15: "have a playtes
   const src = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf-8');
   assert.match(src, /playtestSection\(c, m, hub\),\s*panelSection\('Studio windows'/, 'above Studio windows');
   assert.match(src, /post\('\/settings', \{ rule, scope: 'machine', target: machineId, value \}\)/, 'the Settings page\'s write, nothing of its own');
-  assert.deepEqual(D.PLAYTEST_RULES, { 'machines.mode': 'Mode', 'testCopies.maxPerMachine': 'Test copies at once', 'studio.launch.placesAgentsCantOpen': "Places agents can't open", 'blender.allowed': 'Can open Blender' });
-  // The Mode section (the user 2026-12-19): Off, Developer, Playtest, Both; copies in Playtest/Both, places in Developer/Both.
+  assert.deepEqual(D.PLAYTEST_RULES, { 'machines.mode': 'Mode', 'studio.launch.agentsMayOpen': 'Agents may open places here', 'testCopies.maxPerMachine': 'Test copies at once', 'studio.launch.placesAgentsCantOpen': "Places agents can't open", 'blender.allowed': 'Can open Blender' });
+  // The Mode section (the user 2026-12-19): Off, Developer, Playtest, Both; copies in Playtest/Both, places in all but Off.
   assert.deepEqual(D.MODES.map((x) => x.label), ['Off', 'Developer', 'Playtest', 'Both']);
   assert.deepEqual(['off', 'developer', 'playtest', 'both'].map((x) => D.modeRows(x)), [
-    { copies: false, places: false, blender: false }, { copies: false, places: true, blender: true }, { copies: true, places: false, blender: true }, { copies: true, places: true, blender: true }]);
+    { copies: false, places: false, blender: false }, { copies: false, places: true, blender: true }, { copies: true, places: true, blender: true }, { copies: true, places: true, blender: true }]);
   assert.equal(D.panelPlaceId(' https://www.roblox.com/games/123456/Hollow-Game '), '123456');
   assert.equal(D.panelPlaceId('987'), '987');
   const m = await startGateway([mockMachine('win'), mockMachine('agent')], { mode: 'full' });
@@ -1444,6 +1450,6 @@ test('a machine panel\'s Playtests section (the user 2026-12-15: "have a playtes
 test("the open machine panel redraws when its Mode, Test copies at once or Places agents can't open change, and when a save finishes (QA 2026-12-20: a Mode click said Saved but the panel kept the old mode)", () => {
   const js = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf8');
   const extra = js.match(/const panelExtra = sel\?\.kind === 'machine'\s*\?\s*\[([\s\S]*?)\]\s*:/)?.[1] ?? '';
-  for (const field of ['mode', 'testCopiesMax', 'placesAgentsCantOpen']) assert.match(extra, new RegExp(`selMachine\\?\\.${field}\\b`), `panelExtra watches ${field}`);
+  for (const field of ['mode', 'agentsMayOpen', 'testCopiesMax', 'placesAgentsCantOpen']) assert.match(extra, new RegExp(`selMachine\\?\\.${field}\\b`), `panelExtra watches ${field}`);
   assert.match(extra, /playtestSaid\.entries\(\)/, 'panelExtra watches the Mode section\'s save state');
 });

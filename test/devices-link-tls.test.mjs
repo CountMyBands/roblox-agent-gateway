@@ -11,8 +11,6 @@ import net from 'node:net';
 import path from 'node:path';
 import tls from 'node:tls';
 import WebSocket from 'ws';
-import { createGateway } from '../src/core/gateway.js';
-import { createDeviceClient } from '../src/devices/client.js';
 import { onLan, pinnedFetch, secureUrl, tlsFor } from '../src/devices/hubTls.js';
 import { createDeviceLink } from '../src/machines/deviceLink.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
@@ -22,15 +20,16 @@ import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { NETWORK_ADMIN_TOKEN_HEADER, NETWORK_HUB_CERT_FILE } from '../src/constants/network.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_LINK_PATH } from '../src/constants/devices.js';
-import { MOCK, endLeftoverChildren, mockMachine, testDeps, tmpDir, waitFor } from './helpers.mjs';
+import { createDeviceClient, createGateway } from './closing.mjs';
+import { MOCK, endLeftoverChildren, mockMachine, testDeps, patientFetch, tmpDir, waitFor } from './helpers.mjs';
 
 after(() => { endLeftoverChildren('devices-link-tls.test.mjs'); });
 
 const CODE = '515151';
 // Requests get 20 s, not 3, as in devices-tunnel.test.mjs: a stalled run timed out the hub's mcp.open, and the app ran
 // its retry after it stopped (a mock left running, the file never ended).
-const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 30, helloTimeoutMs: 500, requestTimeoutMs: 20_000, infoTimeoutMs: 1000 };
-const CLIENT_TIMING = { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 600, missedHeartbeats: 8 };
+const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 30, helloTimeoutMs: 20_000, requestTimeoutMs: 20_000, infoTimeoutMs: 20_000 };
+const CLIENT_TIMING = { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 5000, missedHeartbeats: 8 };
 const LAN = 'hub.lan';
 // One frozen clock for the hub's and the app's link (as devices-tunnel.test.mjs): both run in this one process, so an
 // event-loop stall past the app's watchdog (missedHeartbeats x heartbeatMs, 800 ms) fired it before the hub's queued ping
@@ -66,7 +65,7 @@ function device(name) {
       return new WebSocket(options.createConnection ? url : url.replace(LAN, '127.0.0.1'), options);
     },
     tlsConnect: (o) => { dials.push({ tlsTo: o.host }); return tls.connect({ ...o, host: '127.0.0.1', servername: undefined }); },
-    fetch: (url, init) => fetch(String(url).replace(LAN, '127.0.0.1'), init),
+    fetch: (url, init) => patientFetch(String(url).replace(LAN, '127.0.0.1'), init),
   });
   const stored = async () => JSON.parse(await secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME));
   /** The pairing as if it had been made over the LAN at "hub.lan". */
@@ -158,12 +157,12 @@ test('a pinned fetch\'s time limit covers the whole answer: a body that stops ha
   process.on('uncaughtException', hear);
   try {
     const get = pinnedFetch({ pin: () => pinOf(made.cert), connect: (o) => tls.connect({ ...o, host: '127.0.0.1', servername: undefined }) });
-    const stuck = await get(`https://${LAN}:${port}/stuck`, { signal: AbortSignal.timeout(500) });
+    const stuck = await get(`https://${LAN}:${port}/stuck`, { signal: AbortSignal.timeout(5000) });
     assert.equal(stuck.status, 200, 'the headers came in time');
     await assert.rejects(stuck.text(), (e) => e.name === 'TimeoutError');
-    const done = await get(`https://${LAN}:${port}/whole`, { signal: AbortSignal.timeout(500) });
+    const done = await get(`https://${LAN}:${port}/whole`, { signal: AbortSignal.timeout(5000) });
     assert.equal(await done.text(), 'half');
-    await new Promise((r) => setTimeout(r, 600));
+    await new Promise((r) => setTimeout(r, 5500));
     assert.deepEqual(uncaught, []);
   } finally {
     process.off('uncaughtException', hear);

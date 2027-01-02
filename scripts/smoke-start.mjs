@@ -8,19 +8,24 @@
 // The gateway comes from inside the app.asar, with the modules packed there, in observe
 // mode (it never launches, edits or uploads), with no machines, a fresh data folder holding
 // a copy of the live rules.json when one is given (a settings migration that throws on the
-// live values is caught here), and ports the OS picks (never the live 4747/4748/4750/4760/34871). Prints one line:
+// live values is caught here), and ports the OS picks (never the live 4747/4748/4750/4760/34871). Its Electron must also
+// unpack zstd, which saved places are packed with (zstd-check.mjs). Prints one line:
 // "SMOKE OK <version>" and exits 0, or "SMOKE FAILED <why>" and exits 1.
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import zlib from 'node:zlib';
 import { dashboardProblem } from './dashboard-check.mjs';
+import { zstdProblem } from './zstd-check.mjs';
 
 const asar = process.argv[2];
 const liveRules = process.argv[3];
 const fail = (why) => { console.log(`SMOKE FAILED ${String(why).split('\n')[0]}`); process.exit(1); };
 if (!asar || !fs.existsSync(asar)) fail(`no app.asar at ${asar}`);
+const noZstd = await zstdProblem(zlib);
+if (noZstd) fail(`this build can't read saved places: ${noZstd}`);
 
 /** A port the OS has free right now. @returns {Promise<number>} */
 const freePort = () => new Promise((resolve, reject) => {

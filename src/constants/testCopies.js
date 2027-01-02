@@ -4,6 +4,7 @@
 // them"). The settings a person can change are in src/rules/catalog/testCopies.js.
 // Each constant says what it is, why it has this value and where it lived in
 // v2. Conventions: README.md.
+import { ROJO_FIRST_SYNC_SECONDS } from './rojo.js';
 
 // ---------------------------------------------------------------- making the copy
 
@@ -127,7 +128,7 @@ export const TEST_COPIES_PLACE_ID_FROM_PROJECT = true;
  * What agents are told when TEST_COPIES_PLACE_ID_FROM_PROJECT acts; {placeholders} are filled in at runtime.
  * Was the agentText of the fixed rule testCopies.placeIdFromProject.
  */
-export const TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT = 'Which place? {project} has no single servePlaceIds entry to take it from; pass place_id (the published place) or place_file (a .rbxl on the hub PC).';
+export const TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT = 'Which place? {project} has no single servePlaceIds entry to take it from; pass place_id (the published place) or place_file (a .rbxl on the PC you run on).';
 
 /**
  * A test copy is built only from one of its project's own places (servePlaceIds), never another game's.
@@ -294,6 +295,17 @@ export const TEST_COPIES_MACHINE_FOLDER_MAC = '~/.rag/places';
 export const TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS = 3;
 
 /**
+ * The folder in a machine's copy folder that keeps the place files run_playtest sent there from disk (place_file), each
+ * named by its content's sha256.
+ *
+ * Why: the next copy of an unchanged file is made on the machine itself, so the file is not sent again. What is handed out
+ * is hashed first. A kept file no copy was made from for TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS is deleted at the next
+ * delivery, like the folder's other files. Published places are not kept: every save of one is another file.
+ * Applies to: run_playtest
+ */
+export const TEST_COPIES_KEPT_PLACES_SUBDIR = 'kept';
+
+/**
  * Raise "test copies aren't connecting" after this many copies in a row on a machine failed to connect.
  *
  * Why: One failed copy is noise; two in a row (never listed in MCP, on the Start Page, on the login dialog) mean
@@ -442,6 +454,40 @@ export const TEST_COPIES_KEEP_RUNNING_UNLISTED = true;
  * Applies to: run_playtest, open_test_copy
  */
 export const TEST_COPIES_COUNT_UNTRACKED_PROCESSES = true;
+
+/**
+ * Memory that stays free on a machine beside its test copies (bytes): another copy opens only when it fits above this.
+ *
+ * Why: EDU lost 239 of its 375 copies in the day to 2027-01-01 23:50Z. One copy of the big game grows to 14-18 GB within
+ * two minutes and EDU has room for one, but it was given two each time, and its own protection ended the older one.
+ * Applies to: run_playtest, open_test_copy
+ */
+export const TEST_COPIES_MEMORY_KEEP_FREE_BYTES = 4 * 1024 ** 3;
+
+/**
+ * How long a test copy runs before its memory says what a copy takes (s).
+ *
+ * Why: measured on EDU, 2027-01-01: 0.5 GB after 9 s, 2 to 6 GB within the first minute, 14 to 18 GB from about 100 s on.
+ * Applies to: run_playtest, open_test_copy
+ */
+export const TEST_COPIES_MEMORY_GROWN_SECONDS = 90;
+
+/**
+ * How many of the last test copies, on all machines, say what a copy takes.
+ *
+ * Why: enough that one leaking copy does not decide it, few enough to follow a change of game within an hour or so.
+ * Applies to: run_playtest, open_test_copy
+ */
+export const TEST_COPIES_MEMORY_LEARN_FROM = 20;
+
+/**
+ * How long a machine's memory reading counts (ms).
+ *
+ * Why: it is read again with every look for room and every sweep of strays; an older one says nothing about now, and the
+ * number the user set counts alone.
+ * Applies to: run_playtest, open_test_copy
+ */
+export const TEST_COPIES_MEMORY_READING_MS = 30 * 60_000;
 
 /**
  * Never take a window younger than (min).
@@ -687,13 +733,12 @@ export const TEST_COPIES_ROJO_SYNC = true;
 export const TEST_COPIES_ROJO_SYNC_EVERY_COPY = true;
 
 /**
- * How long (s) a copy's one-time sync may take: the plugin's wait for Rojo to say it synced (TEST_COPIES_ROJO_SYNC).
+ * How long (s) a copy's one-time sync may take at most: the plugin's wait for Rojo to say it synced (TEST_COPIES_ROJO_SYNC).
  *
- * Why: a big project's first sync into a fresh window takes some seconds over a tunnel; a minute covers it while
- *   a run waiting on the copy is not held long.
+ * Why: the same as any first sync's (ROJO_FIRST_SYNC_SECONDS). It was a minute for all of it, moving or not.
  * Applies to: TEST_COPIES_ROJO_SYNC
  */
-export const TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS = 60;
+export const TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS = ROJO_FIRST_SYNC_SECONDS;
 
 /**
  * The links a copy's one-time sync may use (TEST_COPIES_ROJO_SYNC): the copy on the project's host, or a tunnel through

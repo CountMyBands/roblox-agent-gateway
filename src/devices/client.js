@@ -62,6 +62,13 @@
 //   blender.find / blender.put / blender.start / blender.status / blender.read / blender.stop / blender.drop
 //                               a Blender job here for the hub's agents (blenderHost.js), when the app passes its Blender
 //                               host: the job's files in pieces and which one is the script, never a program; no window
+//   files.stat / files.list / files.read / files.begin / files.put / files.finish / files.drop / files.tidy /
+//   files.search / files.take / files.piece
+//                               a file here that a running call of this machine's own agents names (filesHost.js)
+//   share.rules / share.stat / share.list / share.open / share.read / share.search / share.take / share.piece / share.close
+//                               a file here for an agent on another PC, behind the checks for sign-ins (shareHost.js)
+//   code.start, .state, .read, .drop, .game, .git
+//                               the code of a project or checkout here, for a test run (codeHost.js)
 // The one thing it starts on the link: its agents' MCP calls
 // (DEVICES_AGENT_MCP_VIA_LINK). agent() passes one HTTP request from the
 // app's own agent endpoint (agentMcp.js) to the hub as {type:'agent'} and
@@ -175,6 +182,7 @@ export { hubBase };
  *   mac?: MacAccess|null,
  *   pluginsDir?: string|null,
  *   rojoHost?: import('./rojoHost.js').RojoHost|null,
+ *   filesHost?: import('./filesHost.js').FilesHost|null, shareHost?: import('./shareHost.js').ShareHost|null, codeHost?: import('./codeHost.js').CodeHost|null,
  *   releaseHost?: import('./releaseHost.js').ReleaseHost|null, blenderHost?: import('./blenderHost.js').BlenderHost|null, repairHost?: import('../machines/repairHost.js').RepairHost|null,
  *   loadMeter?: import('../machines/load.js').LoadMeter,
  *   endLeftovers?: import('../machines/leftoverStudioMcp.js').EndLeftovers|null,
@@ -202,6 +210,9 @@ export { hubBase };
  *   then says this app is too old to host them)
  *   releaseHost: release builds here for the hub's npm run release (releaseHost.js createReleaseHost); null: not offered
  *   blenderHost: Blender jobs here for the hub's agents (blenderHost.js createBlenderHost); null: not offered
+ *   filesHost: files here that this machine's agents name in a call (filesHost.js createFilesHost); null: not offered
+ *   shareHost: files here for agents on other PCs (shareHost.js createShareHost); null: not offered
+ *   codeHost: the code of projects here for test runs (codeHost.js createCodeHost); null: not offered
  *   repairHost: looking into and fixing this machine (machines/repairHost.js createRepairHost); null: not offered
  *   endLeftovers: ends the Studio MCP servers left over here before this app starts its own (index.js passes the real one)
  *   linkSnapshot: what this machine looks like for the hub's Studio link log (index.js passes the real one)
@@ -214,7 +225,7 @@ export { hubBase };
  *   formFactor: this machine's laptop-or-desktop probe (machines/formFactor.js localFormFactor; tests: a fake)
  */
 export function createDeviceClient({
-  secrets, studioMcp, placeHost = null, mac = null, pluginsDir = null, rojoHost = null, releaseHost = null, blenderHost = null, repairHost = null, endLeftovers = null, linkSnapshot = null, loadMeter = createLoadMeter(), version = '', hostname = os.hostname(), platform = process.platform,
+  secrets, studioMcp, placeHost = null, mac = null, pluginsDir = null, rojoHost = null, releaseHost = null, blenderHost = null, filesHost = null, shareHost = null, codeHost = null, repairHost = null, endLeftovers = null, linkSnapshot = null, loadMeter = createLoadMeter(), version = '', hostname = os.hostname(), platform = process.platform,
   timing = {}, log = () => {}, onState = () => {}, onAgentPort = () => {}, fetch: doFetch = fetch, connect = (url, options) => new WebSocket(url, options), now = Date.now, rojoForward = {}, tlsConnect = undefined,
   formFactor = localFormFactor, tunnels: tunnelOptions = {},
 }) {
@@ -275,6 +286,8 @@ export function createDeviceClient({
     state = s;
     // No hub to say when: it refuses this app, or this machine is not paired.
     if (s.state === 'refused' || s.state === 'unpaired') updateAnswered(true);
+    // What the hub said about files here holds for that link only; it says it again on the next.
+    if (s.state !== 'connected') shareHost?.forget();
     try { onState(s); } catch { /* a listener's problem */ }
   }
 
@@ -416,6 +429,7 @@ export function createDeviceClient({
     const send = sendNow;
     if (!send || !hubTakesAgents) return Promise.reject(new LinkDown(downReason()));
     const id = nextAgentId++;
+    const over = filesHost?.calling(req.body);
     return new Promise((resolve, reject) => {
       agentCalls.set(id, { resolve, reject, ...(onPart ? { onPart } : {}) });
       const message = { type: 'agent', id, method: String(req.method ?? 'POST'), headers: req.headers ?? {}, body: req.body, ...(onPart ? { stream: true } : {}) };
@@ -428,7 +442,7 @@ export function createDeviceClient({
       if (send(message)) return;
       agentCalls.delete(id);
       reject(new LinkDown(closingBecause ?? 'it is closing'));
-    });
+    }).finally(() => over?.());
   }
 
   /** This machine's StudioMCP's last lines, kept across its restarts. */
@@ -496,12 +510,18 @@ export function createDeviceClient({
     return {};
   }
 
-  // Probed now, and every dial waits for its answer (the probe's own timeout, MACHINES_FORM_FACTOR_PROBE_TIMEOUT_MS),
-  // so the first hello already says it: the hub reads it only from a hello, and a hello sent before the probe answered
-  // left Devices without the machine's type until its next reconnect.
+  // Probed now, and nothing waits for it: it is only Devices' icon, and a probe that hangs once held every connection
+  // (and the app's quit) up. A hello says it when it is known; an answer that comes later goes over the link by itself.
   /** @type {string|null} */
   let myFormFactor = null;
-  const formFactorProbed = formFactor().then((v) => { myFormFactor = v ?? null; }, () => {});
+  /** What the hub on this link was told (its hello, or a form-factor message). @type {string|null} */
+  let toldFormFactor = null;
+  function tellFormFactor() {
+    if (!sendNow || !myFormFactor || toldFormFactor === myFormFactor) return;
+    toldFormFactor = myFormFactor;
+    sendNow({ type: 'form-factor', formFactor: myFormFactor });
+  }
+  formFactor().then((v) => { myFormFactor = v ?? null; tellFormFactor(); }, () => {});
 
   /** What this machine is, for list_devices (DEVICES_SHARE_SYSTEM_INFO). */
   function systemInfo() {
@@ -593,8 +613,10 @@ export function createDeviceClient({
     'host.writePlaceChunk': (p) => takePiece(p, 'place'),
     'host.writePlace': async (p) => {
       const bytes = takeUpload(p, 'place');
-      return host().writePlace(String(p.name ?? ''), bytes);
+      return host().writePlace(String(p.name ?? ''), bytes, { keepAs: p.keepAs ? String(p.keepAs) : null });
     },
+    // A place file this machine kept (TEST_COPIES_KEPT_PLACES_SUBDIR), found by its content; null: the hub sends it.
+    'host.reusePlace': (p) => need(host().reusePlace, 'keep place files')(String(p.name ?? ''), String(p.sha256 ?? '')),
     'plugin.installChunk': (p) => takePiece(p, 'plugin'),
     // Encrypted LAN sync: the hub's whole list of ports to carry to its relay (rojoForward.js).
     'rojo.forwards': (p) => forwards.set(p.forwards),
@@ -606,6 +628,12 @@ export function createDeviceClient({
     ...(releaseHost ? releaseHost.methods : {}),
     // Blender jobs here for the hub's agents (blenderHost.js): files and a script's name, never a program or a path here.
     ...(blenderHost ? blenderHost.methods : {}),
+    // Files here that a running call of this machine's own agents names (filesHost.js).
+    ...(filesHost ? filesHost.methods : {}),
+    // Files here for agents on other PCs, behind the checks for sign-ins (shareHost.js).
+    ...(shareHost ? shareHost.methods : {}),
+    // The code of projects and checkouts here, for a test run (codeHost.js).
+    ...(codeHost ? codeHost.methods : {}),
     // Looking into this machine and fixing it, for an agent the user gave that power (machines/repairHost.js).
     ...(repairHost ? repairHost.methods : {}),
     // The gateway's Studio plugin, written here; only the gateway's own plugin file names (checkPluginName).
@@ -681,8 +709,7 @@ export function createDeviceClient({
    * @returns {Promise<{welcomed: boolean, rejected: string|null, rejectedBy?: string|null, switched: boolean, reason: string, error?: string|null, lasted: number}>}
    */
   async function dial(route, p) {
-    await formFactorProbed;
-    // Stopped while this waited: stop() found no socket to close, and would wait for ever for one opened now.
+    // Stopped as it was told 'connecting': stop() found no socket to close, and would wait for ever for one opened now.
     if (stopped) return NOT_DIALLED;
     if (!tlsFor(route.url, p)) {
       // The hub takes only TLS on the LAN, and TLS needs the pin: with none, this route is skipped, never dialled plain.
@@ -753,9 +780,10 @@ export function createDeviceClient({
       });
       ws.on('open', () => {
         openedAt = now();
+        toldFormFactor = myFormFactor;
         send({
           type: 'hello', protocol: DEVICES_PROTOCOL_VERSION, machine: p.machine, route: route.kind, routeUrl: route.url, hostname, os: platform,
-          // formFactor: laptop or desktop from its hardware (machines/formFactor.js), for Devices' icon; absent when the probe couldn't tell.
+          // formFactor: laptop or desktop from its hardware (machines/formFactor.js), for Devices' icon; absent while the probe has no answer (tellFormFactor sends it then).
           client: { version, platform, arch: process.arch, ...(myFormFactor ? { formFactor: myFormFactor } : {}) }, capabilities: Object.keys(METHODS),
           ...(agentMcpUrl ? { agentMcp: agentMcpUrl } : {}),
           // Whether this pairing holds the hub's pin (yes/no only): without one the LAN is skipped (DEVICES_LINK_TLS).
@@ -777,6 +805,7 @@ export function createDeviceClient({
             // Tunnels ride this connection now (the hub asks for each again on it).
             tunnels.attach(send, () => ws.bufferedAmount);
             flushAppErrors();
+            tellFormFactor();
             hubTakesAgents = m.agents === true;
             hubSaysWhen = m.updateWait === true;
             askTestsEnded();

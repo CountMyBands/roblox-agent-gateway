@@ -7,7 +7,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { resolvePort } from '../src/core/server.js';
-import { mockMachine, startGateway, textOf, tmpDir, waitFor } from './helpers.mjs';
+import { mcpClient, mockMachine, startGateway, textOf, tmpDir, waitFor } from './helpers.mjs';
 import { GATEWAY_MODE, TOOLS_SKILLS_LIST_DESCRIPTION } from '../src/constants/tools.js';
 import { NETWORK_V3_DEV_PORT } from '../src/constants/network.js';
 import { besidePort } from '../src/core/beside.js';
@@ -140,6 +140,21 @@ test('a missing or unprefixed target_studio_id is refused naming TOOLS_REQUIRE_T
   assert.equal((await decisions('tools.TOOLS_REQUIRE_TARGET_STUDIO_ID')).at(-1).detail.given, 'alpha');
 });
 
+test("Roblox's guides are read without naming a Studio, where agents' places go first, and a tool nobody has is called that", async (t) => {
+  const reads = async (/** @type {string} */ m) => JSON.parse(textOf(await g.gw.backends.get(m).call('mock_call_counts', {}, 5000))).list_roblox_skills ?? 0;
+  for (const [off, asked] of [['main-pc', 'test-mac'], ['test-mac', 'main-pc']]) {
+    await withRules(t, [{ rule: 'studio.launch.agentsMayOpen', scope: 'machine', target: off, value: false }, { rule: 'studio.launch.agentsMayOpen', scope: 'machine', target: asked, value: true }]);
+    const before = [await reads(off), await reads(asked)];
+    await g.call('list_roblox_skills', {});
+    assert.deepEqual([await reads(off), await reads(asked)], [before[0], before[1] + 1], `${off} takes no agents' places`);
+  }
+  for (const given of [undefined, 'test-mac']) {
+    const r = await g.call('list_roblox_skills', { target_studio_id: given });
+    assert.equal(r.isError, false, textOf(r));
+  }
+  assert.match(textOf(await g.call('machine_look', {})), /There is no tool 'machine_look' here/);
+});
+
 test('a tool the target machine does not offer is refused', async () => {
   const r = await g.call('get_console_output', { target_studio_id: 'main-pc:alpha' });
   assert.equal(r.isError, true);
@@ -182,9 +197,8 @@ test('instructions are assembled from the fixed sentences with machine names fil
     { rule: 'machines.mode', scope: 'machine', target: 'test-mac', value: 'both' },
     { rule: 'machines.mode', scope: 'machine', target: 'spare', value: 'both' },
   ]);
-  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
-  const fresh = new Client({ name: 'second-agent', version: '1' });
+  const fresh = mcpClient({ name: 'second-agent', version: '1' });
   await fresh.connect(new StreamableHTTPClientTransport(new URL(g.gw.url)));
   const changed = fresh.getInstructions();
   await fresh.close();
@@ -195,7 +209,7 @@ test('instructions are assembled from the fixed sentences with machine names fil
   // Several machines, the hub among them: every one is listed and the hub is not refused.
   // Three copies on the hub too (its own default is one), so the pick orders by open copies, not by room.
   await withRules(t, [{ rule: 'machines.mode', scope: 'machine', target: 'main-pc', value: 'both' }, { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'main-pc', value: 3 }]);
-  const third = new Client({ name: 'third-agent', version: '1' });
+  const third = mcpClient({ name: 'third-agent', version: '1' });
   await third.connect(new StreamableHTTPClientTransport(new URL(g.gw.url)));
   const both = third.getInstructions();
   await third.close();

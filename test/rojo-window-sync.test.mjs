@@ -16,7 +16,9 @@ import http from 'node:http';
 import path from 'node:path';
 import { createRojoWorld, FakeRojoProcesses } from '../src/features/rojo/fakes.js';
 import { ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_SECRET_HEADER } from '../src/constants/rojo.js';
-import { startGateway, tmpDir } from './helpers.mjs';
+import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
+import { createFeature as createStudios } from '../src/features/studios/index.js';
+import { startGateway, tmpDir, waitFor } from './helpers.mjs';
 import { openBrowser } from './browser.mjs';
 import { startDashboardServer } from './dashboard-server.mjs';
 import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
@@ -112,6 +114,62 @@ test('restart race: plugin for a second place never binds to the first window ho
   assert.equal(harborRow.holds, false);
   assert.equal(harborRow.name, 'its too soon for that');
   assert.ok(picker.windows.every((x) => !/\(placeId:/i.test(String(x.name ?? ''))), 'no picker row has raw (placeId: ...)');
+});
+
+// 2027-01-02 03:43Z: a person pressed Connect in a Studio reopened seconds before. Its window was listed, but it was still
+// loading its place and the read of it unanswered: the Connect was refused, and the project stayed without a sync.
+test('Connect in a window that is still loading its place waits for that window to say which it has, then syncs there; it never goes to another one', async (t) => {
+  const report = (placeId) => ({ content: [{ type: 'text', text: JSON.stringify({ placeId, universeId: 1, creatorId: 1, creatorType: 'User', name: 'Jungle Base', isEdit: true }) }], isError: false });
+  const settle = () => new Promise((r) => { setTimeout(r, 30); }); // not-a-rule: lets the requests under way move on
+  /** Two Studios still loading on one machine, each listed with no name; answer() and giveUp() end the calls one of them has open. */
+  const setup = async (tt) => {
+    const w = await createRojoWorld({ managerPort: 0 });
+    const open = { jb: [], other: [] };
+    const win = w.router.backends.get('win');
+    win.tools.push({ name: 'list_roblox_studios', inputSchema: { type: 'object', properties: {} } });
+    win.call = async (tool, args) => {
+      if (tool === 'list_roblox_studios') return { content: [{ type: 'text', text: JSON.stringify({ studios: [{ id: 'jb' }, { id: 'other' }] }) }], isError: false };
+      return new Promise((resolve, reject) => { open[args.studio_id].push({ resolve, reject }); });
+    };
+    const real = createStudios({ rules: w.rules, activity: w.activity, router: w.router, machines: w.router.backends, deps: {} });
+    for (const name of ['snapshot', 'refreshMachine', 'readPlaces']) w.studios[name] = real.studios[name];
+    const jb = w.feature.api.add({ projectPath: w.project('jungle-base', { name: 'Jungle Base', servePlaceIds: [JUNGLE_BASE_PLACE_ID] }) }).project;
+    await w.feature.start();
+    tt.after(async () => { real.stop(); await w.feature.stop(); });
+    const secret = await w.feature.pluginSecrets.issue('win');
+    let ended = false;
+    const pressed = postPlugin(w.feature.manager.port(), 'connect', {
+      session: 's-new', machine: 'win', placeId: JUNGLE_BASE_PLACE_ID, place: 'Jungle Base', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, project: jb.id,
+    }, secret).finally(() => { ended = true; });
+    await waitFor(() => open.jb.length && open.other.length);
+    return {
+      w, jb, pressed, ended: () => ended, open,
+      answer: async (id, placeId) => { for (const c of open[id].splice(0)) c.resolve(report(placeId)); await settle(); },
+      giveUp: async (id) => { for (const c of open[id].splice(0)) c.reject(new McpError(ErrorCode.RequestTimeout, 'Request timed out')); await settle(); },
+    };
+  };
+
+  await t.test('the first read goes unanswered, the next one is answered: one press is enough', async (tt) => {
+    const s = await setup(tt);
+    await s.giveUp('jb');
+    await waitFor(() => s.open.jb.length);
+    assert.equal(s.ended(), false, 'not refused while its window still loads');
+    await s.answer('jb', JUNGLE_BASE_PLACE_ID);
+    const { body } = await s.pressed;
+    assert.equal(body.ok, true, JSON.stringify(body));
+    assert.equal(body.studioId, 'win:jb', 'at once, though the other window has not answered');
+    assert.equal(s.w.feature.leases.holderOf(s.jb.id)?.studioId, 'win:jb');
+  });
+
+  await t.test('neither window has the place (its own is not listed at all): refused, and nothing syncs', async (tt) => {
+    const s = await setup(tt);
+    await s.answer('other', HARBOR_PLACE_ID);
+    assert.equal(s.ended(), false, 'the last one not read is not taken for it');
+    await s.answer('jb', HARBOR_PLACE_ID);
+    const { body } = await s.pressed;
+    assert.equal(body.reason, 'rojo.ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY');
+    assert.equal(s.w.feature.leases.holderOf(s.jb.id), null);
+  });
 });
 
 test('two windows listed, sync into the second: cached conflicting session is evicted, playSession/startPage are skipped, and legacy (placeId: N) labels are cleaned', async (t) => {

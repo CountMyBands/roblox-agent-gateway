@@ -33,6 +33,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fill, textOf, errorText } from '../../core/text.js';
+import { callerDevice, givenPath, made } from '../../core/callAtWork.js';
 import { faultFromText, faultOf, isFault } from '../../core/fault.js';
 import { readStore } from '../../core/files.js';
 import {
@@ -43,7 +44,7 @@ import {
   PLAYTESTS_SCRIPTED_MAX_ERRORS, PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUOTE_CHARS,
   PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS, PLAYTESTS_TRANSIENT_ERROR_PATTERN,
   PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN, PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES, PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN, PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES,
-  PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN, PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_TEXT, PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_UNITS_SILENT_TEXT,
+  PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN, PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_TEXT, PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_COPY_TAKEN_TEXT, PLAYTESTS_SCRIPTED_UNITS_SILENT_TEXT,
   PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS, PLAYTESTS_SCRIPTED_ASSET_WARNING_TEXT, PLAYTESTS_SCRIPTED_ASSET_REFUSED_PATTERN, PLAYTESTS_SCRIPTED_ASSETS_REFUSED_TEXT,
   PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT, PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN, PLAYTESTS_SCRIPTED_TOKEN_RENEW_EARLIEST_MS, PLAYTESTS_SCRIPTED_TOKEN_RENEW_LATEST_MS,
   PLAYTESTS_SCRIPTED_TOKEN_START_SPREAD_MS, PLAYTESTS_SCRIPTED_TOKEN_TURN_TEXT,
@@ -60,7 +61,7 @@ import {
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS, PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS, PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS,
   PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE, PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS, PLAYTESTS_SCRIPTED_HOSTED_ELSEWHERE_TEXT,
-  PLAYTESTS_SCRIPTED_FOREIGN_PLACE_TEXT, PLAYTESTS_SCRIPTED_GAME_FILE, PLAYTESTS_SCRIPTED_MARKS_NOT_READ_TEXT, PLAYTESTS_SCRIPTED_OTHER_PLACE_TEXT, PLAYTESTS_SCRIPTED_PLACE_LINES_UNUSED_TEXT, PLAYTESTS_SCRIPTED_PLACE_NEEDS_FILE_TEXT,
+  PLAYTESTS_SCRIPTED_FOREIGN_PLACE_TEXT, PLAYTESTS_SCRIPTED_GAME_FILE, PLAYTESTS_SCRIPTED_MARKS_NOT_READ_TEXT, PLAYTESTS_SCRIPTED_OTHER_PLACE_TEXT, PLAYTESTS_SCRIPTED_OTHER_PROJECT_TEXT, PLAYTESTS_SCRIPTED_PLACE_LINES_UNUSED_TEXT, PLAYTESTS_SCRIPTED_PLACE_NEEDS_FILE_TEXT,
   PLAYTESTS_SCRIPTED_PLACE_NO_ROW_TEXT, PLAYTESTS_SCRIPTED_PLACE_ROW_NOT_SET_TEXT, PLAYTESTS_SCRIPTED_PLACE_UNSET, PLAYTESTS_SCRIPTED_SETTINGS_NOT_TAKEN_TEXT,
   PLAYTESTS_SCRIPTED_STAGED_LIST, PLAYTESTS_SCRIPTED_STAGED_MODEL_NOT_PLACED_TEXT, PLAYTESTS_SCRIPTED_STAGED_MODELS_NOT_IN_TEXT, PLAYTESTS_SCRIPTED_STAGED_NO_LIST_TEXT,
 } from '../../constants/playtests.js';
@@ -69,27 +70,32 @@ import {
   REPORT_PART, reportMarkdown, requestLuau, round, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, unitAckLuau, overridesLuau, modelBox, placeModelsLuau, stageModelsLuau, readSettingsLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, UNITS_SUITE, SUITES_FOLDER,
   manualSkippedText, helperNamedText, suiteHelper, suiteManual, unitHelpers, unitModules, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from './harness.js';
+import { DEVICES_CODE_RESTARTED_TEXT, DEVICES_CODE_TWO_PCS_TEXT } from '../../constants/devices.js';
 import { parseOverrides, resolveModule } from './overrides.js';
 import { gameFileOf, notRead, parsePlace, placeText, planPlaces, planSettings, readBack, readGameFile, refusedOverride, suitePlace } from './placeRows.js';
 import { refArgs, refSchema } from './gitRefs.js';
-import { createSources } from './sources.js';
+import { createCodeThere } from './codeThere.js';
+import { createSources, isKeptFormat } from './sources.js';
+import { isIn } from './layers.js';
 import { createCodeCheck, deliveryError } from './codeCheck.js';
 import { createScriptList, eachScript, emptyRoot, namesText, shownPath, shownScript } from './scriptList.js';
+import { placeFileFor } from './placeFile.js';
 import { placeScriptEntries } from './placeScripts.js';
 import { casesRan, compactAnswer, pageAnswer, verdictIsError, verdictOf } from './answer.js';
 import {
-  PLAYTESTS_SCRIPTED_CALL_CODE_UNKNOWN_TEXT, PLAYTESTS_SCRIPTED_HELD_CODE_TEXT, PLAYTESTS_SCRIPTED_HELD_IN_LINE_TEXT, PLAYTESTS_SCRIPTED_HELD_RESTART_TEXT, PLAYTESTS_SCRIPTED_HELD_TEXT, PLAYTESTS_SCRIPTED_HELD_UPDATE_TEXT, PLAYTESTS_SCRIPTED_KEPT_CODE_LOST_TEXT, PLAYTESTS_SCRIPTED_KEPT_FORMAT,
-  PLAYTESTS_SCRIPTED_ASKED_CHANGED_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT, PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES, PLAYTESTS_SCRIPTED_DELIVERY_TEXT, PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT, PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT, PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_NO_LIST_TEXT, PLAYTESTS_SCRIPTED_REMOVED_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS,
+  PLAYTESTS_SCRIPTED_CALL_CODE_UNKNOWN_TEXT, PLAYTESTS_SCRIPTED_HELD_CODE_TEXT, PLAYTESTS_SCRIPTED_HELD_IN_LINE_TEXT, PLAYTESTS_SCRIPTED_HELD_RESTART_TEXT, PLAYTESTS_SCRIPTED_HELD_TEXT, PLAYTESTS_SCRIPTED_HELD_UPDATE_TEXT, PLAYTESTS_SCRIPTED_KEPT_CODE_LOST_TEXT, PLAYTESTS_SCRIPTED_KEPT_FORMAT, PLAYTESTS_SCRIPTED_KEPT_FORMAT_PLAIN,
+  PLAYTESTS_SCRIPTED_ASKED_CHANGED_TEXT, PLAYTESTS_SCRIPTED_PLACE_FILE_SUFFIX, PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT, PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES, PLAYTESTS_SCRIPTED_DELIVERY_TEXT, PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT, PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT, PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_NO_LIST_TEXT, PLAYTESTS_SCRIPTED_REMOVED_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS,
   PLAYTESTS_MACHINE_GAME_FAULT_TEXT, PLAYTESTS_MACHINE_TRIAL_CLIENTS, PLAYTESTS_MACHINE_TRIAL_DID_TEXT, PLAYTESTS_MACHINE_VERDICT_TEXT, PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, PLAYTESTS_SCRIPTED_REPORT_UNREADABLE_TEXT, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
 } from '../../constants/playtests.js';
 import { createAgentTests } from './agentTests.js';
-import { bannedPlace } from '../testCopies/project.js';
+import { bannedPlace, codeOn, fileNameOf, folderOfProject, servedPlaceIds } from '../testCopies/project.js';
+import { sameFile } from '../../machines/placeHost.js';
 import { createMachineHealth } from './machineHealth.js';
 import { causeOf } from '../launch/copyStreaks.js';
 import { createNetwork, parseNetwork } from './network.js';
 import { pickedText, playtestOrder } from '../../core/playtestPick.js';
 import { agentPlay } from '../playtests/agentPlay.js';
-import { inUseText, purposeFrom } from '../../core/testCopy.js';
+import { inBrackets, inUseText, purposeFrom } from '../../core/testCopy.js';
 import playtestRules from '../../rules/catalog/playtests.js';
 import { parseStopResult } from '../images/recordings.js';
 import { sleep as realSleep } from '../../core/sleep.js';
@@ -103,9 +109,10 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @typedef {import('./scriptList.js').ScriptNode} ScriptNode
  * @typedef {import('./scriptList.js').ScriptList} ScriptList
  * @typedef {import('./codeCheck.js').Side} Side
- * @typedef {{id: string, served: import('../rojo/exports.js').Served|null, list: () => ScriptList, placeFile: string, live?: () => Promise<{scripts: Set<string>, problem: string|null}>, models: import('./sources.js').Frozen['models']}} RunCode  the run's frozen code:
+ * @typedef {{id: string, served: import('../rojo/exports.js').Served|null, list: () => ScriptList, placeFile: string, live?: () => Promise<{scripts: Set<string>, problem: string|null}>, models: import('./sources.js').Frozen['models'], place: import('../testCopies/copies.js').RunPlace|null}} RunCode  the run's frozen code:
  *   served: its Rojo server (null: the project maps no files); list: a copy's own list of scripts; placeFile: the name of the project's list of place-only scripts;
- *   live: looks at the live project folder now; answers every script it has had at any look of this run (none: the project maps no files); models: staged_dir's
+ *   live: looks at the live project folder now; answers every script it has had at any look of this run (none: the project maps no files); models: staged_dir's;
+ *   place: the place file its copies are made from (placeFile.js), null for the published place
  * @typedef {import('./harness.js').Tests} Tests
  * @typedef {{id: string, name: string, projectPath: string, host?: string|null}} Project  host: the machine its files are on (none: the hub)
  * @typedef {(name: string, args: Record<string, *>, o?: {timeoutMs?: number}) => Promise<ToolResult>} Forward
@@ -121,20 +128,23 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  *   the gateway's Studio list: a metered multi-client test's server and client Studios (the wire meter); windowAgeMs: a copy's age at Play (the pipeline log)
  * @property {import('../../core/pipelineLog.js').PipelineLog} [pipelineLog]  measured steps (slot holders, Play starts, units answers): <data>/logs/playtest-pipeline.jsonl
  * @property {(args: {target_studio_id: string}) => Promise<*>} [closeStudio]  close_studio's work (the launch feature's closer.close); answers v2's {ok, ...} or a tool result
- * @property {{find: (q: string) => {project: Project}|{error: string}, list?: () => {id: string}[]}} [projects]  the Rojo projects (required to run)
+ * @property {{find: (q: string, near?: string|null) => {project: Project}|{error: string}, list?: () => {id: string}[]}} [projects]  the Rojo projects (required to run)
  * @property {(machine: string) => string|null} [studioAccount]  the Roblox account Studio there runs as, when read (signIn.studioMcp): named in asset warnings
+ * @property {(machine: string) => string|null} [mcpCause]  why copies there can't connect, when Studio's MCP switch is the reason (signIn.studioMcp.causeOf): named on a machine out of the pool
  * @property {Forward} [forward]   execute_luau and video_capture as the router forwards Studio tools; o.timeoutMs is the call's own limit. Default: ctx.router.forward
  * @property {Files} [files]       the hub's disk (default: node fs)
  * @property {{open: (o: import('../rojo/exports.js').ExportInit) => import('../rojo/exports.js').Served, live?: (projectId: string) => Promise<ScriptNode[]>}} [exports]  serves a run's frozen code to its copies (the Rojo feature's; required for a project that maps files);
  *   live: what the live syncs into the project's place serve now
  * @property {import('./gitSources.js').RunGit} [git]  git for change, source_dir and staged_dir (default: git, off the main thread)
- * @property {{readModelFile: (file: string) => {error: string}|{bytes?: Buffer}, insertModels: (target: string, models: {name: string, bytes: Buffer, parentPath: string}[]) => Promise<string|null>}} [models]
+ * @property {Pick<import('../../machines/deviceLink.js').DeviceLink, 'call'|'offers'>} [devices]  the apps of paired PCs, for code there (codeThere.js)
+ * @property {{readModelFile: (file: string, inside?: boolean) => {error: string}|{bytes?: Buffer}, insertModels: (target: string, models: {name: string, bytes: Buffer, parentPath: string}[]) => Promise<string|null>}} [models]
  *   staged_dir's models (the transfer feature's): reading a file, and bringing them into a copy (its answer: why it could not, or null)
  * @property {string} [reportDir]  release-check reports (default: playtests.scripted.reportDir; empty: PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR in the data folder)
  * @property {string} [homeDir]
  * @property {(ms: number) => Promise<void>} [sleep]
  * @property {(fn: () => void, ms: number) => *} [every]  a repeating timer (tests' clock); default setInterval, unref'd
  * @property {() => string} [randomId]
+ * @property {{closedPlaces: (from: string) => ReturnType<typeof import('../../devices/closedPlaces.js').createClosedPlaces>, mayRead: (from: string, on: string|null, path: string) => void, told: (machine: string) => Promise<void>}} [otherPcs]  what of each PC's disk agents on other PCs may have (core/callerFiles.js)
  * @property {() => boolean} [updatePending]  an update waits to stop the app (the router's updateHold): runs still waiting for their first copy take none, and go on in the next gateway (PLAYTESTS_SCRIPTED_KEPT_FORMAT)
  * @property {(machine: string) => {host?: *, problem?: *}} [hostFor]  a machine's OS side (its Studio settings file: network)
  * @property {<T>(machine: string, task: () => Promise<T>, label?: string, o?: {starts?: boolean}) => Promise<T>} [quietWindow]  runs task while no
@@ -171,6 +181,7 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {RunGame[]} games
  * @property {{markdown: string, json: string}|null} report
  * @property {{key: string, old?: *, new: *}[]} [overrides]  run_playtest overrides, set in its copies only (old once a copy applied them)
+ * @property {string} [overridesModule]  the settings module those overrides change, for a next run that names none
  * @property {{incomingReplicationLag: number}} [network]  run_playtest network: the delay its copies played under
  *
  * @typedef {object} Group  one copy's share of a running run, as result_of shows it
@@ -182,6 +193,7 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {ReturnType<typeof countCases>} [tally]  cases so far, by kind (a waiting result_of's progress)
  *
  * @typedef {object} RunCallCtx  a run's context, handed down from the call that started it
+ * @property {import('../../core/callerFiles.js').CallFiles} [files]  whose disk its caller's paths are on
  * @property {string} [intent]
  * @property {Record<string, *>} [rawArgs]
  * @property {string} [session]
@@ -196,6 +208,7 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {() => boolean} [left]     the gateway is stopping and the next one goes on with this run: it must not end
  * @property {() => void} [going]       it got a slot: its wait for an update is over
  * @property {boolean} [resumed]        it goes on from before a restart
+ * @property {() => boolean} [copyTaken] one copy's share: the user took its copy from the run (takeCopy)
  * @property {() => void} [placed]      a copy's share is queued or opening: an async call may answer now
  * @property {Group[]} [groups]
  * @property {Promise<void>[]} [wrapUps]  each copy's Play stop, network restore and close after the run answered (E1)
@@ -389,7 +402,10 @@ export function createFeature(ctx) {
   // The code each run tests, frozen once (sources.js). A gateway without a data folder (tests) keeps it in a temp folder.
   /** @type {ReturnType<typeof createSources>|null} */
   let madeSources = null;
-  const sources = () => (madeSources ??= createSources({ rules: ctx.rules, activity, dataDir: ctx.dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-')), now, sleep, ...(deps.git ? { git: deps.git } : {}), ...(deps.models ? { readModelFile: (/** @type {string} */ file) => /** @type {NonNullable<Deps['models']>} */ (deps.models).readModelFile(file) } : {}) }));
+  const there = deps.devices ? createCodeThere({ rules: ctx.rules, devices: deps.devices, now, ...(deps.otherPcs ? { tellFiles: deps.otherPcs.told } : {}) }) : null;
+  /** The PC of the agent that asks for code, when the code is on another one (null: the hub's own). @param {string|null} on @param {string|null} [device] */
+  const elsewhere = (on, device = callerDevice()) => { const at = device ?? router?.hub?.() ?? null; return at === (on ?? router?.hub?.() ?? null) ? null : at; };
+  const sources = () => (madeSources ??= createSources({ rules: ctx.rules, activity, there, ...(deps.otherPcs ? { closedPlaces: deps.otherPcs.closedPlaces, mayRead: deps.otherPcs.mayRead } : {}), dataDir: ctx.dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-')), now, sleep, ...(deps.git ? { git: deps.git } : {}), ...(deps.models ? { readModelFile: (/** @type {string} */ file, /** @type {boolean|undefined} */ inside) => /** @type {NonNullable<Deps['models']>} */ (deps.models).readModelFile(file, inside) } : {}) }));
   const codeCheck = createCodeCheck({
     luau, callFault, activity, now, sleep, listStudios: () => deps.studios?.list,
     lostError: (r) => (COPY_LOST.test(r.text) ? copyLostError(`the copy stopped answering the code check: ${r.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, [], [], callFault(r)) : null),
@@ -657,9 +673,10 @@ export function createFeature(ctx) {
    * The machines a scripted copy may go to now, with their slots: "Playtests here" on, enabled, connected, signed in,
    * open_test_copy on (testCopies' playtestMachines). A machine's slots are its "Test copies at once"
    * (testCopies.maxPerMachine, the one cap for every copy there) less the copies agents opened there with open_test_copy
-   * (with their server and players), so the two never add up past it. Without that list (a gateway without the test
+   * (with their server and players), so the two never add up past it. One whose memory fits fewer copies than that
+   * (testCopies' fits) counts as that much smaller. Without that list (a gateway without the test
    * copies feature's machine list), one pool of maxCopies() slots, machine ''.
-   * @returns {{id: string, slots: number, cap?: number, others?: number, blender?: number}[]}  blender: the slots of others Blender jobs take
+   * @returns {{id: string, slots: number, cap?: number, others?: number, blender?: number, most?: number}[]}  blender: the slots of others Blender jobs take; most: what the user set, when its memory fits fewer
    */
   function machinesNow() {
     const copies = deps.testCopies?.copies;
@@ -667,9 +684,12 @@ export function createFeature(ctx) {
     if (!listed) return [{ id: '', slots: maxCopies() }];
     return listed.map((id) => {
       const set = Number(ctx.rules.get('testCopies.maxPerMachine', { machine: id }));
-      const cap = Number.isInteger(set) && set > 0 ? set : maxCopies();
+      const most = Number.isInteger(set) && set > 0 ? set : maxCopies();
+      const blender = Number(copies?.blenderSlots?.(id) ?? 0) || 0;
+      const fits = copies?.fits?.(id) ?? null;
+      const cap = fits === null ? most : Math.min(most, fits + blender);
       const others = Number(copies?.openCount?.(id, { others: true }) ?? 0) || 0;
-      return { id, slots: Math.max(0, cap - others), cap, others, blender: Number(copies?.blenderSlots?.(id) ?? 0) || 0 };
+      return { id, slots: Math.max(0, cap - others), cap, others, blender, ...(cap < most ? { most } : {}) };
     });
   }
   /** Why no machine takes a copy now, when they are only out until their trial passes (playtests.takeOutFailingMachines). @returns {string} */
@@ -740,6 +760,31 @@ export function createFeature(ctx) {
    * @param {Pick<SlotWaiter, 'weight'|'avoid'>} w @param {{id: string, slots: number, cap?: number}} m @param {{id: string, slots: number, cap?: number}[]} machines
    */
   const waitsFor = (w, m, machines) => sizeOf(m) >= needOf(w.weight, machines) && allows(w.avoid, m.id, machines, w.weight);
+  /**
+   * The one machine kept free for the first in line, as it starts on one only: where the slots it needs are expected
+   * first, its copies taken to end in the order they took theirs. It stays that one, or the line would fill each in turn
+   * and it never started, until agents' own copies there leave too few: nothing says when those close.
+   * @param {SlotWaiter} head @param {{id: string, slots: number, cap?: number}[]} machines @returns {string|null}
+   */
+  function keptFor(head, machines) {
+    const need = needOf(head.weight, machines);
+    const able = machines.filter((m) => waitsFor(head, m, machines));
+    const could = able.filter((m) => m.slots >= need);
+    const among = could.length ? could : able;
+    if (!among.some((m) => m.id === head.kept)) {
+      /** When the last of the copies that must end there took its slots. @param {{id: string, slots: number}} m */
+      const since = (m) => {
+        let free = m.slots - busyOn(m.id);
+        for (const h of [...holdsNow].filter((o) => o.machine === m.id).sort((a, b) => Date.parse(a.since) - Date.parse(b.since))) {
+          free += h.weight;
+          if (free >= need) return Date.parse(h.since);
+        }
+        return Infinity;
+      };
+      head.kept = among.map((m) => ({ id: m.id, at: since(m) })).sort((a, b) => (a.at === b.at ? 0 : a.at - b.at))[0]?.id;
+    }
+    return head.kept ?? null;
+  }
 
   // ------------------------------------------------------------ assets a copy failed to load
   // PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN: what a copy's Play logged failing to load is reported on the run, never held
@@ -832,7 +877,7 @@ export function createFeature(ctx) {
   const slotsText = () => machinesNow().map((m) => {
     const of = m.cap ?? m.slots;
     const used = busyOn(m.id) + (m.others ?? 0);
-    return `${m.id ? `${m.id} ` : ''}${used} of ${of} in use${used ? ` (${inUseText({ ...heldOn(m.id, (m.others ?? 0) - (m.blender ?? 0)), blender: m.blender })})` : ''}`;
+    return `${m.id ? `${m.id} ` : ''}${used} of ${of} in use${m.most ? ` (its memory fits ${of}, not ${m.most})` : ''}${used ? inBrackets(inUseText({ ...heldOn(m.id, (m.others ?? 0) - (m.blender ?? 0)), blender: m.blender })) : ''}`;
   }).join(', ');
   /**
    * What holds a machine's slots: open copies (run_playtest's and others'), copies still starting,
@@ -884,6 +929,7 @@ export function createFeature(ctx) {
    * @property {string} label
    * @property {number} weight    slots it needs at once (a multi-client copy: its server and players, clients + 1; else 1)
    * @property {number} backfilled  runs let ahead of it into free slots while it waits for its weight (PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS)
+   * @property {string} [kept]    the machine kept free for it while it is the first in line (keptFor)
    * @property {Set<string>} [avoid]  machines that could not run it before (runShare, PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES)
    * @property {() => boolean} ready  its hub save has settled: it may take a slot
    * @property {() => boolean} stays  it takes no slot while an update waits (RunCallCtx)
@@ -922,8 +968,16 @@ export function createFeature(ctx) {
   const roomWaiting = () => /** @type {number} */ (deps.testCopies?.copies?.waitingForRoom?.() ?? 0);
   /** Runs their owner cancelled (PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY), by run id: each copy's share ends at its next step. @type {Set<string>} */
   const cancelled = new Set();
-  /** Why this run's share must stop now (its owner cancelled it), or null. @param {RunCallCtx} callCtx */
-  const cancelledWhy = (callCtx) => (callCtx.runId && cancelled.has(callCtx.runId) ? PLAYTESTS_SCRIPTED_CANCEL_TEXT : null);
+  /** Copies the user took from their run with a button on the dashboard (takeCopy): that share ends at its next step. @type {Set<string>} */
+  const taken = new Set();
+  /**
+   * Why this run's share must stop now (its owner cancelled it, or the user took its copy), or null.
+   * @param {RunCallCtx} callCtx @param {string} [step] what the share is doing, for the answer
+   */
+  const cancelledWhy = (callCtx, step) => {
+    if (callCtx.runId && cancelled.has(callCtx.runId)) return step ? fill(PLAYTESTS_SCRIPTED_CANCEL_AT_TEXT, { step }) : PLAYTESTS_SCRIPTED_CANCEL_TEXT;
+    return callCtx.copyTaken?.() ? fill(PLAYTESTS_SCRIPTED_COPY_TAKEN_TEXT, { step: step ?? 'running' }) : null;
+  };
   /** Throws once the run is cancelled. @param {RunCallCtx} callCtx */
   const halt = (callCtx) => { const why = cancelledWhy(callCtx); if (why) throw new Error(why); };
   /** Told as their run is cancelled: its copies that are still opening. @type {Map<string, Set<() => void>>} */
@@ -1196,8 +1250,8 @@ export function createFeature(ctx) {
   /**
    * Lets the first ready one in line in while its weight fits on some machine (the one with the most slots free); while
    * it fits nowhere, a bounded number of ready runs behind it needing one slot take slots that would sit free
-   * (backfill). A machine the first in line never goes to (its slots could never hold it, or it failed it) takes runs
-   * behind it freely, whatever their size: that takes nothing from it. One needing several slots passes no older run that
+   * (backfill) on the one machine kept free for it (keptFor). Every other machine takes the runs needing one slot behind
+   * it freely, and one it never goes to (its slots could never hold it, or it failed it) runs of any size. One needing several slots passes no older run that
    * waits for that machine, the first in line or not: it would take the slots that one is waiting for. Runs whose hub save is still going keep their place and are passed over until it settles.
    * @returns {boolean} anyone was let in
    */
@@ -1257,14 +1311,15 @@ export function createFeature(ctx) {
       const m = machines.find((o) => o.id === id);
       return m ? { m, never: m } : null;
     };
-    // Only slots that would sit free: on a machine the first in line never goes to (too small for it, or one that failed it),
-    // any run behind it; on one it waits for, PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS runs.
+    // Only slots that would sit free: on the machine kept free for the first in line, PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS
+    // runs; on any other, every run behind it.
+    const kept = keptFor(head, machines);
     /** Where a run behind the first in line may go now. @param {SlotWaiter} x */
     const spareFor = (x) => {
       if (x === head || !goes(x)) return null;
       if (x.weight !== 1) return largeFor(x);
       const open = machines.filter((m) => busyOn(m.id) < m.slots && allows(x.avoid, m.id, machines, 1));
-      const never = open.find((m) => !waitsFor(head, m, machines));
+      const never = open.find((m) => !waitsFor(head, m, machines)) ?? open.find((m) => m.id !== kept);
       const m = never ?? (head.backfilled < PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS ? open.find((o) => busyOn(o.id) + w > o.slots) : undefined);
       return m ? { m, never } : null;
     };
@@ -1418,7 +1473,7 @@ export function createFeature(ctx) {
     // Never launched (or the turn is held to the end): the next launch may go once it ends.
     const opening = need('testCopies').copies.open(
       { project: project.id, purpose, ...(machine ? { machine } : {}) },
-      { ...(callCtx.intent ? { intent: callCtx.intent } : {}), rawArgs: { ...(callCtx.rawArgs ?? {}), purpose }, room, ...(saved ? { saved } : {}), ...(code.served ? { codeFrom: { id: code.served.id, ready: serving } } : {}) },
+      { ...(callCtx.intent ? { intent: callCtx.intent } : {}), rawArgs: { ...(callCtx.rawArgs ?? {}), purpose }, room, ...(saved ? { saved } : {}), ...(code.served ? { codeFrom: { id: code.served.id, ready: serving } } : {}), ...(code.place ? { runPlace: code.place } : {}) },
     ).finally(() => {
       launched();
       // A cancelled run's copy still opening keeps the code's server until it is done.
@@ -1444,6 +1499,8 @@ export function createFeature(ctx) {
       throw new Error(`could not open a test copy: ${roomGone}`);
     }
     const target = value?.opened?.target_studio_id;
+    // The user closed or restarted it while it was still being made ready: theirs now, so nothing here closes it.
+    if (target && taken.has(String(target))) throw Object.assign(new Error(PLAYTESTS_SCRIPTED_COPY_TAKEN_TEXT), { copyTaken: true });
     // A run_playtest copy is a playtest by making (TEST_COPIES_FLAG_UNPLAYED).
     if (target) need('testCopies').copies.notePlaytest?.(String(target));
     const connected = Boolean(value?.ok && target && value.opened?.status === 'connected');
@@ -1510,6 +1567,29 @@ export function createFeature(ctx) {
   }
   /** @type {Map<string, Promise<{closed: boolean, settled: Promise<void>}>>} closes in flight (or stranded), by copy */
   const closes = new Map();
+
+  /**
+   * The user's own Close, Restart or Save on a copy (launch/userActions.js): the run using it lets go first, so its share
+   * ends at its next step (PLAYTESTS_SCRIPTED_COPY_TAKEN_TEXT) and neither closes the copy nor opens another. Its slot
+   * frees once work is done. A window no run uses: just the work.
+   * @template T @param {string} target @param {() => Promise<T>} work @returns {Promise<T>}
+   */
+  async function takeCopy(target, work) {
+    const copies = deps.testCopies?.copies;
+    const run = copies?.runOf?.(target) ?? recent.find((r) => r.state === 'running' && r.copies.includes(target))?.id ?? null;
+    if (!openCopies.has(target) && !(run && live.has(run))) return work();
+    // Already closing: the run is done with it.
+    if (closes.has(target)) return work();
+    openCopies.delete(target);
+    taken.add(target);
+    copies?.leaveRun?.(target);
+    activity.event({ type: 'run-playtest', by: 'you', machine: machineOf(target), studio: target, message: `Ended the playtest in ${target}${run ? ` (${run})` : ''} from the dashboard` });
+    const working = work();
+    const done = working.then(() => {}, () => {}).then(() => ({ closed: true, settled: Promise.resolve() }));
+    closes.set(target, done);
+    void done.then(() => { if (closes.get(target) === done) closes.delete(target); });
+    return working;
+  }
 
   /** Closes a copy; answers why it failed, or null once it closed. @param {string} target @returns {Promise<string|null>} */
   async function tryClose(target) {
@@ -1658,6 +1738,7 @@ export function createFeature(ctx) {
     ...(ctx.dataDir ? { dataDir: ctx.dataDir } : {}), ...(deps.sleep ? { sleep: deps.sleep } : {}),
     known: (machine) => router?.backends?.has?.(machine) !== false,
     waited: () => slotQueue.some((w) => w.ready()),
+    copyCause: (machine) => deps.mcpCause?.(machine) ?? null,
     // Runs in line go on at once when a machine comes back, and hear why they wait when the last one leaves.
     changed: () => { admit(); moved(); },
   });
@@ -1867,15 +1948,16 @@ export function createFeature(ctx) {
   /**
    * Stops the clip a Studio is recording in its Play client and reads where it went. Through the router, so the
    * recordings hook copies the clip to <data>/recordings/<id>/ on the hub as it does for video_capture.
-   * @param {string} studio @returns {Promise<{clip: string, clipWarning?: string}>}
+   * @param {string} studio @returns {Promise<{clip?: string, clipWarning?: string, clipError?: string}>}
    */
   async function stopClip(studio) {
     const stopped = await call('video_capture', { target_studio_id: studio, is_start: false, datamodel_type: 'Client' });
     const parsed = stopped.isError ? null : parseStopResult(stopped.result);
     const video = typeof parsed?.artifacts?.video === 'string' ? parsed.artifacts.video : null;
-    const clip = video || stopped.text.slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS);
-    if (video && !parsed?.machine_artifacts) return { clip, clipWarning: `the clip was not copied to the hub; it is on '${machineOf(studio)}' at ${video}, and Studio clears that folder later` };
-    if (video && parsed?.machine_artifacts?.video === video) return { clip, clipWarning: `the clip stayed on '${machineOf(studio)}': ${(parsed.gateway_warnings ?? []).join(' ').slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}` };
+    if (!video) return { clipError: `Studio gave no clip: ${stopped.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}` };
+    const clip = video;
+    if (!parsed?.machine_artifacts) return { clip, clipWarning: `the clip was not copied to the hub; it is on '${machineOf(studio)}' at ${video}, and Studio clears that folder later` };
+    if (parsed.machine_artifacts.video === video) return { clip, clipWarning: `the clip stayed on '${machineOf(studio)}': ${(parsed.gateway_warnings ?? []).join(' ').slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}` };
     return { clip };
   }
 
@@ -1967,7 +2049,7 @@ export function createFeature(ctx) {
     let neverJoined = null;
     /** @type {string|null} whose fault it is that the copy's last answer was no report (callFault) */
     let unread = null;
-    /** @type {{studio: string|null, error?: string, clip?: string, clipWarning?: string}|null} the clip of the test's first player */
+    /** @type {{studio: string|null, error?: string, clip?: string, clipWarning?: string, clipError?: string}|null} the clip of the test's first player */
     let filming = null;
     /** Whether its machine got the test's server and every player up (playtests.takeOutFailingMachines). @param {boolean} ok @param {string} [why] */
     const broughtUp = (ok, why = '') => {
@@ -2061,7 +2143,7 @@ export function createFeature(ctx) {
     }
     const metered = metering ? await metering : null;
     /** What the clip of the test's first player gave (a clip asked for that never started says why). */
-    const film = !clip ? {} : filming?.clip ? { clip: filming.clip, ...(filming.clipWarning ? { clipWarning: filming.clipWarning } : {}) } : { clipError: filming?.error ?? 'the test ended before its first player could be recorded' };
+    const film = !clip ? {} : filming?.clip ? { clip: filming.clip, ...(filming.clipWarning ? { clipWarning: filming.clipWarning } : {}) } : { clipError: filming?.error ?? filming?.clipError ?? 'the test ended before its first player could be recorded' };
     const wireLines = metered ? [...metered.lines, ...(metered.note ? [`${session.join(', ')}: ${metered.note}`] : [])] : [];
     if (neverJoined) return { report: { Ok: false, Cases: [notRunCase('(harness)', '(join)', neverJoined, 'roblox', { Side: 'Server', Clients: clients })] }, errors: [], wire: wireLines, notes: [], ...film };
     /** @type {Record<string, *>|null} */
@@ -2138,6 +2220,8 @@ export function createFeature(ctx) {
         await sleep(PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS);
         raw = 'PENDING';
       }
+      // The user took the copy: what answered before it stands (runInCopy).
+      if (callCtx.copyTaken?.()) break;
       halt(callCtx);
       let response = null;
       try { response = JSON.parse(raw); } catch { /* not JSON */ }
@@ -2211,7 +2295,8 @@ export function createFeature(ctx) {
     // The hub save (TEST_COPIES_SAVE_HUB_STUDIOS_FIRST) runs while the run waits in line, holding no slot and no launch
     // turn: the run keeps its place and takes a slot once it has settled (admit).
     const saveFirst = deps.testCopies?.copies?.saveFirst;
-    const saving = saved ?? (saveFirst ? saveFirst(project.id).catch((/** @type {unknown} */ e) => ({ status: 'failed', windows: [], error: errorText(e) })) : null);
+    // A place file is taken as it is on the disk: no Studio is saved for it.
+    const saving = code.place ? null : saved ?? (saveFirst ? saveFirst(project.id).catch((/** @type {unknown} */ e) => ({ status: 'failed', windows: [], error: errorText(e) })) : null);
     let saveSettled = !saving;
     /** @type {{status?: string, seconds?: number}|null} the settled save, for the answer when open() does not echo it */
     let saveResult = null;
@@ -2233,6 +2318,7 @@ export function createFeature(ctx) {
     callCtx.going?.();
     /** @type {string|null} */
     let target = null;
+    callCtx = { ...callCtx, copyTaken: () => target !== null && taken.has(target) };
     /** @type {number|null} when the copy was open and connected */
     let openedAt = null;
     // No test ran yet: a failure now that is the machine's (MACHINE_FAULT) sends the share back in line (runShare).
@@ -2251,6 +2337,8 @@ export function createFeature(ctx) {
     const reports = [];
     /** @type {Set<string>} the suites that answered (passed, failed or reported not run), in this copy */
     const answered = new Set();
+    /** The suites with a case in those reports. */
+    const reported = () => new Set(reports.flatMap((r) => (r.Cases ?? []).map((/** @type {*} */ c) => c.Suite)));
     /** What a copy's inject said about its place's loading (the pipeline log's play-start lines). @type {number|null} */
     let loadQueue = null;
     try {
@@ -2516,6 +2604,8 @@ export function createFeature(ctx) {
         // Play could not be stopped between sessions: the next one cannot start.
         if (out.playNotStopped) throw new Error(`Play could not be stopped in ${target} before its next Play session`);
       }
+      // Taken by the user before every suite had answered.
+      if (callCtx.copyTaken?.() && suites.some((name) => !reported().has(name))) halt(callCtx);
       // One report for the copy: every session's cases.
       if (reports.length) out.suiteReport = mergeReports(reports);
       if (logged.length) out.errors = logged.slice(-PLAYTESTS_SCRIPTED_MAX_ERRORS);
@@ -2540,10 +2630,19 @@ export function createFeature(ctx) {
     } catch (e) {
       // A share of a cancelled run says so, at the step it was at, whatever the cancel broke there (a closed copy's
       // "not connected" is the cancel's doing, not the machine's): PLAYTESTS_SCRIPTED_CANCEL_AT_TEXT.
-      out.error = cancelledWhy(callCtx) ? fill(PLAYTESTS_SCRIPTED_CANCEL_AT_TEXT, { step: group.doing || group.phase }) : errorText(e);
+      const step = group.doing || group.phase;
+      out.error = cancelledWhy(callCtx, step) ?? (/** @type {*} */ (e)?.copyTaken ? fill(PLAYTESTS_SCRIPTED_COPY_TAKEN_TEXT, { step }) : errorText(e));
       const fault = /** @type {*} */ (e)?.fault;
       if (isFault(fault) && !cancelledWhy(callCtx)) out.fault = fault;
       out.timing = timing;
+      // The user took the copy: what answered keeps its results, the suites left are not run, and nothing goes back in line.
+      if (/** @type {*} */ (e)?.copyTaken || callCtx.copyTaken?.()) {
+        Object.assign(out, { copyTaken: true, fault: 'user' });
+        const left = testsBegan ? suites.filter((name) => !reported().has(name)) : [];
+        const notRun = left.length ? [{ Ok: false, Cases: left.map((name) => notRunCase(name, '(not run)', out.error, 'user', { Side: 'Server' })) }] : [];
+        if (reports.length || notRun.length) out.suiteReport = mergeReports([...reports, ...notRun]);
+        return out;
+      }
       if (/** @type {*} */ (e)?.held && !cancelledWhy(callCtx)) { out.held = true; return out; }
       if (!testsBegan && !/** @type {*} */ (e)?.deliveryFault && !cancelledWhy(callCtx) && (/** @type {*} */ (e)?.machineFault || MACHINE_FAULT.test(out.error))) out.machineFault = (target ? machineOf(target) : slot.machine) || '?';
       // It did not hold the run's code: what answered before (on code that was checked) keeps its results.
@@ -2614,6 +2713,7 @@ export function createFeature(ctx) {
             closing_seconds: round((now() - results.at) / SECOND) - stopSeconds, close_seconds: closeSeconds, closed: closing.closed, held_seconds: round(held / SECOND),
           });
           holdsNow.delete(hold);
+          if (copy) taken.delete(copy);
           giveSlot(slot.machine, Math.min(1, slot.weight));
         };
         if (closing.closed) release();
@@ -2697,6 +2797,7 @@ export function createFeature(ctx) {
       return {
         ...r,
         ...(c.r.unitReport ? { unitReport: c.r.unitReport } : {}),
+        ...(c.r.clip && !r.clip ? { clip: c.r.clip } : {}),
         ...(c.partial || r.suiteReport ? { suiteReport: mergeReports([c.partial, r.suiteReport].filter(Boolean)) } : {}),
         ...(errors.length ? { errors: errors.slice(-PLAYTESTS_SCRIPTED_MAX_ERRORS) } : {}),
         notes: [...(c.r.notes ?? []), ...(r.notes ?? []), ...(again ? [fill(c.text, { suites: what, to: r.target_studio_id ? machineOf(r.target_studio_id) : '?', from: c.from, why: c.why })] : [])],
@@ -2733,13 +2834,13 @@ export function createFeature(ctx) {
      */
     const carry = (broken, partial, r, text) => {
       carried = { from: broken.machine, why: broken.why, suites: broken.suites, units: broken.units, partial: carried ? mergeReports([carried.partial, partial].filter(Boolean)) : partial, r: carried ? merged(r, false) : r, text };
-      share = { ...share, unit: broken.units, suites: broken.suites, sessions: share.sessions.map((/** @type {string[]} */ x) => x.filter((name) => broken.suites.includes(name))).filter((/** @type {string[]} */ x) => x.length), clip: false };
+      share = { ...share, unit: broken.units, suites: broken.suites, sessions: share.sessions.map((/** @type {string[]} */ x) => x.filter((name) => broken.suites.includes(name))).filter((/** @type {string[]} */ x) => x.length), clip: share.clip && !r.clip };
     };
     for (let tries = 0; ; ) {
-      const { machineFault, playCrash, copyLost, delivery, partial, notUp, notUpOn, notUpAt, landed, wrapped, held, ...r } = await runInCopy(project, tests, label, callCtx, { ...share, again: back || tries + crashes + losses + deliveries > 0, avoid });
+      const { machineFault, playCrash, copyLost, delivery, partial, notUp, notUpOn, notUpAt, landed, wrapped, held, copyTaken, ...r } = await runInCopy(project, tests, label, callCtx, { ...share, again: back || tries + crashes + losses + deliveries > 0, avoid });
       // A share sent back in line saves the hub Studios again for its fresh copy: the run's first save is minutes old.
       share = { ...share, saved: null };
-      if (cancelledWhy(callCtx) || stopping) return answer(r, false);
+      if (cancelledWhy(callCtx) || stopping || copyTaken) return answer(r, false);
       if (held) { back = true; continue; }
       if (copyLost && !copyLost.suites.length && !copyLost.units) {
         // Lost after every suite had answered (reading its logs, stopping Play): the results stand.
@@ -2774,9 +2875,7 @@ export function createFeature(ctx) {
         });
         // What the copy answered while it held the run's code stands.
         if (partial || r.unitReport) {
-          const { clip } = share;
           carry(delivery, partial, r, PLAYTESTS_SCRIPTED_DELIVERY_TEXT);
-          share = { ...share, clip: clip && !r.clip };
         }
         continue;
       }
@@ -2812,10 +2911,13 @@ export function createFeature(ctx) {
    */
   async function runProject(project, args, callCtx, onOpened, id) {
     const started = now();
-    const base = { project: { id: project.id, name: project.name } };
+    // Said also when nothing could be tested: which PC's folder was looked at.
+    const on = args.code_on ?? hostOf(project);
+    const base = { project: { id: project.id, name: project.name }, ...codeOn(on, callCtx.files?.device, router?.hub?.(), args.source_dir ?? folderOfProject(project.projectPath)) };
     const halted = () => { halt(callCtx); if (stopping) throw Object.assign(new Error('the gateway is stopping'), { keep: callCtx.left?.() }); };
     // Fetching main, or another checkout's work, may take a while: the call has its answer meanwhile.
-    if (args.change || args.source_dir || args.staged_dir || args.ref) callCtx.placed?.();
+    // On another PC, its app opens only what a running call names: it has done that first (began).
+    if (!on && (args.change || args.source_dir || args.staged_dir || args.ref)) callCtx.placed?.();
     const held = heldPlace(project, callCtx);
     /** @type {import('./sources.js').Frozen} */
     let frozen;
@@ -2830,9 +2932,17 @@ export function createFeature(ctx) {
         kept = await read;
         halted();
       }
-      if (kept && 'code' in kept) { frozen = kept; callCtx.kept?.(id); } else frozen = await sources().freeze({ earlier: kept?.atCall ?? null, onKept: () => callCtx.kept?.(id), id, project, change: args.change ?? null, sourceDir: args.source_dir ?? null, stagedDir: args.staged_dir ?? null, ref: args.ref ?? null, linkedRefs: args.linked_refs ?? null, halt: halted, say: callCtx.progress, line: held });
+      // Its app opened that folder for the call, which the restart ended (DEVICES_CODE_RESTARTED_TEXT).
+      const folder = args.source_dir ?? args.staged_dir;
+      if (callCtx.resumed && !kept && on && folder) throw Object.assign(new Error(fill(DEVICES_CODE_RESTARTED_TEXT, { folder, machine: on })), { fault: 'gateway' });
+      // A project on another PC names its place file there, and its app freezes it with the code.
+      const placeThere = hostOf(project) !== null && args.place_file == null;
+      const local = (kept && 'code' in kept) || placeThere ? null : placeFileFor({ project, asked: args.place_file, files });
+      if (local && 'error' in local) throw Object.assign(new Error(local.error), { fault: 'yours' });
+      if (kept && 'code' in kept) { frozen = kept; callCtx.kept?.(id); } else frozen = await sources().freeze({ localPlace: local?.file ?? null, localPlaceAs: args.place_as ?? null, placeThere, earlier: kept?.atCall ?? null, onKept: () => callCtx.kept?.(id), id, project, on, inRepo: args.in_repo ?? null, began: () => callCtx.placed?.(), change: args.change ?? null, sourceDir: args.source_dir ?? null, stagedDir: args.staged_dir ?? null, stagedAs: args.staged_as ?? null, stagedInside: args.staged_inside, askedFrom: elsewhere(on, args.asked_from ?? null), ref: args.ref ?? null, linkedRefs: args.linked_refs ?? null, halt: halted, say: callCtx.progress, line: held });
       // Neither its code nor what the folder held at the call was on the disk yet when the gateway stopped.
       if (callCtx.resumed && !kept) frozen.code.changed_since_call = fill(PLAYTESTS_SCRIPTED_CALL_CODE_UNKNOWN_TEXT, { time: clockOf(frozen.code.taken_at) });
+      placeTaken.add(id);
       held.settled();
     } catch (e) {
       held.leave();
@@ -2844,7 +2954,9 @@ export function createFeature(ctx) {
     try {
       if (frozen.mapsFiles) {
         served = /** @type {import('../rojo/exports.js').Served} */ (need('exports').open({
-          id, from: { id: project.id, name: project.name, folderPath: path.dirname(project.projectPath) }, projectFile: frozen.projectFile, placeIds: frozen.placeIds, marker: frozen.marker,
+          id, from: { id: project.id, name: project.name, folderPath: hostOf(project) ? frozen.repoDir : path.dirname(project.projectPath) }, projectFile: frozen.projectFile, marker: frozen.marker,
+          // A place file has no id: its copies sync as the one only this run's project file names.
+          placeIds: frozen.place ? [...frozen.placeIds, frozen.marker] : frozen.placeIds,
         }));
       }
       return await runFrozen({ project, args, callCtx, onOpened, started, base, frozen, served, held });
@@ -2910,8 +3022,24 @@ export function createFeature(ctx) {
   }
 
   /**
+   * The other registered projects of this one's checkout, and the places each serves: those whose files are in the same
+   * folder on the same PC. That folder is where a run finds its tests and the game's playtest file, so they have the same
+   * suites; another worktree or PC with the same repo is another folder.
+   * @param {Project} project @returns {import('./placeRows.js').OtherProject[]}
+   */
+  function besideProject(project) {
+    const projects = need('projects');
+    return (projects.list?.() ?? []).flatMap(({ id }) => {
+      const found = projects.find(id);
+      const p = 'project' in found ? found.project : null;
+      if (!p?.projectPath || p.id === project.id || (p.host ?? null) !== (project.host ?? null) || !sameFile(folderOfProject(p.projectPath), folderOfProject(project.projectPath))) return [];
+      return [{ id: p.id, name: p.name, placeIds: servedPlaceIds(p) }];
+    });
+  }
+
+  /**
    * What each place's copies have set, and which suites play as it (placeRows.js), from the game's playtest file in the
-   * run's frozen code. out: the answer's fields on suites left out.
+   * run's frozen code. out: the answer's fields on suites left out, or to run in another project.
    * @param {{project: Project, tests: Tests, frozen: import('./sources.js').Frozen, args: Record<string, *>, suites: string[], wantUnits: boolean, allSuites: boolean, overrides: OverridePlan|null, out: Record<string, *>}} o
    * @returns {{groups: (import('./placeRows.js').PlaceGroup & {settings: import('./placeRows.js').SettingsPlan|null})[], badLines: {suite: string, why: string}[], notes: string[], error?: string}}
    */
@@ -2930,11 +3058,17 @@ export function createFeature(ctx) {
     try { game = readGameFile(text); } catch (e) { return { ...none, error: errorText(e) }; }
     const where = resolveModule(frozen.projectFile, game.settings, files);
     if ('error' in where) return { ...none, error: where.error };
-    const split = planPlaces({ game, tests, suites, units: wantUnits, everySuite: allSuites, asked: args.playsAs, project: { name: project.name, file: path.basename(project.projectPath), placeIds: frozen.placeIds } });
+    const belongs = (/** @type {{suite: string, place: number}[]} */ all) => namesText(all.map((s) => `${s.suite} belongs to place ${s.place}`));
+    const split = planPlaces({ game, tests, suites, units: wantUnits, everySuite: allSuites, asked: args.playsAs, others: () => besideProject(project), project: { id: project.id, name: project.name, file: fileNameOf(project.projectPath), placeIds: frozen.placeIds } });
     if ('error' in split) return { ...none, error: split.error };
+    if ('runIn' in split) {
+      // Every suite by name, for the calls to make; the text has the first few.
+      out.run_in = split.runIn;
+      return { ...none, error: fill(PLAYTESTS_SCRIPTED_OTHER_PROJECT_TEXT, { suites: belongs(split.foreign), project: project.name, split: split.runIn.map((r) => `${playedText({ units: r.unit === true, suites: r.suites })} in ${r.name} (project '${r.project}')`).join('; ') }) };
+    }
     if (split.leftOut.length) {
       const n = split.leftOut.length;
-      out.other_place = fill(PLAYTESTS_SCRIPTED_OTHER_PLACE_TEXT, { count: `${n} ${n === 1 ? 'suite' : 'suites'}`, suites: namesText(split.leftOut.map((s) => `${s.suite} belongs to place ${s.place}`)) });
+      out.other_place = fill(PLAYTESTS_SCRIPTED_OTHER_PLACE_TEXT, { count: `${n} ${n === 1 ? 'suite' : 'suites'}`, suites: belongs(split.leftOut) });
       // Every one of them, in the whole answer.
       out.other_place_suites = split.leftOut;
     }
@@ -2944,7 +3078,7 @@ export function createFeature(ctx) {
       if ('error' in settings) return { ...none, error: settings.error };
       groups.push({ ...group, settings });
     }
-    const own = new Set([...frozen.placeIds, ...(game.alsoPlays[path.basename(project.projectPath)] ?? [])]);
+    const own = new Set([...frozen.placeIds, ...(game.alsoPlays[fileNameOf(project.projectPath)] ?? [])]);
     const notes = groups.filter((g) => g.place !== null && !own.has(g.place)).map((g) => fill(PLAYTESTS_SCRIPTED_FOREIGN_PLACE_TEXT, { suites: playedText(g), place: String(g.place), project: project.name }));
     return { groups, badLines: split.bad, notes };
   }
@@ -3040,7 +3174,7 @@ export function createFeature(ctx) {
     const soloCount = solos.reduce((a, b) => a + b, 0);
     // One hub save for the game's copies in this run, started before they join the line (copies.saveFirst).
     const saveFirst = deps.testCopies?.copies?.saveFirst;
-    const saved = saveFirst ? saveFirst(project.id).catch((/** @type {unknown} */ e) => ({ status: 'failed', windows: [], error: errorText(e) })) : null;
+    const saved = saveFirst && !frozen.place ? saveFirst(project.id).catch((/** @type {unknown} */ e) => ({ status: 'failed', windows: [], error: errorText(e) })) : null;
     // What the live project folder has: looked at now, once the place is saved, and as each copy is checked, so a file that
     // was renamed or deleted since the save is still known as the folder's.
     /** @type {Set<string>} */
@@ -3064,7 +3198,7 @@ export function createFeature(ctx) {
     const listMs = now() - listAt;
     const { file: placeFile, list: placeList } = frozen.placeScripts;
     /** @type {RunCode} */
-    const code = { id: frozen.id, served, list: () => createScriptList({ root: structuredClone(root), fileOf: frozen.fileOf, placeList }), placeFile, models: frozen.models, ...(served ? { live } : {}) };
+    const code = { id: frozen.id, served, list: () => createScriptList({ root: structuredClone(root), fileOf: frozen.fileOf, placeList }), placeFile, models: frozen.models, place: frozen.place && { ...frozen.place, syncAs: frozen.marker }, ...(served ? { live } : {}) };
     const asked = Math.max(1, Math.min(Number(args.copies) || PLAYTESTS_SCRIPTED_DEFAULT_COPIES, maxCopies(), Math.max(1, soloCount)));
     // From here to taking the slots (runInCopy, up to its first wait) nothing waits, so the count holds.
     const { copies, why } = soloCount > 1 ? copiesNow(asked, label, soloCount, held.group) : { copies: asked, why: null };
@@ -3142,7 +3276,7 @@ export function createFeature(ctx) {
       ...(runs.some((r) => r.account_warning) ? { account_warning: runs.filter((r) => r.account_warning).map((r) => r.account_warning).join('; ') } : {}),
       // TEST_COPIES_STALE_SOURCE_TEXT: a copy built while the project's sync was down: its results may test old code.
       ...(runs.some((r) => r.stale_source) ? { stale_source: true } : {}),
-      ...(runs.some((r) => r.overrides) ? { overrides: /** @type {*} */ (runs.find((r) => r.overrides)).overrides } : {}),
+      ...(runs.some((r) => r.overrides) ? { overrides: /** @type {*} */ (runs.find((r) => r.overrides)).overrides, ...(args.overridePlan ? { overrides_module: args.overridePlan.module } : {}) } : {}),
       // run_playtest network: the delay, and per copy where it played and what its machine's Studio settings held after.
       ...(args.networkLag ? { network: { incomingReplicationLag: args.networkLag } } : {}),
       ...(runs.some((r) => r.audio_warning) ? { audio_warning: /** @type {*} */ (runs.find((r) => r.audio_warning)).audio_warning } : {}),
@@ -3184,17 +3318,18 @@ export function createFeature(ctx) {
   }
 
   /**
-   * Why a project can't be tested from here, or null: its files are on another machine, never the hub's folder of the
-   * same path (PLAYTESTS_SCRIPTED_HOSTED_ELSEWHERE_TEXT). @param {Project} project @returns {string|null}
+   * The paired PC a project's files are on, or null on the hub. Its app reads them (codeThere.js), never the hub: a folder of the
+   * same path here is another one. @param {Project} project @returns {string|null}
    */
-  const hostedElsewhere = (project) => (project.host && project.host !== router?.hub?.() ? fill(PLAYTESTS_SCRIPTED_HOSTED_ELSEWHERE_TEXT, { project: project.name, host: project.host }) : null);
+  const hostOf = (project) => (project.host && project.host !== router?.hub?.() ? project.host : null);
 
   /**
-   * Every Rojo project on the hub, one per repo (PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO), and why each one hosted
-   * on another machine (elsewhere) or on the user's list (leftOut) is left out.
+   * Every Rojo project on the PC the caller runs on, one per repo (PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO), and why each one
+   * on another machine (elsewhere, PLAYTESTS_SCRIPTED_HOSTED_ELSEWHERE_TEXT) or on the user's list (leftOut) is left out.
+   * @param {string|null} near that PC; null: the hub
    * @returns {{projects: Project[], elsewhere: string[], leftOut: string[]}}
    */
-  function allProjects() {
+  function allProjects(near) {
     const projects = need('projects');
     const seen = new Set();
     /** @type {Project[]} */
@@ -3207,11 +3342,10 @@ export function createFeature(ctx) {
       const found = projects.find(listed.id);
       const project = 'project' in found ? found.project : null;
       if (!project?.projectPath) continue;
-      const away = hostedElsewhere(project);
-      if (away) { elsewhere.push(away); continue; }
+      if (hostOf(project) !== near) { elsewhere.push(fill(PLAYTESTS_SCRIPTED_HOSTED_ELSEWHERE_TEXT, { project: project.name, host: project.host ?? router?.hub?.(), id: project.id })); continue; }
       const offLimits = placeOffLimits(project);
       if (offLimits) { leftOut.push(`${project.name}: ${offLimits}`); continue; }
-      const repo = path.dirname(project.projectPath).toLowerCase();
+      const repo = String(folderOfProject(project.projectPath)).toLowerCase();
       if (PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO && seen.has(repo)) continue;
       seen.add(repo);
       out.push(project);
@@ -3236,6 +3370,7 @@ export function createFeature(ctx) {
     for (const id of [...sessions.keys()]) if (!keep.has(id)) sessions.delete(id);
     const going = new Set(recent.filter((r) => r.state === 'running').map((r) => r.id));
     for (const id of [...asked.keys()]) if (!going.has(id)) asked.delete(id);
+    for (const id of placeTaken) if (!going.has(id)) placeTaken.delete(id);
   };
   /**
    * What each running run was asked, for the next gateway to go on with it while it has no copy (PLAYTESTS_SCRIPTED_KEPT_FORMAT).
@@ -3243,6 +3378,8 @@ export function createFeature(ctx) {
    * @type {Map<string, Asked>}
    */
   const asked = new Map();
+  /** Runs whose code and place file are frozen: what they were given is not read again. @type {Set<string>} */
+  const placeTaken = new Set();
   /** Runs to go on with from before the restart, oldest first (start()). @type {{record: TestRun, was: Asked}[]} */
   const resumes = [];
   /** Their kept code is read one after another: it is the same disk. @type {Promise<void>} */
@@ -3260,6 +3397,13 @@ export function createFeature(ctx) {
   let saveAgain = false;
   /** Why the runs' last write did not reach the disk; null: it did. @type {string|null} */
   let unsavedWhy = null;
+  /** Each kept answer as JSON, made once: an ended run's answer stays as it is. @type {WeakMap<object, string>} */
+  const answersAsJson = new WeakMap();
+  const answerJson = (/** @type {*} */ value) => {
+    const json = answersAsJson.get(value) ?? JSON.stringify(value);
+    answersAsJson.set(value, json);
+    return json;
+  };
   const saveRuns = () => {
     if (!runsFile || runsLoadError) return Promise.resolve();
     if (saving) { saveAgain = true; return saving; }
@@ -3267,12 +3411,12 @@ export function createFeature(ctx) {
       do {
         saveAgain = false;
         try {
-          const kept = Object.fromEntries(recent.filter((r) => answers.has(r.id)).map((r) => [r.id, answers.get(r.id)]));
+          const kept = recent.filter((r) => answers.has(r.id)).map((r) => `${JSON.stringify(r.id)}:${answerJson(answers.get(r.id))}`).join(',');
           const waiting = Object.fromEntries(recent.filter((r) => r.state === 'running' && !r.copies.length && asked.has(r.id)).map((r) => {
             const entry = live.get(r.id);
             return [r.id, { ...asked.get(r.id), ...(entry ? { heldSince: entry.heldSince, heldMs: entry.heldMs } : {}) }];
           }));
-          const text = `${JSON.stringify({ runs: recent, answers: kept, waiting })}\n`;
+          const text = `{"runs":${JSON.stringify(recent)},"answers":{${kept}},"waiting":${JSON.stringify(waiting)}}\n`;
           await fs.promises.mkdir(path.dirname(runsFile), { recursive: true });
           await fs.promises.writeFile(`${runsFile}.tmp`, text, 'utf8');
           await fs.promises.rename(`${runsFile}.tmp`, runsFile);
@@ -3335,7 +3479,7 @@ export function createFeature(ctx) {
    */
   const finishedAnswer = (run, value) => {
     const file = fullAnswerPath(run.id);
-    const compact = compactAnswer(value, { run: run.id, budget: answerChars(), verbose: value.verbose === true, fullAnswer: file && fs.existsSync(file) ? file : null });
+    const compact = compactAnswer(value, { run: run.id, budget: answerChars(), verbose: value.verbose === true, fullAnswer: file && fs.existsSync(file) ? made(file) : null });
     return { value: { ...compact, ...notSaved(run) }, isError: verdictIsError(compact.verdict) };
   };
   let cutOff = false;
@@ -3349,7 +3493,7 @@ export function createFeature(ctx) {
       for (const r of saved.runs.slice(0, PLAYTESTS_SCRIPTED_RECENT_RUNS)) {
         if (!r?.id) continue;
         const was = r.state === 'running' && !r.copies?.length ? saved.waiting?.[r.id] : null;
-        if (was?.format === PLAYTESTS_SCRIPTED_KEPT_FORMAT) {
+        if (isKeptFormat(was?.format)) {
           // It had no copy yet: it goes on (start()), and its code is not swept meanwhile.
           resumes.unshift({ record: r, was });
           asked.set(r.id, was);
@@ -3372,15 +3516,19 @@ export function createFeature(ctx) {
    * open_test_copy's harness option: writes the game's PlayTest harness and its unit modules and suites from the repo
    * on disk into an open copy, as run_playtest does (an existing Runner is replaced), so a hand-driven playtest has the
    * Runner too. Never throws: the answer says what went in or why not.
-   * @param {string} projectRef @param {string} target
+   * @param {string} projectRef @param {string} target @param {string|null} [from] the folder of a ref's code @param {string|null} [note]
    * @returns {Promise<{ok: true, units: number, suites: string[], note: string}|{ok: false, error: string}>}
    */
-  async function injectHarness(projectRef, target, from = null) {
+  async function injectHarness(projectRef, target, from = null, note = null) {
     const found = deps.projects?.find(projectRef);
     if (!found || !('project' in found)) return { ok: false, error: found && 'error' in found ? found.error : `No Rojo project '${projectRef}'.` };
     const project = found.project;
-    const away = hostedElsewhere(project);
-    if (away) return { ok: false, error: away };
+    const on = hostOf(project);
+    if (on && !from) {
+      // Its tests are on another PC: the whole of its code is taken from there as it is now, for these files of it.
+      const frozen = await sources().freeze({ id: `copy_${crypto.randomUUID()}`, project, on, askedFrom: elsewhere(on) });
+      try { return await injectHarness(projectRef, target, frozen.repoDir, `The harness and tests were written in from '${on}'; the game code is the copy's.`); } finally { await frozen.drop(); }
+    }
     const repoDir = from ?? path.dirname(project.projectPath);
     const tests = discoverTests(repoDir, files);
     if (!hasHarness(tests)) return { ok: false, error: `${project.name} has no PlayTest harness with a ${RUNNER_MODULE} (looked for PlayTest/${SERVER_MODULE}.lua, ${CLIENT_MODULE}.lua and ${RUNNER_MODULE}.lua under ${repoDir}/src).` };
@@ -3391,7 +3539,7 @@ export function createFeature(ctx) {
       return { ok: false, error: `writing the harness into the copy failed: ${e instanceof Error ? e.message : e}` };
     }
     activity.event({ type: 'run-playtest', machine: machineOf(target), studio: target, message: `wrote ${project.name}'s PlayTest harness and tests into ${target} (open_test_copy harness: true)` });
-    return { ok: true, units: unitModules(tests).length, suites: suiteNames(tests), note: from ? 'The harness and tests are those of the ref.' : "The harness and tests were written in from disk; the game code is the copy's (the saved place)." };
+    return { ok: true, units: unitModules(tests).length, suites: suiteNames(tests), note: note ? note : from ? 'The harness and tests are those of the ref.' : "The harness and tests were written in from disk; the game code is the copy's (the saved place)." };
   }
 
   /**
@@ -3402,15 +3550,15 @@ export function createFeature(ctx) {
    */
   async function codeAt(projectRef, { ref, linkedRefs }) {
     const found = need('projects').find(projectRef);
-    const error = 'error' in found ? found.error : hostedElsewhere(found.project);
-    if (error) throw Object.assign(new Error(error), { fault: 'yours' });
+    if ('error' in found) throw Object.assign(new Error(found.error), { fault: 'yours' });
     const { project } = found;
     const id = `copy_${crypto.randomUUID()}`;
-    const frozen = await sources().freeze({ id, project, ref, linkedRefs });
+    const on = hostOf(project);
+    const frozen = await sources().freeze({ id, project, on, askedFrom: elsewhere(on), ref, linkedRefs });
     try {
       if (!frozen.mapsFiles) throw Object.assign(new Error(`${project.name}'s project file maps no files at ${ref}, so there is no code to put in a copy`), { fault: 'yours' });
       const served = /** @type {import('../rojo/exports.js').Served} */ (need('exports').open({
-        id, from: { id: project.id, name: project.name, folderPath: path.dirname(project.projectPath) }, projectFile: frozen.projectFile, placeIds: frozen.placeIds, marker: frozen.marker,
+        id, from: { id: project.id, name: project.name, folderPath: on ? frozen.repoDir : path.dirname(project.projectPath) }, projectFile: frozen.projectFile, placeIds: frozen.placeIds, marker: frozen.marker,
       }));
       return {
         id, repoDir: frozen.repoDir, code: frozen.code, ready: async () => { await Promise.all([served.use(), frozen.whole]); },
@@ -3464,10 +3612,10 @@ export function createFeature(ctx) {
   /**
    * The kept runs of a project the agent names by id, name or label (or 'all'), newest first: by its id, as two projects
    * may share a name. By name alone only for a run kept without an id, or a project the gateway no longer has.
-   * @param {string} query @returns {TestRun[]}
+   * @param {string} query @param {RunCallCtx} callCtx @returns {TestRun[]}
    */
-  const runsOf = (query) => {
-    const found = !query || query.toLowerCase() === 'all' ? null : deps.projects?.find(query);
+  const runsOf = (query, callCtx) => {
+    const found = !query || query.toLowerCase() === 'all' ? null : deps.projects?.find(query, callCtx.files?.device ?? null);
     const project = found && 'project' in found ? found.project : null;
     const name = (project?.name ?? query).toLowerCase();
     return recent.filter((r) => (project && r.projectId ? r.projectId === project.id : r.project.toLowerCase() === name));
@@ -3482,14 +3630,14 @@ export function createFeature(ctx) {
    */
   function findRun(which, query, callCtx) {
     if (which !== 'last') return recent.find((r) => r.id === which);
-    const mine = runsOf(query);
+    const mine = runsOf(query, callCtx);
     if (ofSeveral(mine)) return undefined;
     return mine.find((r) => callCtx.session && sessions.get(r.id) === callCtx.session) ?? mine[0];
   }
 
-  /** The answer for a run that is not kept (refused: nothing to read). @param {string} which @param {string} query */
-  function notKept(which, query) {
-    const runs = query ? runsOf(query) : [];
+  /** The answer for a run that is not kept (refused: nothing to read). @param {string} which @param {string} query @param {RunCallCtx} callCtx */
+  function notKept(which, query, callCtx) {
+    const runs = query ? runsOf(query, callCtx) : [];
     const known = runs.map((r) => `${r.id} (${r.state}, started ${r.startedAt})`);
     const error = which === 'last' && !query
       ? "run 'last' needs project: the game whose newest run you want."
@@ -3500,11 +3648,11 @@ export function createFeature(ctx) {
   }
 
   /** @param {Project} project */
-  const offLimitsPlace = (project) => bannedPlace(project, {}, ctx.rules.get('playtests.placesAgentsCantPlaytest'));
+  const offLimitsPlace = (project, asked = null) => bannedPlace(project, asked == null ? {} : { place_file: asked }, ctx.rules.get('playtests.placesAgentsCantPlaytest'));
 
   /** Why a project may not be tested (playtests.placesAgentsCantPlaytest), put down as a Decision, or null. @param {Project} project @returns {string|null} */
-  function placeOffLimits(project) {
-    const place = offLimitsPlace(project);
+  function placeOffLimits(project, asked = null) {
+    const place = offLimitsPlace(project, asked);
     if (!place) return null;
     return activity.decide({ rule: 'playtests.placesAgentsCantPlaytest', action: 'refuse', summary: `Refused run_playtest of ${project.name}: place ${place} is on the Places agents can't playtest list`, detail: { place, project: project.id } }).forAgent();
   }
@@ -3524,7 +3672,7 @@ export function createFeature(ctx) {
    */
   async function resultOf(which, query, callCtx, waitSeconds) {
     const run = findRun(which, query, callCtx);
-    if (!run) return notKept(which, query);
+    if (!run) return notKept(which, query, callCtx);
     const entry = live.get(run.id);
     if (run.state === 'running' && entry && waitSeconds > 0) {
       const sink = callCtx.progress;
@@ -3571,7 +3719,7 @@ export function createFeature(ctx) {
    */
   function pageOf(which, query, from, callCtx) {
     const run = findRun(which, query, callCtx);
-    if (!run) return notKept(which, query);
+    if (!run) return notKept(which, query, callCtx);
     if (run.state === 'running') return { value: stateAnswer(run), isError: false };
     const value = wholeAnswer(run);
     const page = pageAnswer(value, { run: run.id, from, budget: answerChars(), verbose: value.verbose === true });
@@ -3661,11 +3809,47 @@ export function createFeature(ctx) {
     return crypto.createHash('sha256').update(JSON.stringify(sorted(picked))).digest('hex');
   };
 
+  /** What toolRun and foldersOf add to a run's arguments. */
+  const OWN_NOTES = new Set(['place_as', 'code_on', 'in_repo', 'staged_as', 'staged_inside', 'asked_from']);
+
+  /**
+   * Where source_dir and staged_dir are, and how the run takes them (docs/EVERY-PC.md): on the PC of the project, as on the hub;
+   * with a project of the hub and a folder on the caller's own PC, source_dir is read by the app there, as a checkout of the same
+   * repo, and staged_dir is copied here.
+   * @param {Project} project @param {{source: string|null, staged: string|null}} given @param {RunCallCtx} callCtx
+   * @returns {Promise<{refused: string}|{source_dir: string|null, staged_dir: string|null, code_on?: string, in_repo?: {file: string, origin: string}, staged_as?: string, staged_inside?: boolean}>}
+   */
+  async function foldersOf(project, { source, staged }, callCtx) {
+    const host = hostOf(project);
+    const caller = callCtx.files;
+    /** @type {{source_dir: string|null, staged_dir: string|null, code_on?: string, in_repo?: {file: string, origin: string}, staged_as?: string, staged_inside?: boolean}} */
+    const out = { source_dir: source, staged_dir: staged, ...(host ? { code_on: host } : {}) };
+    for (const [argument, given] of /** @type {[('source_dir'|'staged_dir'), string|null][]} */ ([['source_dir', source], ['staged_dir', staged]])) {
+      if (given === null) continue;
+      const at = caller?.where(given, { inPlace: true }) ?? { machine: null, path: given };
+      out[argument] = at.path;
+      if (at.machine === host) continue;
+      if (!caller || host || !at.machine) return { refused: fill(DEVICES_CODE_TWO_PCS_TEXT, { argument, path: at.path, machine: at.machine ?? router?.hub?.(), project: project.name, host: host ?? router?.hub?.() }) };
+      const folder = await caller.stat(at, { within: /** @type {string[]} */ (ctx.rules.get('transfer.insert.allowedFolders')) });
+      if (folder.kind !== 'folder') return { refused: `${argument} ${at.path} is not a folder` };
+      if (argument === 'source_dir') {
+        try { Object.assign(out, { code_on: at.machine, in_repo: await sources().whereIs(project.projectPath) }); } catch (e) { return { refused: errorText(e) }; }
+      } else Object.assign(out, { staged_dir: await caller.copy(at), staged_as: at.path, staged_inside: folder.inside === true });
+    }
+    return out;
+  }
+
   /**
    * @param {Record<string, *>} args @param {RunCallCtx} callCtx
    * @returns {Promise<{value: Record<string, *>, isError: boolean}>}
    */
   async function toolRun(args, callCtx) {
+    // What the gateway itself notes about a call's paths is never the caller's to say.
+    const given = /** @type {Record<string, *>} */ (Object.fromEntries(Object.entries(args).filter(([name]) => !OWN_NOTES.has(name))));
+    // place_file of an agent on another PC is a copy here: the run says the file as that agent wrote it.
+    const placeAs = given.place_file == null ? null : givenPath(String(given.place_file).trim());
+    args = placeAs === null || placeAs === String(given.place_file).trim() ? given : { ...given, place_as: placeAs };
+    if (callCtx.files?.device) args = { ...args, asked_from: callCtx.files.device };
     const query = String(args.project ?? '').trim();
     if (!query) return refusedAnswer("Name the project (see rojo_projects), or 'all'.");
     if (typeof args.cancel === 'string' && args.cancel.trim()) return cancelRun(args.cancel.trim(), callCtx);
@@ -3676,10 +3860,14 @@ export function createFeature(ctx) {
     }
     const background = typeof args.async === 'boolean' ? args.async : PLAYTESTS_SCRIPTED_ASYNC_DEFAULT;
     // PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS: a call sent again with its key gets the run it started, never a second one.
-    // Nothing below waits until startRun has recorded the key, so two calls with one key cannot both start a run.
+    // Another PC may be asked about the project before startRun has recorded the key: a second call with it waits for that.
     const key = PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS && typeof args.idempotency_key === 'string' ? args.idempotency_key.trim() : '';
     if (key && runsLoadError) return refusedAnswer(runsLoadError.message);
-    const digest = key ? argsDigest(args) : '';
+    // The PC the caller runs on: a name of a project, and a folder, are meant there first.
+    const near = callCtx.files?.device ?? null;
+    // Each call brings its own copy of a place file: the same file is known by its path there.
+    const digest = key ? argsDigest({ ...args, ...(near ? { near } : {}), ...(args.place_as ? { place_file: null } : {}) }) : '';
+    while (key && starting.has(key)) await starting.get(key);
     const same = key ? recent.find((r) => r.idempotencyKey === key) : undefined;
     if (same) {
       if (same.argsDigest !== digest) return refusedAnswer(fill(PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, { key, run: same.id }), { run: same.id });
@@ -3692,23 +3880,53 @@ export function createFeature(ctx) {
       const out = finishedAnswer(same, wholeAnswer(same));
       return { ...out, value: { ...out.value, resent: true } };
     }
+    /** Called once the run is recorded, or the call refused. @type {() => void} */
+    let recorded = () => {};
+    if (key) {
+      /** @type {Promise<unknown>} */
+      const mine = new Promise((resolve) => { recorded = () => { if (starting.get(key) === mine) starting.delete(key); resolve(undefined); }; });
+      starting.set(key, mine);
+    }
+    try { return await begin(args, callCtx, { query, near, background, idem: key ? { key, digest } : null, recorded }); } finally { recorded(); }
+  }
+
+  /** The calls with an idempotency_key whose run is not recorded yet. @type {Map<string, Promise<unknown>>} */
+  const starting = new Map();
+
+  /**
+   * Checks what a new run was asked, and starts it.
+   * @param {Record<string, *>} args @param {RunCallCtx} callCtx
+   * @param {{query: string, near: string|null, background: boolean, idem: {key: string, digest: string}|null, recorded: () => void}} o
+   * @returns {Promise<{value: Record<string, *>, isError: boolean}>}
+   */
+  async function begin(args, callCtx, { query, near, background, idem, recorded }) {
     /** @type {Project[]} */
     let projects;
     if (query.toLowerCase() === 'all') {
-      const all = allProjects();
+      const all = allProjects(near);
       projects = all.projects;
       const notTested = [...all.leftOut, ...all.elsewhere];
       if (notTested.length && !projects.length) return refusedAnswer(notTested.join(' '));
       if (all.elsewhere.length) args = { ...args, elsewhere: all.elsewhere };
       if (all.leftOut.length) args = { ...args, leftOut: all.leftOut };
     } else {
-      const found = need('projects').find(query);
+      const found = need('projects').find(query, near);
       if ('error' in found) return refusedAnswer(found.error);
-      const away = hostedElsewhere(found.project);
-      if (away) return refusedAnswer(away);
-      const offLimits = placeOffLimits(found.project);
+      const offLimits = placeOffLimits(found.project, args.place_file);
       if (offLimits) return refusedAnswer(offLimits);
       projects = [found.project];
+    }
+    // place_file, or the one the project names (placeFile.js): looked at again as the run takes it.
+    if (args.place_file != null && query.toLowerCase() === 'all') return refusedAnswer("place_file is one game's place: run one project, not 'all'.");
+    /** What is beside the project file of a project on another PC. @type {Awaited<ReturnType<import('./codeThere.js').CodeThere['game']>>|null} */
+    let beside = null;
+    if (query.toLowerCase() !== 'all') {
+      const host = hostOf(projects[0]);
+      try { if (host && there) beside = await there.game(host, projects[0].projectPath); } catch (e) { return refusedAnswer(errorText(e)); }
+      const local = host && args.place_file == null ? beside?.place ?? null : placeFileFor({ project: projects[0], asked: args.place_file, files, others: need('projects').list?.() ?? [] });
+      if (local && 'error' in local) return refusedAnswer(local.error);
+      const offLimits = host && local ? placeOffLimits(projects[0], local.file) : null;
+      if (offLimits) return refusedAnswer(offLimits);
     }
     // ref: which commits (gitRefs.js). Whether they are there is found as the run starts.
     const at = refArgs(args);
@@ -3728,9 +3946,13 @@ export function createFeature(ctx) {
       const from = args.source_dir == null ? null : String(args.source_dir).trim();
       if (from === '') return refusedAnswer('source_dir is empty.');
       const staged = args.staged_dir == null ? null : String(args.staged_dir).trim();
-      if (staged !== null && !path.isAbsolute(staged)) return refusedAnswer('staged_dir is the full path of a folder on the hub.');
-      if (staged !== null && !files.exists(path.join(staged, PLAYTESTS_SCRIPTED_STAGED_LIST))) return refusedAnswer(fill(PLAYTESTS_SCRIPTED_STAGED_NO_LIST_TEXT, { folder: staged, list: PLAYTESTS_SCRIPTED_STAGED_LIST }));
-      args = { ...args, change, source_dir: from, staged_dir: staged };
+      const where = await foldersOf(projects[0], { source: from, staged }, callCtx);
+      if ('refused' in where) return refusedAnswer(where.refused);
+      if (where.staged_dir !== null && !where.code_on) {
+        if (!path.isAbsolute(where.staged_dir)) return refusedAnswer('staged_dir is the full path of a folder.');
+        if (!files.exists(path.join(where.staged_dir, PLAYTESTS_SCRIPTED_STAGED_LIST))) return refusedAnswer(fill(PLAYTESTS_SCRIPTED_STAGED_NO_LIST_TEXT, { folder: staged, list: PLAYTESTS_SCRIPTED_STAGED_LIST }));
+      }
+      args = { ...args, change, ...where };
     }
     // place (PLAYTESTS_SCRIPTED_GAME_FILE): which of the game's places every suite plays as.
     const playsAs = parsePlace(args.place);
@@ -3744,18 +3966,22 @@ export function createFeature(ctx) {
     if (projects.length === 1 && query.toLowerCase() !== 'all') {
       // The run reads it again in its own frozen code; when that is the project folder, a mistake in it answers now.
       const its = !args.change && !args.source_dir && !args.staged_dir && !args.ref;
-      const text = files.readFile(gameFileOf(path.dirname(projects[0].projectPath)));
+      const text = hostOf(projects[0]) ? beside?.text ?? null : files.readFile(gameFileOf(path.dirname(projects[0].projectPath)));
       try { game = text === null ? null : readGameFile(text); } catch (e) { if (its) return refusedAnswer(errorText(e)); }
       if (its && !game && playsAs.place != null) return refusedAnswer(fill(PLAYTESTS_SCRIPTED_PLACE_NEEDS_FILE_TEXT, { file: PLAYTESTS_SCRIPTED_GAME_FILE }));
     }
     // overrides (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY): checked and found now, so a bad one answers before any copy opens.
-    if (game && args.overrides != null && args.overrides_module == null) args = { ...args, overrides_module: game.settings };
+    // No module named: the game file's settings, else the one this project's newest tested run with overrides named.
+    if (args.overrides != null && args.overrides_module == null && projects.length === 1) {
+      const module = game?.settings ?? runsOf(projects[0].id, callCtx).filter((r) => r.overridesModule && (r.state === 'passed' || r.state === 'failed')).sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0]?.overridesModule;
+      if (module) args = { ...args, overrides_module: module };
+    }
     const asked = parseOverrides(args.overrides, args.overrides_module);
     if (asked && 'error' in asked) return refusedAnswer(asked.error);
     if (asked) {
       if (query.toLowerCase() === 'all' || projects.length !== 1) return refusedAnswer("overrides name one game's settings: run one project, not 'all'.");
       // The run finds it in its own frozen code; when that is the project folder, a wrong path answers now.
-      const where = args.change || args.source_dir || args.staged_dir || args.ref ? null : resolveModule(projects[0].projectPath, String(args.overrides_module), files);
+      const where = args.change || args.source_dir || args.staged_dir || args.ref || hostOf(projects[0]) ? null : resolveModule(projects[0].projectPath, String(args.overrides_module), files);
       if (where && 'error' in where) return refusedAnswer(where.error);
       const settingsAt = game && where ? resolveModule(projects[0].projectPath, game.settings, files) : null;
       // The game's own words on a key no run may pass, before anything is frozen or opened.
@@ -3772,7 +3998,8 @@ export function createFeature(ctx) {
     /** @type {() => void} */
     let placed = () => {};
     const isPlaced = new Promise((resolve) => { placed = () => resolve(undefined); });
-    const { record, entry } = startRun(projects, args, callCtx, placed, key ? { key, digest } : null);
+    const { record, entry } = startRun(projects, args, callCtx, placed, idem);
+    recorded();
     if (!background) return endOf(record, entry, callCtx);
     // In the background: answer once a copy is queued or opening (a run that ends before, such as one with no tests, answers whole).
     await Promise.race([entry.done, isPlaced]);
@@ -3830,7 +4057,7 @@ export function createFeature(ctx) {
       id: `run_${randomId()}`, label: projects.length === 1 ? fill(PLAYTESTS_SCRIPTED_RUN_LABEL, { project: projects[0].name }) : fill(PLAYTESTS_SCRIPTED_RUN_LABEL, { project: 'all' }),
       project: projects.length === 1 ? projects[0].name : 'all', ...(projects.length === 1 ? { projectId: projects[0].id } : {}), state: 'running', startedAt: new Date(startedAt).toISOString(), finishedAt: null, seconds: null,
       intent: callCtx.intent ?? null, copies: [], games: [], report: null,
-      ...(args.overridePlan ? { overrides: args.overridePlan.overrides.map((/** @type {*} */ o) => ({ key: o.key, new: o.value })) } : {}),
+      ...(args.overridePlan ? { overrides: args.overridePlan.overrides.map((/** @type {*} */ o) => ({ key: o.key, new: o.value })), overridesModule: args.overridePlan.module } : {}),
       ...(args.networkLag ? { network: { incomingReplicationLag: args.networkLag } } : {}),
       ...(idem ? { idempotencyKey: idem.key, argsDigest: idem.digest } : {}),
     };
@@ -3852,7 +4079,7 @@ export function createFeature(ctx) {
     const entry = { done: /** @type {*} */ (null), finished: false, detached: false, sinks: new Set(), groups: [], doing: '', stays: () => false, calls: new Set(), collects: new Set(), heldSince: again?.was.heldSince ?? null, heldMs: again?.was.heldMs ?? 0 };
     if (callCtx.progress) entry.sinks.add(callCtx.progress);
     live.set(record.id, entry);
-    asked.set(record.id, { format: PLAYTESTS_SCRIPTED_KEPT_FORMAT, projects: projects.map((p) => p.id), args, ...(callCtx.session ? { session: callCtx.session } : {}), ...(callCtx.rawArgs ? { rawArgs: callCtx.rawArgs } : {}) });
+    asked.set(record.id, { format: args.place_file != null || [...OWN_NOTES].some((name) => args[name] !== undefined) || projects.some((p) => hostOf(p)) ? PLAYTESTS_SCRIPTED_KEPT_FORMAT : PLAYTESTS_SCRIPTED_KEPT_FORMAT_PLAIN, projects: projects.map((p) => p.id), args, ...(callCtx.session ? { session: callCtx.session } : {}), ...(callCtx.rawArgs ? { rawArgs: callCtx.rawArgs } : {}) });
     prune();
     const persisted = saveRuns();
     // Its request and every game's code are on the disk: from here the next gateway can go on with it.
@@ -3970,16 +4197,17 @@ export function createFeature(ctx) {
     inputSchema: {
       type: 'object',
       properties: {
-        project: { type: 'string', description: "Rojo project (rojo_projects), or 'all'." },
+        project: { type: 'string', description: "Rojo project (rojo_projects), or 'all': every one on the PC you run on. Its code is read on the PC it is on." },
         suites: { description: "Suite names, or 'all' (default; leaves out suites with a '-- manual' line, which run only when named, and '-- helper' modules, which are no suites). [] runs units only.", anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'string' }] },
         unit: { type: 'boolean', description: `Run PlayTest/${UNITS_FOLDER} first. Default: only when suites is 'all' (a release check); named suites run without them.` },
         filter: { type: 'string', description: 'Only unit modules whose name contains this.' },
         copies: { type: 'integer', minimum: 1, description: `Copies to spread suites over at once, at most the Copies per run setting; fewer while others wait in line, each share still in its own Play session. Default ${PLAYTESTS_SCRIPTED_DEFAULT_COPIES}.` },
         clients: { type: 'integer', minimum: 1, description: `Play every suite asked with a server and this many clients (at most the Players in a multiplayer test setting), each suite in its own test. A suite can ask itself with a '-- clients = N' line, and for its clients' network KB/s per phase with '-- wire = true'.` },
         change: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'The files this run is about, as paths in the project folder: it then tests the newest main plus only these, leaving out everything else unfinished there. List every file you added, edited or deleted. Default: the whole project folder as it is now.' },
-        source_dir: { type: 'string', description: "Only when your task tells you to test a git worktree: its folder on the hub. The run tests that worktree's files as they are (commits, uncommitted edits and new files) merged with the newest main; a conflict ends it before anything opens, naming the files. A linked repo beside the worktree is used in place of the project folder's. Your worktree is not changed. Default: the registered project folder." },
-        staged_dir: { type: 'string', description: `A folder on the hub with work that is not in the project folder yet: the run tests the newest main plus its code and its Roblox model files, in its own copies only. Its ${PLAYTESTS_SCRIPTED_STAGED_LIST} says what to take: {"code": "src" (the folder in it whose files lie by their path in the repo), "gone": [repo files to leave out], "models": [{"file", "parent": "ReplicatedStorage.Assets", "roots": [names of its top instances], "instances": how many it holds with them, "replace": true to take out what has those names there}]}. Models go in in that order and hold no scripts. Anything that is not as the list says leaves the run untested. With change: each file in one of the two.` },
+        source_dir: { type: 'string', description: "Only when your task tells you to test a git worktree: its folder, on the PC you run on. The run tests that worktree's files as they are (commits, uncommitted edits and new files) merged with the newest main; a conflict ends it before anything opens, naming the files. A linked repo beside the worktree is used in place of the project folder's. Your worktree is not changed. Default: the registered project folder." },
+        staged_dir: { type: 'string', description: `A folder, on the PC you run on, with work that is not in the project folder yet: the run tests the newest main plus its code and its Roblox model files, in its own copies only. Its ${PLAYTESTS_SCRIPTED_STAGED_LIST} says what to take: {"code": "src" (the folder in it whose files lie by their path in the repo), "gone": [repo files to leave out], "models": [{"file", "parent": "ReplicatedStorage.Assets", "roots": [names of its top instances], "instances": how many it holds with them, "replace": true to take out what has those names there}]}. Models go in in that order and hold no scripts. Anything that is not as the list says leaves the run untested. With change: each file in one of the two.` },
         ...refSchema('Test a branch, pull request or commit instead of the project folder.'),
+        place_file: { type: 'string', description: `Make the copies from this .rbxl/.rbxlx (a full path on the PC you run on), not the project's published place; the project's code is synced in as always. Default: the file the project names in <project>${PLAYTESTS_SCRIPTED_PLACE_FILE_SUFFIX} beside its project file, if any.` },
         device: { type: 'string', description: 'Emulated device during Play, as set_emulated_device.' },
         orientation: { type: 'string', enum: ['portrait', 'landscape'] },
         clip: { type: 'boolean', description: 'Record one clip of the suite run.' },
@@ -3991,8 +4219,8 @@ export function createFeature(ctx) {
         wait_seconds: { type: 'integer', minimum: 0, maximum: PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS, description: 'With result_of (old name): as playtest_result wait_seconds.' },
         async: { type: 'boolean', description: 'Default true. false: wait for the whole run in this call.' },
         overrides: { type: 'object', description: 'This run only: settings to change in its own copies before Units and Play, as dotted keys into the table overrides_module returns, e.g. {"Body.Machine": true}. Values: JSON, no null. A key that does not resolve fails the run before Play. Nothing on disk or in other runs changes.', additionalProperties: true },
-        place: { description: `This run only: the place whose settings row every suite asked plays with, as a place id, or '${PLAYTESTS_SCRIPTED_PLACE_UNSET}' to leave the place unset. Needs the game's ${PLAYTESTS_SCRIPTED_GAME_FILE}. Default: the project's own place, and a suite's own '-- place = N' line before that; place_row in the answer names the row played.`, anyOf: [{ type: 'integer', minimum: 1 }, { type: 'string' }] },
-        overrides_module: { type: 'string', description: 'Not needed when the game has a playtest file and the keys are its settings. The settings ModuleScript overrides change, or a Folder of them (each key starting with its child module): a repo path (src/Common/Shared/Settings) or a DataModel path (ReplicatedStorage.Common.Shared.Settings).' },
+        place: { description: `This run only: the place whose settings row every suite asked plays with, as a place id, or '${PLAYTESTS_SCRIPTED_PLACE_UNSET}' to leave the place unset. Needs the game's ${PLAYTESTS_SCRIPTED_GAME_FILE}. Default: the project's own place, and a suite's own '-- place = N' line before that (a named suite whose place another project of the repo serves is refused: run_in says where to run it); place_row in the answer names the row played.`, anyOf: [{ type: 'integer', minimum: 1 }, { type: 'string' }] },
+        overrides_module: { type: 'string', description: "Not needed when the game has a playtest file and the keys are its settings, or when the project's last tested run with overrides used the same one (the answer says which). " + 'The settings ModuleScript overrides change, or a Folder of them (each key starting with its child module): a repo path (src/Common/Shared/Settings) or a DataModel path (ReplicatedStorage.Common.Shared.Settings).' },
         network: {
           type: 'object',
           description: `This run only: play its suites under network delay. incomingReplicationLag: seconds (0-${PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS}) Studio adds to everything each Studio of the test receives: the server and every player alike (Studio has no per-player, packet loss, jitter or bandwidth setting). Default 0: none. Set in the run's own copies only; the machine's Studio settings keep their value.`,
@@ -4053,7 +4281,7 @@ export function createFeature(ctx) {
     if (!which) return refusedAnswer("Name the run: the run id run_playtest answered, or 'last' with project.");
     if (args.cancel === true) {
       const run = findRun(which, query, callCtx);
-      return run ? cancelRun(run.id, callCtx) : notKept(which, query);
+      return run ? cancelRun(run.id, callCtx) : notKept(which, query, callCtx);
     }
     if (args.from != null) {
       const from = Number(args.from);
@@ -4074,7 +4302,12 @@ export function createFeature(ctx) {
       /** A finished run's whole answer (the compact one leaves out timings and lines past the budget), or null. @param {string} id */
       answer: (id) => (answers.has(id) ? structuredClone(answers.get(id)) : null),
     },
-    injectHarness, codeAt,
+    injectHarness, codeAt, takeCopy,
+    /** The state of the checkout a project on a paired PC is in, as gitState reads the hub's (testCopies). @param {{host?: string|null, projectPath?: string}} project */
+    async gitThere(project) {
+      const git = project.host && project.projectPath ? await there?.git(project.host, project.projectPath) : null;
+      return git?.commit ? { commit: git.commit, branch: null, uncommittedFiles: git.uncommitted } : null;
+    },
     /** An agent's execute_luau, for the router's agentLuau hook: a multi-client test it starts waits its turn (PLAYTESTS_AGENT_TESTS_TAKE_TURN). */
     agentLuau: agentTests.run,
     /** run_playtest network: beforeStart for the launcher (each launch on a machine where a run plays with delay). */
@@ -4083,7 +4316,10 @@ export function createFeature(ctx) {
     summary: () => ({
       running: runningNow(), maxCopies: slotsNow(), runs: recent.filter((r) => r.state === 'running').length, inLine: slotQueue.length + launchWaiting + roomWaiting(),
       // Each machine's scripted slots (testCopies.maxPerMachine, less others' copies), with copies still holding slots on one that left.
-      machines: [...new Set([...machinesNow().map((m) => m.id), ...busy.keys()])].map((id) => ({ machine: id, running: busyOn(id), slots: machinesNow().find((m) => m.id === id)?.slots ?? 0 })),
+      machines: [...new Set([...machinesNow().map((m) => m.id), ...busy.keys()])].map((id) => {
+        const m = machinesNow().find((x) => x.id === id);
+        return { machine: id, running: busyOn(id), slots: m?.slots ?? 0, ...(m?.blender ? { blender: m.blender } : {}) };
+      }),
     }),
     /**
      * Each copy share's slots now, on a machine: Devices lists one still starting (no target yet) and the room a
@@ -4109,6 +4345,8 @@ export function createFeature(ctx) {
       ...recent.filter((r) => r.state === 'running' && live.get(r.id)?.detached && !live.get(r.id)?.stays()).map((r) => `${r.label} (${r.id}, started ${r.startedAt.slice(11, 16)}Z)`), // not-a-rule: the time part of an ISO string
       ...wrappingUp.values(), ...trials.values(),
     ],
+    /** Whether a run that has not frozen its code yet was given a file or folder in this one, also a run from before a restart (core/callerFiles.js). @param {string} folder */
+    readsFrom: (folder) => recent.some((r) => r.state === 'running' && !placeTaken.has(r.id) && ['place_file', 'staged_dir'].some((name) => isIn(folder, asked.get(r.id)?.args[name] ?? '/'))),
     /** Resolves once every copy's Play stop, network restore and close after its run answered is done (tests, shutdown). */
     idle: async () => { while (tails.size) await Promise.allSettled([...tails]); },
     /** The router's hook when an update starts waiting (npm run update): runs with no copy yet take none. */

@@ -8,9 +8,8 @@
 // device (its token on the agent's initialize) its own.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { mockMachine, startGateway } from './helpers.mjs';
+import { mcpClient, mockMachine, startGateway } from './helpers.mjs';
 import { Clients, displayName, HUB_OWNER, ownerOf } from '../src/core/clients.js';
 import { Router } from '../src/core/router.js';
 import { Activity } from '../src/core/activity.js';
@@ -107,7 +106,7 @@ test('over MCP: initialize records the name, a call moves lastCallAt, DELETE end
 
   // A second client, named as Claude Code names itself.
   const transport = new StreamableHTTPClientTransport(new URL(g.gw.url));
-  const claude = new Client({ name: 'claude-code', version: '2.0.0' });
+  const claude = mcpClient({ name: 'claude-code', version: '2.0.0' });
   await claude.connect(transport);
   assert.ok(transport.sessionId, 'the gateway handed out a session id');
   await claude.callTool({ name: 'list_roblox_studios', arguments: { intent: 'See what is open' } });
@@ -158,7 +157,7 @@ test('each machine sees only its own connections: the hub its own, each paired d
   /** An agent whose initialize carries a device's token (or none: the hub's own endpoint). */
   const connect = async (/** @type {string} */ name, /** @type {string|null} */ token) => {
     const transport = new StreamableHTTPClientTransport(new URL(g.gw.url), token ? { requestInit: { headers: { Authorization: `Bearer ${token}` } } } : {});
-    const client = new Client({ name, version: '1.0.0' });
+    const client = mcpClient({ name, version: '1.0.0' });
     await client.connect(transport);
     t.after(() => client.close());
     await client.callTool({ name: 'list_roblox_studios', arguments: { intent: `${name} looks` } });

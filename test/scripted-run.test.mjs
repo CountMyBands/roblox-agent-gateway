@@ -207,7 +207,7 @@ test('run_playtest: a turn not granted, a Play start that fails and a bad inject
 
 /** Lets background work (a stranded copy's retries, on the tests' instant sleep) run until cond holds. @param {() => boolean} cond */
 async function settled(cond) {
-  for (let i = 0; i < 500 && !cond(); i++) await new Promise((resolve) => setImmediate(resolve)); // not-a-rule: test polling bound
+  for (const by = Date.now() + 60_000; !cond() && Date.now() < by;) await new Promise((resolve) => setImmediate(resolve)); // not-a-rule: test polling bound
   return cond();
 }
 
@@ -1329,7 +1329,8 @@ test('a multi-client run that failed on every machine big enough for it goes bac
     studio: (kind, target) => (kind === 'inject' && target.startsWith('big:') && failures++ === 0 ? { content: [{ type: 'text', text: 'MCP error -32603: Client proxy is out of date, restart to update' }], isError: true } : undefined),
   });
   const run = s.run({ project: 'Game', suites: ['Duel'], unit: false });
-  const { value } = await Promise.race([run, new Promise((_, no) => setTimeout(() => no(new Error('it waits in line with every machine empty')), 3000))]);
+  let limit;
+  const { value } = await Promise.race([run, new Promise((_, no) => { limit = setTimeout(() => no(new Error('it waits in line with every machine empty')), 60_000); })]).finally(() => clearTimeout(limit));
   assert.equal(value.ok, true, JSON.stringify(value));
   assert.deepEqual(opens(s).map((c) => c.args.machine), ['big', 'big']);
   assert.equal(s.feature.summary().running, 0, 'every slot back');
@@ -1930,6 +1931,40 @@ test('run_playtest cancel: a running run has Play stopped and its copy closed on
   const decision = s.activity.list().find((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY' && e.action === 'close');
   assert.match(decision.summary, /cancelled by the session that started it: Play stops and agent:copy1 closes$/);
   assert.equal(s.feature.summary().running, 0, 'its slot is free');
+});
+
+test('the user closes a run\'s copy from the dashboard (takeCopy): its share ends there with what answered, no fresh copy opens, the run never closes it again, and its slot waits for the close (PLAYTESTS_SCRIPTED_COPY_TAKEN_TEXT, the user 2027-01-01)', async () => {
+  const { projects } = oneProject(tmp(), { serverSuites: ['Bank', 'Round', 'Shop'], clientSuites: [] });
+  let polls = 0;
+  let gone = false;
+  // The first suite answers; the second never does, and once the copy is closed nothing there answers.
+  const s = setup({ projects, studio: (kind) => {
+    if (gone) return text('No Roblox Studio instances are connected.', true);
+    if (kind !== 'poll') return undefined;
+    polls += 1;
+    return polls === 1 ? undefined : new Promise((r) => { setTimeout(() => r(gone ? text('No Roblox Studio instances are connected.', true) : 'PENDING'), 2); });
+  } });
+  const call = async (args, callCtx) => { const r = await s.feature.tools[0].handler(args, callCtx); return { isError: r.isError, value: JSON.parse(textOf(r)) }; };
+  const started = (await call({ project: 'Game', copies: 1 }, { intent: 'all suites', session: 'owner' })).value;
+  await until(() => polls > 2);
+  /** @type {() => void} */
+  let finish = () => {};
+  const closing = s.feature.takeCopy('agent:copy1', () => { gone = true; return new Promise((r) => { finish = () => r('closed'); }); });
+  await until(() => s.feature.runs.list().find((r) => r.id === started.run)?.state !== 'running');
+  assert.equal(s.feature.summary().running, 1, 'its slot is held until the close is done');
+  finish();
+  assert.equal(await closing, 'closed', 'takeCopy answers what the work did');
+  await s.feature.idle();
+  assert.equal(s.feature.summary().running, 0);
+  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 1, 'no fresh copy');
+  assert.equal(s.calls.filter((c) => c.tool === 'close_studio').length, 0, "the close is the user's");
+  const whole = s.feature.runs.answer(started.run);
+  assert.equal(whole.suites.passed, 1, 'the suite that answered keeps its result');
+  assert.equal(whole.suites.not_run.length, 2);
+  assert.match(whole.error, /^The user ended this playtest from the dashboard, while playing suite/);
+  assert.equal(whole.fault, 'user');
+  // A window no run uses: only the work.
+  assert.equal(await s.feature.takeCopy('agent:other', async () => 7), 7);
 });
 
 test('run_playtest cancel during Play start: the run answers cancelled with the step it was at, never the not-connected error the closed copy gave (PLAYTESTS_SCRIPTED_CANCEL_AT_TEXT, EDU 2026-12-12)', async () => {
@@ -2606,9 +2641,10 @@ test("PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES: a copy whose machine stops answerin
       return target === lostOn && s.sent.get(target)?.names?.includes('Hud') ? timedOut(target) : undefined;
     },
   });
-  const { value } = await s.run({ project: 'Game', suites: ['Round', 'Hud'], unit: true, copies: 1 });
+  const { value } = await s.run({ project: 'Game', suites: ['Round', 'Hud'], unit: true, copies: 1, clip: true });
   assert.equal(value.ok, true, JSON.stringify(value));
   assert.equal(value.error, undefined);
+  assert.equal(value.clip, 'C:/clips/a.mp4', 'the clip asked for is of the copy that took over');
   assert.deepEqual([value.suites.passed, value.suites.failed], [2, 0], 'Round from the lost copy, Hud from the new one');
   assert.equal(value.units.passed, 2, 'the units that ran in the lost copy keep their results');
   const [first, second] = opens(s);
@@ -2892,6 +2928,10 @@ test('overrides: set in the copy before the harness, echoed (key, old, new) in t
   assert.match(d.summary, /ReplicatedStorage\.Common\.Shared\.Settings set in agent:copy2 for this run only: Body\.Machine false -> true, Speed false -> 12$/);
   const record = s.feature.runs.list()[0];
   assert.deepEqual(record.overrides, value.overrides);
+  // Left out in the next run: the same module, and the answer names it (54 refused runs in two days, 2027-01-01).
+  const next = (await s.run({ project: 'Game', overrides: { Speed: 9 } })).value;
+  assert.equal(next.ok, true, JSON.stringify(next));
+  assert.equal(next.overrides_module, 'ReplicatedStorage.Common.Shared.Settings');
 });
 
 test('overrides: a key that does not resolve fails the run before Units and Play; a bad request answers before any copy opens', async () => {
@@ -2979,6 +3019,19 @@ test('2026-12-10 wedge: a copy waiting for room on a full machine frees the laun
   // Each copy gives its slot back once it has closed, just after its run answers.
   await until(() => s.feature.summary().running === 0);
   assert.deepEqual(s.feature.summary().machines.map((m) => [m.machine, m.running, m.slots]), [['edu', 0, 0], ['agent', 0, 2]]);
+});
+
+test('a machine whose memory fits one copy is given one, whatever its number says: the next run goes elsewhere (2027-01-01)', async () => {
+  const { projects } = oneProject(tmp());
+  const went = [];
+  const open = async (args) => { went.push(args.machine); await until(() => went.length === 2); return undefined; };
+  const s = setup({ projects, open, machines: () => ['edu', 'agent'], values: perMachine({ edu: 4, agent: 1 }), fits: (m) => (m === 'edu' ? 1 : null) });
+  const runs = [await startRun(s, { suites: ['Round'] }, 'first'), await startRun(s, { suites: ['Round'] }, 'second')];
+  for (const r of runs) {
+    const a = await s.feature.tools[0].handler({ project: 'Game', result_of: r.run, wait_seconds: 30 }, {}).then((x) => JSON.parse(textOf(x)));
+    assert.equal(a.ok, true, a.error);
+  }
+  assert.deepEqual(went, ['edu', 'agent']);
 });
 
 test('2026-12-10 regression: with every machine\'s slots taken by Studios run_playtest does not hold, runs wait in line (never fail); a copy waiting for room moves only once another machine has room', async () => {
@@ -3513,7 +3566,7 @@ test('PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT: a copy on another account than it
   assert.equal(s.feature.accountWarnings().length, 1, 'Devices keeps it while Studio there runs as that account');
 });
 
-test("a project hosted on another machine is refused, and the hub's folder of the same path is never tested for it", async () => {
+test("a project on another machine whose app can't hand its code over stays untested, and the hub's folder of the same path is never tested for it", async () => {
   const { project } = oneProject(tmp());
   const away = { ...project, id: 'p9', name: 'Hollow Game', host: 'igloo' };
   const list = { p9: away, p1: project };
@@ -3521,12 +3574,10 @@ test("a project hosted on another machine is refused, and the hub's folder of th
   const s = setup({ projects });
   for (const extra of [{}, { overrides: { 'Body.Machine': true }, overrides_module: 'src/Settings.lua' }]) {
     const r = await s.run({ project: 'Hollow Game', ...extra });
-    assert.equal(r.value.verdict, 'refused');
-    assert.match(r.value.error, /^Hollow Game was not tested: its files are on 'igloo'/);
+    assert.equal(r.value.verdict, 'untested');
+    assert.match(r.value.error, /no link to other PCs/);
   }
-  const harness = await s.feature.injectHarness('p9', 'agent:x');
-  assert.equal(harness.ok, false);
-  assert.match(harness.error, /its files are on 'igloo'/);
+  await assert.rejects(s.feature.injectHarness('p9', 'agent:x'), /no link to other PCs/);
   assert.equal(s.calls.length, 0, 'no copy opened, nothing written into one');
 
   // 'all': listed first, it does not hide the hub's project of the same path, and the answer and report name it.

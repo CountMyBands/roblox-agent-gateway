@@ -23,13 +23,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileOffThread } from '../../core/offThreadExec.js';
 import { pickedText } from '../../core/playtestPick.js';
-import { inUseText, purposeFrom, testExtraSlots } from '../../core/testCopy.js';
+import { inBrackets, inUseText, purposeFrom, testExtraSlots } from '../../core/testCopy.js';
 import { isJsonObject, readStore, writeFileAtomic } from '../../core/files.js';
 import { fill, errorText } from '../../core/text.js';
 import { refusalFault } from '../../core/fault.js';
 import { baseName, isPlaceFile, isTestCopyFile, processesShown, sameFile, withLogPlaces } from '../../machines/placeHost.js';
-import { bannedPlace, hubFolder, isOwnPlaceFile, placeFileMismatch, placeFileName, projectPlaceId, servedPlaceIds } from './project.js';
+import { createCopyMemory } from './memory.js';
+import { bannedPlace, codeOn, folderOfProject, hubFolder, isOwnPlaceFile, placeFileMismatch, placeFileName, projectPlaceId, servedPlaceIds } from './project.js';
 import { signedOutMessage } from '../signIn/scan.js';
+import { isInside } from '../transfer/insert.js';
 import {
   TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE, TEST_COPIES_DELETE_ON_CLOSE, TEST_COPIES_DOWNLOAD_ERROR_CHARS, TEST_COPIES_DOWNLOAD_MIN_BYTES,
   TEST_COPIES_DOWNLOAD_SHARE_CONCURRENT, TEST_COPIES_DOWNLOAD_TIMEOUT_MS, TEST_COPIES_DOWNLOAD_URL_COOKIE, TEST_COPIES_DOWNLOAD_URL_OPEN_CLOUD,
@@ -85,11 +87,12 @@ import { BLENDER_NO_MACHINE_TEXT } from '../../constants/blender.js';
  * @property {() => DownloadCredentials|Promise<DownloadCredentials>} [credentials]  the active upload account's place key and cookie (accounts feature), and the Keys tab's hold and download-only keys
  * @property {typeof fetch} [fetch]                       Roblox downloads go through this (tests: a fake Roblox)
  * @property {(folder: string) => Promise<{commit: string, branch: string, uncommittedFiles: number}|null>} [gitState]
+ * @property {(project: Project) => Promise<{commit: string, branch: string|null, uncommittedFiles: number|null}|null>} [gitThere]  the same for a project on a paired PC, from its app (the scripted feature's)
  * @property {(machine: string) => number} [queueLength] agents waiting in the machine's playtest queues (playtests feature)
  * @property {() => import('../../core/testCopy.js').PlaySession[]} [playSessions]  the server and client windows of multi-client tests running now
  *   (the studios feature's list), whoever started them: openCount counts them between picks, which list the processes themselves
  * @property {(targetStudioId: string) => boolean} [isActive]  a playtest is held or a call is running there (playtests + router)
- * @property {() => {targetStudioId: string, since: string, quarantined: boolean}[]} [unresponsive]  the health feature's quarantined Studios
+ * @property {() => {targetStudioId: string, since: string}[]} [unresponsive]  the studios feature's Studios that stopped answering (stuckStudios)
  * @property {(targetStudioId: string) => string} [studioStatus]  the studios feature's status ('idle', 'busy', 'unresponsive', 'quarantined', 'gone'); only idle or busy hub Studios are saved (TEST_COPIES_SAVE_ONLY_STATUSES)
  * @property {(projectId: string, target: string, from?: string|null) => Promise<{ok: boolean, error?: string}>} [injectHarness]  open_test_copy harness: true (the scripted feature's injectHarness); from: the folder of a ref's code
  * @property {(projectId: string, at: {ref: string, linkedRefs: Record<string, string>}) => Promise<CodeAt>} [codeAt]  ref: a project's code at a commit (the scripted feature's codeAt)
@@ -112,6 +115,7 @@ import { BLENDER_NO_MACHINE_TEXT } from '../../constants/blender.js';
  * @typedef {import('../../core/testCopy.js').TestCopy & {state: 'built'|'starting'|'open'}} ListedCopy
  * @typedef {{machine: string, file: string, target: string|null, pid: number|null, placeId: string|null, project: string|null, projectId?: string|null, purpose: string|null, openedAt: string, opened: boolean, kind?: 'test'|'reference', reference?: string|null, scripted?: boolean, run?: string, ticket?: string}} CopyRecord  ticket: the open_test_copy ticket it was opened for
  *
+ * @typedef {{file: string, from: string, syncAs: number}} RunPlace  the place file a run froze (run_playtest place_file): its own copy of it, the file it came from, and the place id its frozen code is served for
  * @typedef {{id: string, ready: () => Promise<unknown>|undefined, code?: import('../scripted/sources.js').CodeInfo, repoDir?: string}} CodeFrom  a run's frozen code, or a ref's: what the Rojo feature serves it as, once ready; code, repoDir: a ref's, as its answer says it, and its folder
  * @typedef {CodeFrom & {code: import('../scripted/sources.js').CodeInfo, repoDir: string, close: () => Promise<void>}} CodeAt
  *
@@ -663,15 +667,15 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     return run;
   };
   /**
-   * @typedef {{machine: string, open: number, limit: number, held?: {open: number, starting: number, players: number, other: number, blender: number}, ahead?: boolean}} Full
+   * @typedef {{machine: string, open: number, limit: number, held?: {open: number, starting: number, players: number, other: number, blender: number}, ahead?: boolean, fits?: number}} Full
    *   a machine with no room under testCopies.maxPerMachine: open is everything that takes room there, held what it is;
-   *   ahead: it has room, which someone earlier in the line waits for (keptFor)
+   *   ahead: it has room, which someone earlier in the line waits for (keptFor); fits: the copies its memory has room for, when fewer than limit
    */
   /**
    * A full machine in words for agents: "'<machine>': N of M in use (N open, N starting, N for a multiplayer
    * test's server and players)", so a "full" answer agrees with the Devices card's "N of M" and its rows. @param {Full} f
    */
-  const fullTextOf = (f) => `'${f.machine}': ${f.open} of ${f.limit} in use${f.held && f.open ? ` (${inUseText(f.held)})` : ''}${f.ahead ? ', and someone ahead in line waits for the rest' : ''}`;
+  const fullTextOf = (f) => `'${f.machine}': ${f.open} of ${f.limit} in use${f.held && f.open ? inBrackets(inUseText(f.held)) : ''}${f.fits ? `, and its memory fits ${f.fits}` : ''}${f.ahead ? ', and someone ahead in line waits for the rest' : ''}`;
   /** @type {Set<() => void>} waiters for room, woken when a slot frees */
   const wakers = new Set();
   const wake = () => { for (const w of [...wakers]) w(); };
@@ -718,6 +722,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         : `no test-copy Studio processes without a copy left on '${machine}'` });
     }
   }
+
+  const memory = createCopyMemory({ now });
+  /** Notes what a listing says about the machine's memory (memory.js). @param {string} machine @param {import('../../machines/placeHost.js').PlaceProcess[]} procs */
+  const noteMemory = (machine, procs) => memory.note(machine, procs, (p) => (isPlayProcess(p) ? 'test' : copyFileOf(machine, p) ? 'copy' : null));
 
   /** What takes a machine's slots: the registry's live copies, those still being made, and Blender. @param {string} machine */
   const openOn = (machine) => list().filter((c) => c.machine === machine && c.state !== 'built').length + startingOn(machine).filter((s) => !s.file).length + blenderOn(machine);
@@ -806,6 +814,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         try {
           const procs = await reach.host.listStudioProcesses();
           if (TEST_COPIES_COUNT_UNTRACKED_PROCESSES) noteUntracked(machine, procs);
+          noteMemory(machine, procs);
           // A test's server and clients name the copy's file too: they are counted as its test (testSlots), never as copies.
           const running = procs.filter((p) => {
             const file = isPlayProcess(p) ? null : copyFileOf(machine, p);
@@ -825,14 +834,18 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
           continue;
         }
         // A test of more Studios than the machine ever allows at once has it to itself: waiting would never end.
-        const roomy = open + Math.min(blender ? blender.weight(machine) : weight, limit) <= limit;
+        // Its memory may fit fewer copies than it allows (memory.js). A Blender job is not a copy: it goes by the slots alone.
+        const fits = blender ? null : memory.fits(machine);
+        const copiesThere = open - (held?.blender ?? 0);
+        const roomy = open + Math.min(blender ? blender.weight(machine) : weight, limit) <= limit
+          && (fits === null || copiesThere + Math.min(weight, limit, fits) <= fits);
         if (roomy && !kept?.has(machine)) {
           // playtests.order: with an order set, each pick says where the machine stands in it and how much room it had.
           const order = /** @type {string[]} */ (rules.get('playtests.order') ?? []);
           if (record && order.length && !asked && !blender) activity.decide({ rule: 'playtests.order', action: 'other', machine, summary: pickedText(machine, order, limit - open, limit), detail: { machine, order, free: limit - open, limit } });
           return { machine, reach };
         }
-        const f = { machine, open, limit, held, ...(roomy ? { ahead: true } : {}) };
+        const f = { machine, open, limit, held, ...(roomy ? { ahead: true } : {}), ...(fits !== null && fits < limit ? { fits } : {}) };
         full.push(f);
         reasons.push(fullTextOf(f));
         if (record && candidates.length > 1) activity.decide({ rule: 'testCopies.maxPerMachine', action: 'skip', machine, summary: `Passed over ${fullTextOf(f).replace(':', ` for ${what}:`)}`, detail: { machine, open, limit, ...held } });
@@ -1092,10 +1105,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * (saveFirst), before the copy waits for room or takes it, unless callCtx.saved brings that save (run_playtest starts
    * it when its run joins its line).
    * @param {Record<string, *>} args the call's arguments (intent may already be stripped)
-   * @param {{intent?: string, rawArgs?: Record<string, *>, room?: Room, saved?: HubSave|Promise<HubSave>, agentRoom?: Room, codeFrom?: CodeFrom}} [callCtx] the raw call, so the
+   * @param {{intent?: string, rawArgs?: Record<string, *>, room?: Room, saved?: HubSave|Promise<HubSave>, agentRoom?: Room, codeFrom?: CodeFrom, runPlace?: RunPlace|null}} [callCtx] the raw call, so the
    *   purpose can fall back to its intent; room: how a caller inside the gateway waits for room (run_playtest); saved: the
    *   pre-copy save already made for this copy; agentRoom: open_test_copy's own wait (its ticket, openForAgent);
-   *   codeFrom: a run's frozen code, synced into the copy in place of the project's live one
+   *   codeFrom: a run's frozen code, synced into the copy in place of the project's live one; runPlace: the place file it froze (checked by then)
    */
   async function open(args = {}, callCtx = {}) {
     if (!callCtx.codeFrom && (args.ref != null || args.linked_refs != null)) return openAtRef(args, callCtx);
@@ -1112,14 +1125,15 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     if (found && 'error' in found) return { ok: false, error: found.error, fault: 'yours' };
     // The user's list of places no copy is made of: refused before anything is saved, downloaded or waited for. A file
     // with no project is judged by the place its own name says.
+    const { runPlace } = callCtx;
     const offLimits = () => {
       const of = found?.project ?? null;
-      const banned = bannedPlace(of ?? { id: '', name: '' }, args, rules.get('playtests.placesAgentsCantPlaytest'));
+      const banned = bannedPlace(of ?? { id: '', name: '' }, runPlace ? { place_file: runPlace.from } : args, rules.get('playtests.placesAgentsCantPlaytest'));
       return banned ? refuse({ rule: 'playtests.placesAgentsCantPlaytest', summary: `Refused a test copy${of ? ` of ${of.name}` : ''}: place ${banned} is on the Places agents can't playtest list`, detail: { place: banned, project: of?.id ?? null } }) : null;
     };
     const listed = offLimits();
     if (listed) return listed;
-    const place = placeOf(found ? found.project : null, args);
+    const place = runPlace ? { placeId: null, placeFile: runPlace.file, reference: null, run: runPlace } : placeOf(found ? found.project : null, args);
     if ('refusal' in place) return place.refusal;
     /** @type {Project} */
     const project = found ? found.project : { id: '', name: place.reference ?? '' };
@@ -1214,7 +1228,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         args, purpose, hub, project, place, saved, machine: picked.machine, reach: picked.reach, slot, waited: picked.waited,
         // A ticketed open_test_copy (its caller answered already) waits the whole connect time.
         detached: Boolean(callCtx.agentRoom?.detached?.()),
-        onLaunched: room?.onLaunched, beforeLaunch: room?.beforeLaunch, wanted: room?.wanted, scripted, run: room?.run, codeFrom: callCtx.codeFrom,
+        onLaunched: room?.onLaunched, beforeLaunch: room?.beforeLaunch, wanted: room?.wanted, scripted, run: room?.run, codeFrom: callCtx.codeFrom, caller: callCtx.files?.device ?? null,
         ticket: callCtx.agentRoom?.detached?.() ? callCtx.agentRoom.ticket : undefined,
       });
       // Its server and players keep their room once the copy is open (reserve), with no moment between where a pick could take it.
@@ -1243,13 +1257,13 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   /**
    * Builds, delivers and (unless open: false) opens the copy on the chosen machine.
    * @param {{args: Record<string, *>, purpose: string|null, hub: string, project: Project, place: {placeId: number|null, placeFile: string|null, reference: string|null}, saved: HubSave|null,
-   *   machine: string, reach: Reach, slot: {machine: string, file: string|null}|null, waited: number, detached?: boolean, onLaunched?: () => void, beforeLaunch?: (machine?: string) => Promise<void>, wanted?: () => boolean, scripted?: boolean, run?: string, ticket?: string, codeFrom?: CodeFrom}} o
-   *   saved: the pre-copy save (saveFirst); waited: ms it waited for room; detached: its caller answered already (a ticket), so
+   *   machine: string, reach: Reach, slot: {machine: string, file: string|null}|null, waited: number, detached?: boolean, onLaunched?: () => void, beforeLaunch?: (machine?: string) => Promise<void>, wanted?: () => boolean, scripted?: boolean, run?: string, ticket?: string, codeFrom?: CodeFrom, caller?: string|null}} o
+   *   saved: the pre-copy save (saveFirst); waited: ms it waited for room; caller: the paired PC its agent runs on; detached: its caller answered already (a ticket), so
    *   the wait for room does not come off the connect wait; scripted: run_playtest's copy (it came with a room), which
    *   run_playtest counts in its own slots (openCount others)
    */
-  async function make({ args, purpose, hub, project, place, saved, machine, reach, slot, waited, detached = false, onLaunched, beforeLaunch, wanted, scripted = false, run, ticket, codeFrom }) {
-    const { placeId, placeFile, reference } = place;
+  async function make({ args, purpose, hub, project, place, saved, machine, reach, slot, waited, detached = false, onLaunched, beforeLaunch, wanted, scripted = false, run, ticket, codeFrom, caller = null }) {
+    const { placeId, placeFile, reference, run: runPlace = null } = place;
     if (slot && placeId) Object.assign(slot, { placeId: String(placeId) });
     const started = now();
     // TEST_COPIES_WARN_STALE_CODE: is the project's Rojo sync live in a hub Studio of the place just saved?
@@ -1270,13 +1284,13 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       const since = await sameSince(placeId, copy.source.file);
       if (since !== null) staleCode = `${staleCode} ${fill(TEST_COPIES_STALE_SOURCE_TEXT, { placeId, since: clockTime(since) })}`;
     }
-    // A project on another machine has its repo there: its commit is not known here. A reference copy holds no project's code.
+    // A project on another machine has its repo there: its app reads the commit. A reference copy holds no project's code.
     const folder = reference || codeFrom?.code ? null : hubFolder(project);
-    const git = folder ? await gitState(folder) : null;
+    const git = folder ? await gitState(folder) : reference || codeFrom?.code ? null : await deps.gitThere?.(project) ?? null;
 
     let file = copy.file;
     if (machine !== hub) {
-      try { file = (await reach.host.writePlace(copy.name, { file: copy.file })).path; } catch (e) {
+      try { file = (await reach.host.writePlace(copy.name, { file: copy.file }, runPlace ? { keepAs: await hashOf(copy.file) } : {})).path; } catch (e) {
         return { ok: false, stage: 'deliver', error: `Built ${copy.name} but could not copy it to '${machine}': ${errorText(e)}`, fault: 'gateway', hub_file: copy.file };
       }
     }
@@ -1304,8 +1318,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       file,
       bytes,
       purpose,
-      ...(reference ? { kind: 'reference', reference } : { project: { id: project.id, name: project.name } }),
-      snapshot: { ...(placeFile ? { file: placeFile } : { place_id: placeId, downloaded: true, ...(copy.source.via ? { via: copy.source.via } : {}) }), sha256: await hashOf(copy.file) },
+      ...(reference ? { kind: 'reference', reference } : { project: { id: project.id, name: project.name }, ...codeOn(project.host, caller, hub, folderOfProject(project.projectPath)) }),
+      snapshot: { ...(placeFile ? { file: runPlace?.from ?? placeFile } : { place_id: placeId, downloaded: true, ...(copy.source.via ? { via: copy.source.via } : {}) }), sha256: await hashOf(copy.file) },
       ...(git ? { repo: git } : {}),
       code: reference ? 'the place file as is' : 'the saved place as is: the code Rojo had synced into it when it was saved',
       ...(saved ? { hub_save: { status: saved.status, seconds: saved.seconds, windows: saved.windows, ...(saved.reason ? { reason: saved.reason } : {}) } } : {}),
@@ -1340,8 +1354,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         // TEST_COPIES_ROJO_SYNC: the project's files now, synced once into the copy before anything runs in it.
         // With codeFrom, the run's frozen code instead, once its own server is up.
         const { copySync } = deps;
-        if (copySync && placeId && !reference && (codeFrom || (TEST_COPIES_ROJO_SYNC && (TEST_COPIES_ROJO_SYNC_EVERY_COPY || staleCode)))) {
-          const synced = await Promise.resolve(codeFrom?.ready()).then(() => copySync(codeFrom?.id ?? project.id, opened.target_studio_id, placeId, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS))
+        // A place file has no id: its run's code is served for one only that run knows.
+        const syncAs = placeId ?? (codeFrom ? runPlace?.syncAs : null);
+        if (copySync && syncAs && !reference && (codeFrom || (TEST_COPIES_ROJO_SYNC && (TEST_COPIES_ROJO_SYNC_EVERY_COPY || staleCode)))) {
+          const synced = await Promise.resolve(codeFrom?.ready()).then(() => copySync(codeFrom?.id ?? project.id, opened.target_studio_id, syncAs, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS))
             .catch((/** @type {*} */ e) => ({ ok: false, error: errorText(e) }));
           if (synced.ok) {
             value.rojo_sync = syncedView(synced);
@@ -1525,6 +1541,12 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     };
   }
 
+  /** A call's project by its id, when several PCs have one of that name: the one on the caller's PC. @param {Record<string, *>} args @param {string|null} near */
+  function withProject(args, near) {
+    const found = args.project ? deps.projects.find(args.project, near) : null;
+    return found && 'project' in found ? { ...args, project: found.project.id } : args;
+  }
+
   /**
    * open_test_copy: opens a copy as open() does; while it still waits for room after TEST_COPIES_ROOM_WAIT_MS, answers a
    * ticket instead and goes on in the background (TEST_COPIES_TICKET_AFTER_ROOM_WAIT). With args.ticket: that ticket.
@@ -1636,9 +1658,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * window), of its own project and place; the Rojo feature checks the place against the project's servePlaceIds.
    * Answers the repo's commit and uncommitted-file count (read as the sync starts) and the seconds taken.
    * ref: the project's code at that commit instead, as open_test_copy's.
-   * @param {{target_studio_id?: string, ref?: string, linked_refs?: Record<string, string>}} args
+   * @param {{target_studio_id?: string, ref?: string, linked_refs?: Record<string, string>}} args @param {{files?: {device: string|null}}} [callCtx]
    */
-  async function syncCopy(args) {
+  async function syncCopy(args, callCtx = {}) {
     const started = now();
     const target = String(args?.target_studio_id ?? '');
     const copy = testCopyOf(target);
@@ -1665,13 +1687,13 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       of = { code: got.code.what, code_at: got.code };
     } else {
       const folder = hubFolder(project);
-      const [git, done] = await Promise.all([folder ? gitState(folder) : Promise.resolve(null), sync(project.id)]);
+      const [git, done] = await Promise.all([folder ? gitState(folder) : deps.gitThere?.(project) ?? null, sync(project.id)]);
       synced = done;
       of = { commit: git?.commit ?? null, uncommitted_files: git?.uncommittedFiles ?? null };
     }
     lastUsed.set(target, now());
     return {
-      ok: synced.ok, target_studio_id: target, project: project.name, ...of,
+      ok: synced.ok, target_studio_id: target, project: project.name, ...codeOn(project.host, callCtx.files?.device, router.hub(), folderOfProject(project.projectPath)), ...of,
       seconds: Math.round((now() - started) / SECOND * TENTHS) / TENTHS,
       ...(synced.ok ? { rojo_sync: syncedView(synced) } : { error: synced.error ?? 'unknown', ...(synced.skipped ? { skipped: true } : {}), ...(synced.refused ? { refused: true } : {}) }),
     };
@@ -1783,6 +1805,26 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       });
     });
     return true;
+  }
+
+  /** @param {string} targetStudioId */
+  const recordOf = (targetStudioId) => {
+    const copy = testCopyOf(targetStudioId);
+    return copy ? registry.get(keyOf(copy.machine, copy.file)) ?? null : null;
+  };
+  /** The run_playtest run a copy was opened for, or null. @param {string} targetStudioId @returns {string|null} */
+  const runOf = (targetStudioId) => recordOf(targetStudioId)?.run ?? null;
+  /**
+   * The user took a run_playtest run's copy from it (the dashboard's Save, Restart or Close): from here it is a copy of
+   * no run, counted and closed when idle like any other.
+   * @param {string} targetStudioId
+   */
+  function leaveRun(targetStudioId) {
+    const record = recordOf(targetStudioId);
+    if (!record) return;
+    delete record.scripted;
+    delete record.run;
+    saveRegistry();
   }
 
   /** The copy is still being built, delivered or launched (its slot is held). @param {CopyRecord} r */
@@ -1930,7 +1972,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * processes no listed Studio accounts for (TEST_COPIES_STRAY_CLOSE_MINUTES).
    * Only ever test copies, and never one that is active.
    * @param {{target_studio_id: string}[]} listedStudios every listed Studio
-   * @param {{machines?: string[], listedMachines?: Set<string>|null, listedAt?: number, unresponsive?: {targetStudioId: string, since: string, quarantined: boolean}[], isActive?: (id: string) => boolean}} [o]
+   * @param {{machines?: string[], listedMachines?: Set<string>|null, listedAt?: number, unresponsive?: {targetStudioId: string, since: string}[], isActive?: (id: string) => boolean}} [o]
    *   listedMachines: the machines whose list worked; listedAt: when the list was asked for (default now)
    */
   async function closeIdle(listedStudios, { machines = [], listedMachines = null, listedAt, unresponsive = [], isActive = () => false } = {}) {
@@ -1971,7 +2013,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       for (const entry of unresponsive || []) {
         const id = entry.targetStudioId;
         const since = Date.parse(entry.since || '');
-        if (!entry.quarantined || !Number.isFinite(since) || t - since < stuckMs || !testCopyOf(id) || active(id)) continue;
+        if (!Number.isFinite(since) || t - since < stuckMs || !testCopyOf(id) || active(id)) continue;
         closed.push(await closeCopy(id, `unresponsive for ${Math.round((t - since) / MINUTE)} min`, { constant: 'testCopies.TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES', detail: { minutes: Math.round((t - since) / MINUTE) } }));
         lastUsed.delete(id);
       }
@@ -2009,6 +2051,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       let procs;
       try { procs = await reach.host.listStudioProcesses(); } catch { continue; }
       if (TEST_COPIES_COUNT_UNTRACKED_PROCESSES) noteUntracked(machine, procs);
+      noteMemory(machine, procs);
       const seen = new Set();
       for (const proc of procs) {
         const file = copyFileOf(machine, proc);
@@ -2216,14 +2259,18 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   }
 
   return {
-    open, openForAgent, carryOnTickets, stopTickets, saveFirst, build, testCopyOf, syncCopy, closeCopy,
+    /** Whether a copy still to be made starts from a place file in this folder. @param {string} folder */
+    readsFrom: (folder) => [...tickets.values()].some((t) => t.state !== 'done' && !t.launched && isInside(folder, path.resolve(String(t.args.place_file ?? '')))),
+    open, openForAgent, withProject, carryOnTickets, stopTickets, saveFirst, build, testCopyOf, syncCopy, closeCopy,
     /** How long a machine's last test copies took from being made to their window connecting, newest first; connected: false: it had not after that long. @param {string} machine */
     recentOpenings: (machine) => (openings.get(machine) ?? []).map((o) => ({ ...o })),
-    whileReopening, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, comingCount, launchingFor, byTarget, openCount, downloadPlace: download,
+    whileReopening, leaveRun, runOf, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, comingCount, launchingFor, byTarget, openCount, downloadPlace: download,
     playChildren, stopPlayChildren, playtestMachines, machinesOut, machinesAway, openTrial, reserve, claimBlender,
     /** The Blender jobs taking room now, and the slots they take on a machine. */
     blenders: () => [...blenders].map((b) => ({ ...b })),
     blenderSlots: blenderOn,
+    /** The test copies a machine's memory has room for at once, or null when it is not known (memory.js). */
+    fits: memory.fits,
     /** Everyone waiting for room looks again now (an update started: run_playtest's waits may end). */
     wakeWaiters: wake,
     /** Copies waiting for room now, across machines (TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED). */

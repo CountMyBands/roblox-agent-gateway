@@ -32,8 +32,8 @@ import {
 import { SIGN_IN_ASSISTANT_SETTINGS_FOLDERS, SIGN_IN_LOG_FOLDERS, SIGN_IN_LOGS_TO_SCAN, SIGN_IN_PATTERNS_DIALOG, SIGN_IN_PATTERNS_SUCCESS } from '../../constants/signIn.js';
 import { TEST_COPIES_MACHINE_FOLDER_WINDOWS } from '../../constants/testCopies.js';
 import {
-  MARK, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, commands, encodePowerShell, extractResult,
-  placeFromCommandLine, protocolLaunch, psDecode, readLocalAccount, readLocalTokenRenewal, swapLocalReplicationLag, writeLocalSettings,
+  MARK, below, captureSegments, checkLaunchFile, checkPid, commands, encodePowerShell, extractResult,
+  placeFromCommandLine, protocolLaunch, psDecode, readLocalAccount, readLocalTokenRenewal, reusePlaceFile, swapLocalReplicationLag, writeLocalSettings, writePlaceFile,
 } from './common.js';
 import { isTestCopyFile } from '../placeHost.js';
 
@@ -73,11 +73,16 @@ export const SIGN_IN_EVENTS = eitherPattern(SIGN_IN_PATTERNS_DIALOG, SIGN_IN_PAT
 
 // ------------------------------------------------------------ scripts
 
-/** Studio processes that have not exited, with their session, age, command line and window title. */
+const KB = 1024; // not-a-rule: Windows gives memory in KB
+
+/**
+ * Studio processes that have not exited, with their session, age, command line, window title and the memory each holds (mem),
+ * and what Windows can still give out (memFree, the same in every row): memory and page file together, as Windows counts it.
+ */
 export const psList = () => `$ErrorActionPreference='SilentlyContinue'
 $t=@{};$x=@{};foreach($p in (Get-Process ${STUDIO_PROCESS})){$t[$p.Id]=$p.MainWindowTitle;if($p.HasExited){$x[$p.Id]=$true}}
-$n=Get-Date
-$r=@(Get-CimInstance Win32_Process -Filter "Name='${STUDIO_PROCESS}.exe'"|?{-not $x[[int]$_.ProcessId]}|%{@{pid=[int]$_.ProcessId;session=[int]$_.SessionId;age=[int]($n-$_.CreationDate).TotalSeconds;commandLine=$_.CommandLine;title=$t[[int]$_.ProcessId]}})
+$n=Get-Date;$o=Get-CimInstance Win32_OperatingSystem;$f=$(if($o){[long]$o.FreeVirtualMemory*${KB}})
+$r=@(Get-CimInstance Win32_Process -Filter "Name='${STUDIO_PROCESS}.exe'"|?{-not $x[[int]$_.ProcessId]}|%{@{pid=[int]$_.ProcessId;session=[int]$_.SessionId;age=[int]($n-$_.CreationDate).TotalSeconds;commandLine=$_.CommandLine;title=$t[[int]$_.ProcessId];mem=[long]$_.PageFileUsage*${KB};memFree=$f}})
 '${MARK}'+(ConvertTo-Json -Compress -InputObject $r)`;
 
 /** @param {string} file */
@@ -231,6 +236,7 @@ export function parseWindowsProcesses(stdout) {
     session: Number.isFinite(Number(p.session)) ? Number(p.session) : null,
     title: p.title || null,
     commandLine: p.commandLine || '',
+    ...(Number(p.mem) > 0 && Number(p.memFree) >= 0 && p.memFree != null ? { mem: Number(p.mem), memFree: Number(p.memFree) } : {}),
     ...placeFromCommandLine(windowsArguments(p.commandLine)),
   })).filter((p) => Number.isInteger(p.pid) && p.pid > 0);
 }
@@ -296,16 +302,9 @@ export function createWindowsHost({ run, env = process.env, home = os.homedir(),
       if (!extractResult(await powershell(psStopAll(pids))).ok) throw new Error(`processes ${pids.join(', ')} are still running after Stop-Process`);
     },
 
-    async writePlace(name, place) {
-      checkPlaceName(name);
-      const dir = path.join(localAppData(), PLACES_BELOW);
-      await files.mkdir(dir, { recursive: true });
-      const file = path.join(dir, name);
-      if (Buffer.isBuffer(place)) await files.writeFile(`${file}.part`, place);
-      else await files.copyFile(place.file, `${file}.part`);
-      await files.rename(`${file}.part`, file);
-      return { path: file };
-    },
+    async writePlace(name, place, { keepAs = null } = {}) { return writePlaceFile({ files, dir: path.join(localAppData(), PLACES_BELOW), name, place, keepAs }); },
+
+    async reusePlace(name, sha256) { return reusePlaceFile({ files, dir: path.join(localAppData(), PLACES_BELOW), name, sha256 }); },
 
     async scanSignIn() { return powershell(psSignInScan()); },
 

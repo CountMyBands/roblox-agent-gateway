@@ -7,7 +7,7 @@ import path from 'node:path';
 import { PLAYTESTS_SCRIPTED_EXPORT_PARALLEL_FILES } from '../../constants/playtests.js';
 
 /**
- * @typedef {{kind: 'file', real: string, size: number, stamp: string, blob?: string}} FileNode  real: where it really is; stamp: changes
+ * @typedef {{kind: 'file', real: string, size?: number, stamp: string, blob?: string}} FileNode  real: where it really is; stamp: changes
  *   when the file may have; blob: its git object when it comes from a commit
  * @typedef {{kind: 'dir', real: string, tree?: string}} DirNode  tree: its path in the commit it comes from
  * @typedef {FileNode|DirNode} Node
@@ -25,6 +25,8 @@ export const sha256 = (/** @type {Buffer|string} */ bytes) => createHash('sha256
 export const sourceHash = (source) => sha256(source.includes('\r\n') ? source.replaceAll('\r\n', '\n') : source);
 /** An error whose fault is known. @param {string} message @param {string} fault */
 export const sourceError = (message, fault) => Object.assign(new Error(message), { fault });
+/** Whether a path names another computer, or a device. Looking at one makes this PC sign in there. @param {string} at */
+export const isNetwork = (at) => /^[\\/]{2}/.test(at);
 /** Whether a path is a folder or below it. @param {string} dir @param {string} at */
 export const isIn = (dir, at) => { const rel = path.relative(dir, at); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)); };
 
@@ -70,9 +72,10 @@ export function fileReader() {
 
 /**
  * This PC's disk. redirect: what a real path stands for instead of the disk's own file there (null: nothing); undefined: the disk's.
- * @param {{redirect?: (real: string) => Promise<Node|null>|undefined}} [o] @returns {Layer}
+ * sizes: false for only where things are, which is quicker: a listed file's size and stamp say nothing then.
+ * @param {{redirect?: (real: string) => Promise<Node|null>|undefined, sizes?: boolean}} [o] @returns {Layer}
  */
-export function diskLayer({ redirect } = {}) {
+export function diskLayer({ redirect, sizes = true } = {}) {
   /** @param {string} real @returns {Promise<Node|null>} */
   const nodeOf = async (real) => {
     try {
@@ -99,7 +102,7 @@ export function diskLayer({ redirect } = {}) {
       return Promise.all(entries.map(async (e) => {
         const at = path.join(dir.real, e.name);
         // Only links need their real path looked up.
-        const node = e.isDirectory() ? { kind: /** @type {const} */ ('dir'), real: at } : e.isSymbolicLink() ? await look(at) : await nodeOf(at);
+        const node = e.isDirectory() ? { kind: /** @type {const} */ ('dir'), real: at } : e.isSymbolicLink() ? await look(at) : !sizes ? { kind: /** @type {const} */ ('file'), real: at, size: 0, stamp: '' } : await nodeOf(at);
         return { name: e.name, node, ...(!node && e.isSymbolicLink() ? { to: await fs.promises.readlink(at).catch(() => undefined) } : {}) };
       }));
     },

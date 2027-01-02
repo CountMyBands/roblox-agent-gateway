@@ -7,9 +7,9 @@ import path from 'node:path';
 import { PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS } from '../src/constants/playtests.js';
 import { oneProject, setup, textOf, tmp } from './scripted-fakes.mjs';
 
-/** Waits for fn, at most 10 s: a run that never starts fails its test instead of hanging the file. */
+/** Waits for fn, at most a minute (a busy PC): a run that never starts fails its test instead of hanging the file. */
 const until = async (fn) => {
-  for (const end = Date.now() + 10_000; !fn();) {
+  for (const end = Date.now() + 60_000; !fn();) {
     assert.ok(Date.now() < end, `never came: ${fn}`);
     await new Promise((r) => setTimeout(r, 5));
   }
@@ -27,10 +27,10 @@ function world({ sizes = SIZES, here = Object.keys(sizes), order, global = {}, .
   fs.writeFileSync(path.join(made.repo.client, 'Suites', 'Duel.luau'), '-- clients = 2\nreturn function(t) end');
   let open;
   const gate = new Promise((r) => { open = r; });
-  /** @type {Map<string, {lose: () => void, lost: Promise<*>}>} */
+  /** @type {Map<string, {lose: () => void, finish: () => void, lost: Promise<*>}>} */
   const copies = new Map();
   const copy = (target) => {
-    if (!copies.has(target)) { let lose; const lost = new Promise((r) => { lose = () => r(gone(target)); }); copies.set(target, { lose, lost }); }
+    if (!copies.has(target)) { let lose; let finish; const lost = new Promise((r) => { lose = () => r(gone(target)); finish = () => r(undefined); }); copies.set(target, { lose, finish, lost }); }
     return copies.get(target);
   };
   const s = setup({
@@ -48,6 +48,8 @@ function world({ sizes = SIZES, here = Object.keys(sizes), order, global = {}, .
     state: (run) => call({ result_of: run.run, async: false }),
     /** That copy's Studio goes away while its suite plays. */
     lose: (target) => copy(target).lose(),
+    /** That copy's suite ends. */
+    finish: (target) => copy(target).finish(),
     both: (intent) => call({ unit: false, suites: ['Round', 'Duel'] }, intent),
     opened: () => s.calls.filter((c) => c.tool === 'open_test_copy').map((c) => c.args.machine),
     /** The copies opened so far, as "<intent> on <machine>". */
@@ -84,6 +86,77 @@ test("agents' own copies hold part of the only big machine: a multiplayer run wa
   w.s.feature.machinesChanged();
   await w.end(duel, ...solos);
   assert.equal(w.s.calls.find((c) => c.tool === 'multiStart').target.split(':')[0], 'big');
+});
+
+test('a multiplayer run that waits keeps one machine free, the one whose copies started first, and the others take the runs behind it', async () => {
+  const w = world({ sizes: { left: 4, right: 4 } });
+  const solos = [];
+  for (let i = 0; i < 4; i++) { solos.push(await w.solo(`solo ${i}`)); await until(() => w.opened().length === i + 1); await settle(); }
+  assert.deepEqual(w.opened(), ['left', 'right', 'left', 'right']);
+  const duel = await w.duel('duel');
+  for (let i = 4; i < 12; i++) solos.push(await w.solo(`solo ${i}`));
+  await until(() => w.opened().length === 8);
+  await settle();
+  const late = w.went().slice(4);
+  assert.equal(late.filter((x) => x.endsWith('on right')).length, 2, 'the other machine fills up');
+  assert.equal(late.filter((x) => x.endsWith('on left')).length, PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS);
+
+  // A place that frees on the other machine goes to the next one in line, however often; on the kept one it waits.
+  w.finish('right:copy2');
+  await until(() => w.opened().length === 9);
+  w.finish('right:copy4');
+  await until(() => w.opened().length === 10);
+  w.finish('left:copy1');
+  w.finish('left:copy3');
+  await until(() => w.s.feature.summary().machines.find((m) => m.machine === 'left').running === 2);
+  await settle();
+  assert.deepEqual(w.opened().slice(8), ['right', 'right'], 'nobody takes the two places free on the kept machine');
+  const [, , ...left] = w.opened().flatMap((m, i) => (m === 'left' ? [`left:copy${i + 1}`] : []));
+  w.finish(left[0]);
+  await until(() => w.opened().length === 11);
+  assert.equal(w.went()[10], 'duel on left');
+  await w.end(duel, ...solos);
+});
+
+test('the kept machine changes when agents open copies of their own there and leave it too few places', async () => {
+  let theirs = 0;
+  const w = world({ sizes: { left: 4, right: 4 }, others: (m) => (m === 'left' ? theirs : 0) });
+  const solos = [];
+  for (let i = 0; i < 4; i++) { solos.push(await w.solo(`solo ${i}`)); await until(() => w.opened().length === i + 1); await settle(); }
+  const duel = await w.duel('duel');
+  await settle();
+  theirs = 2;
+  w.s.feature.machinesChanged();
+  w.finish('right:copy2');
+  await until(() => w.opened().length === 5);
+  assert.equal(w.went()[4], 'duel on right');
+  await w.end(duel, ...solos);
+});
+
+test('when the kept machine drops off, another is kept in its place, and comes free for the multiplayer run however many small ones wait behind it', async () => {
+  const here = ['left', 'right'];
+  const w = world({ sizes: { left: 4, right: 4 }, here });
+  const solos = [];
+  for (let i = 0; i < 4; i++) { solos.push(await w.solo(`solo ${i}`)); await until(() => w.opened().length === i + 1); await settle(); }
+  const duel = await w.duel('duel');
+  for (let i = 4; i < 20; i++) solos.push(await w.solo(`solo ${i}`));
+  await until(() => w.opened().length === 8);
+  await settle();
+  assert.equal(w.s.feature.summary().machines.find((m) => m.machine === 'right').running, 4);
+
+  here.splice(0, 1);
+  w.s.feature.machinesChanged();
+  const right = w.opened().flatMap((m, i) => (m === 'right' ? [`right:copy${i + 1}`] : []));
+  for (const [i, target] of right.slice(0, 3).entries()) {
+    w.finish(target);
+    await until(() => w.s.feature.summary().machines.find((m) => m.machine === 'right').running === 3 - i || w.opened().length > 8);
+    await settle();
+  }
+  await until(() => w.opened().length === 9);
+  assert.equal(w.went()[8], 'duel on right', 'sixteen small runs wait behind it, and none took a place there');
+  here.unshift('left');
+  w.s.feature.machinesChanged();
+  await w.end(duel, ...solos);
 });
 
 test('a multiplayer run goes to the big machine as soon as its places are free there', async () => {

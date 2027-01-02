@@ -15,6 +15,7 @@
 import { createCopyStreaks } from './copyStreaks.js';
 import { createLauncher, realSleep, universeLookup } from './launcher.js';
 import { createCloser } from './closer.js';
+import { createOpenPlace } from './openPlace.js';
 import { createRestarter } from './restart.js';
 import { createUserActions } from './userActions.js';
 import { createPublisher } from './publish.js';
@@ -43,10 +44,13 @@ import { STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAU
  * @property {typeof fetch} [fetch]
  * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]
  * @property {(fullId: string) => {state: string, label?: string}|null} [playtestHolder]  the playtests feature
+ * @property {<T>(fullId: string, work: () => Promise<T>) => Promise<T>} [fromRun]  the scripted feature: work on a copy once its run_playtest run has let go of it
+ * @property {(fullId: string) => Promise<{ok: boolean, error?: string}>} [stopPlay]  the playtests feature: stops Play there and waits for Edit mode
  * @property {(machine: string, since: number, pid: number) => Promise<string|null>} [startPageOf]  the studios feature: that Studio process's window, first listed after `since`, when it sits on the Start Page
  * @property {(machine: string, pid: number) => Promise<string|null>} [startPageWindowOf]  the studios feature: that Studio process's window when it sits on its Start Page
+ * @property {(machine: string) => import('./openPlace.js').MachineNow} [machineNow]  who uses a machine and how much room it has
  * @property {(fullId: string) => boolean} [stillOpen]  the studios feature: that window is still open, as far as its machine's list says
- * @property {(machine: string) => string|null} [mcpProblem]  the MCP-setting watch's sentence while Studio's MCP server is off there
+ * @property {(machine: string) => string|null} [mcpCause]  why copies there can't connect, when Studio's MCP switch is the reason (signIn.studioMcp.causeOf)
  * @property {(record: import('./launcher.js').LaunchRecord) => void} [onLaunchSettled]  every launch that settled (copies-not-connecting alert, MCP-setting check)
  * @property {(fullId: string) => string|null} [windowName]  the studios feature's place name for a window (the window buttons' answers)
  * @property {(fullId: string) => {placeId?: number|null, universeId?: number|null}|null} [placeInfo]  the studios feature's place for a window (Publish)
@@ -109,9 +113,10 @@ export function createFeature(ctx) {
   const copyStreaks = createCopyStreaks({
     activity, now,
     label: (machine) => router.enabled?.().find((/** @type {*} */ b) => b.id === machine)?.label || machine,
-    mcpProblem: (machine) => deps.mcpProblem?.(machine) ?? null,
+    mcpCause: (machine) => deps.mcpCause?.(machine) ?? null,
     onRaised: (machine) => deps.onCopiesNotConnecting?.(machine),
   });
+  const machineNow = deps.machineNow ?? ((machine) => ({ connected: router.backends?.get(machine)?.state === 'connected', person: false, freeBytes: null, taken: 0 }));
   const launcher = createLauncher({
     rules, activity, hostFor, studios, guard, signIn: deps.signIn ?? null, dataDir, now, sleep,
     findUniverse,
@@ -127,10 +132,11 @@ export function createFeature(ctx) {
     onSettled: (record) => { copyStreaks.settled(record); userActions.launchEnded(record); deps.onLaunchSettled?.(record); },
     exampleMachine,
     processOf: deps.processOf ?? null,
-    openPlaceMachines: () => router.openPlaceMachines?.() ?? [],
+    personAt: (machine) => machineNow(machine).person,
     ...(deps.stillOpen ? { stillOpen: deps.stillOpen } : {}),
   });
   baselines = createBaselines({ studios, launcher, activity });
+  const openPlace = createOpenPlace({ rules, activity, router, launcher, hostFor, machineNow, now, sleep });
   const closer = createCloser({ rules, activity, studios, launcher, hostFor, guard, testCopies: () => testCopies, playtestHolder: deps.playtestHolder, now, exampleMachine, processOf: deps.processOf ?? null, onClosed: windowClosed });
   // Restarting a window the gateway opened (restart.js): the person's Restart (userActions.js).
   const restarter = createRestarter({ activity, studios, launcher, hostFor, guard, testCopies: () => testCopies, playtestHolder: deps.playtestHolder, now });
@@ -145,7 +151,8 @@ export function createFeature(ctx) {
   }) : null;
   const userActions = createUserActions({
     activity, studios, launcher, closer, restarter, testCopies: () => testCopies, windowName: deps.windowName, now, sleep,
-    placeInfo: deps.placeInfo, findUniverse, publisher, playtestHolder: deps.playtestHolder, processPlaceOf: deps.processPlaceOf,
+    placeInfo: deps.placeInfo, findUniverse, publisher, processPlaceOf: deps.processPlaceOf,
+    fromRun: deps.fromRun, stopPlay: deps.stopPlay,
     syncsOf: (id) => deps.rojoSyncsOf?.(id) ?? [],
     carryOnReopen: ({ fromId, machine, place, held, targetStudioId }) => {
       if (targetStudioId) carry(fromId, targetStudioId, held);
@@ -161,23 +168,23 @@ export function createFeature(ctx) {
         // The relaunch cooldown as All machines sets it (studio.launch.relaunchCooldownMinutes; a machine may differ).
         const minutes = Number(rules.get('studio.launch.relaunchCooldownMinutes'));
         const cooldown = minutes > 0 ? ` A launch that never connected is not retried for ${minutes} min.` : '';
-        return `Open a place in Studio on a machine and wait until it connects; never open Studio any other way. Never opens a place twice. 'connected': use target_studio_id. 'starting': still loading - call again with the same arguments. 'open_without_mcp': open but not connected (MCP off or stuck on a dialog) - stop, ask the user, never call again for that place. 'refused'/'failed': final - tell the user the message.${cooldown}`;
+        return `Open a place in Studio and wait until it connects; never open Studio any other way. Leave out machine: it picks one nobody is using, and a place that is already open is handed back. 'connected': use target_studio_id. 'starting': still loading - call again with the same arguments. 'busy': no machine is free now - try again in a few minutes. 'open_without_mcp': open but not connected (MCP off or stuck on a dialog) - stop, ask the user, never call again for that place. 'refused'/'failed': final - tell the user the message.${cooldown}`;
       },
       inputSchema: {
         type: 'object',
         properties: {
-          machine: { type: 'string', description: 'Machine name from list_roblox_studios.' },
+          machine: { type: 'string', description: 'Leave out. Only when the user asked for one machine: its name from list_roblox_studios.' },
           place_id: { type: 'integer', minimum: 1, description: 'Published place to open. Give this or file.' },
           universe_id: { type: 'integer', minimum: 1, description: 'Universe of place_id; looked up if omitted.' },
-          file: { type: 'string', description: 'Absolute .rbxl/.rbxlx path on that machine. Give this or place_id.' },
+          file: { type: 'string', description: 'Absolute .rbxl/.rbxlx path on this PC (with machine: on that one). It opens as a copy when another machine is picked. Give this or place_id.' },
+          user_asked: { type: 'string', description: "The user's own words asking for this on that machine. Needed for a PC someone is using or that does not take agents' places; never your own reason." },
           wait_seconds: { type: 'number', description: `Seconds to wait for it to connect, 0-${Math.round(STUDIO_LAUNCH_MAX_WAIT_MS / SECOND)}. Default ${Math.round(STUDIO_LAUNCH_WAIT_MS / SECOND)}.` },
         },
-        required: ['machine'],
         additionalProperties: false,
       },
       readOnly: false,
-      async handler(args) {
-        const opened = await launcher.open(args ?? {});
+      async handler(args, callCtx) {
+        const opened = await openPlace(args ?? {}, callCtx ?? {});
         // A window that just connected is not handed over before its undo
         // baseline is taken, so an agent's first edit is never part of it.
         const id = opened.status === 'connected' ? opened.target_studio_id : null;

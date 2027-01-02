@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
+import { runGit } from '../src/features/scripted/gitSources.js';
 import { createSources } from '../src/features/scripted/sources.js';
 
 const ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Alex', GIT_AUTHOR_EMAIL: 'alex@example.com', GIT_COMMITTER_NAME: 'Alex', GIT_COMMITTER_EMAIL: 'alex@example.com' };
@@ -193,6 +194,19 @@ test('source_dir: a conflict with main, committed or not, ends the run, naming t
   await assert.rejects(r.sources.freeze({ id: 'r5', project: r.project, sourceDir: r.dataDir }), (e) => e.fault === 'yours' && /not a git checkout/.test(e.message));
 });
 
+test('change: a new link reaches the copy, and a deleted link leaves the file it led to', async () => {
+  const r = repos();
+  git(r.kim, 'config', 'core.symlinks', 'false');
+  put(r.root, { target: 'Hud.lua' });
+  git(r.kim, 'update-index', '--add', '--cacheinfo', `120000,${git(r.kim, 'hash-object', '-w', path.join(r.root, 'target'))},src/Gone.lua`);
+  git(r.kim, 'commit', '--quiet', '-m', 'link');
+  git(r.kim, 'push', '--quiet');
+  fs.symlinkSync('Hud.lua', path.join(r.home, 'src', 'New.lua'), 'file');
+  const run = await r.sources.freeze({ id: 'r1', project: r.project, change: ['src/New.lua', 'src/Gone.lua'] });
+  const there = (name) => fs.existsSync(path.join(run.repoDir, 'src', name));
+  assert.deepEqual(['New.lua', 'Hud.lua', 'Gone.lua'].map(there), [true, true, false]);
+});
+
 test("source_dir: a linked repo beside the worktree is the one tested, its unfinished work included; with none there, the project folder's, and the answer says so", async () => {
   const r = repos();
   // The game reaches a shared framework through committed links out of its folder.
@@ -267,4 +281,110 @@ test("change: the project's list of place-only scripts is main's, unless it is n
   assert.deepEqual(await listed('a', { change: ['src/Round.lua'] }), [['Workspace.Main\tScript'], undefined]);
   assert.deepEqual(await listed('b', { change: ['default.place-scripts.json'] }), [['Workspace.Mine\tScript'], undefined]);
   assert.deepEqual(await listed('c', {}), [['Workspace.Mine\tScript'], undefined], 'the folder as it is');
+});
+
+/** What a git call does, whatever its options: the first word that is not one. */
+const verbOf = (args) => args.find((a, i) => !a.startsWith('-') && !['-C', '-c', '--git-dir'].includes(args[i - 1]));
+/** The same gateway with its git calls seen: each goes through on(verb, args, go), which answers it. */
+const watched = (r, on) => {
+  const rules = createRegistry();
+  return createSources({ rules, activity: new Activity(rules), dataDir: r.dataDir, sleep: async () => {}, git: (args, o) => on(verbOf(args), args, () => runGit(args, o)) });
+};
+
+test('runs at once share the fetch they wait for and one listing of the commit, which asks git for no sizes', async () => {
+  const r = repos();
+  const calls = [];
+  const sources = watched(r, (verb, args, go) => { calls.push([verb, ...args]); return go(); });
+  const runs = await Promise.all(['a', 'b', 'c', 'd', 'e'].map((id) => sources.freeze({ id, project: r.project, change: ['src/Round.lua'] })));
+  assert.deepEqual([...new Set(runs.map((f) => f.code.hash))].length, 1);
+  for (const f of runs) assert.equal(read(path.join(f.repoDir, 'src/Hud.lua')), 'return "main now"\n');
+  const of = (verb) => calls.filter(([v]) => v === verb);
+  assert.ok(of('fetch').length <= 2, `${of('fetch').length} fetches: the one under way, and one for everyone who came since`);
+  assert.equal(of('ls-tree').length, 1);
+  assert.equal(of('ls-tree')[0].includes('-l'), false, 'with sizes git opens every object of the commit');
+  assert.equal(calls.filter((c) => c.some((a) => a.startsWith('--batch-check'))).length, 1, 'their sizes are asked once');
+
+  const staged = await sources.freeze({ id: 'f', project: r.project, change: ['src/Round.lua', 'src/Old.lua'] });
+  assert.equal(of('ls-tree').length, 1, 'the same commit is not listed again');
+  assert.equal(fs.existsSync(path.join(staged.repoDir, 'src/Old.lua')), false, "a run's own deletion");
+  const plain = await sources.freeze({ id: 'g', project: r.project, change: [] });
+  assert.equal(read(path.join(plain.repoDir, 'src/Old.lua')), 'return 1\n', 'and only its own');
+});
+
+test('a run that comes while a fetch is under way fetches for itself: it never gets a main from before it was asked for', async () => {
+  const r = repos();
+  let second = null;
+  const sources = watched(r, async (verb, args, go) => {
+    const answer = await go();
+    if (verb === 'fetch' && !second) {
+      put(r.kim, { 'src/Hud.lua': 'return "newer"\n' });
+      git(r.kim, 'commit', '--quiet', '-am', 'newer');
+      git(r.kim, 'push', '--quiet');
+      second = sources.freeze({ id: 'b', project: r.project, change: [] });
+      await new Promise((done) => { setTimeout(done, 300); });
+    }
+    return answer;
+  });
+  const first = await sources.freeze({ id: 'a', project: r.project, change: [] });
+  assert.equal(read(path.join(first.repoDir, 'src/Hud.lua')), 'return "main now"\n');
+  assert.equal(read(path.join((await second).repoDir, 'src/Hud.lua')), 'return "newer"\n');
+});
+
+test('git that gave no answer ends the run as the gateway\'s fault, whichever call it was, and is not kept for the next run', async () => {
+  const r = repos();
+  const work = worktree(r);
+  git(work, 'push', '--quiet', 'origin', 'work');
+  const stopped = { code: null, stdout: Buffer.alloc(0), stderr: '', problem: 'timed out after 60s' };
+  let stop = null;
+  const seen = new Set();
+  const sources = watched(r, (verb, args, go) => { seen.add(verb); return verb === stop ? Promise.resolve(stopped) : go(); });
+  for (const [kind, source] of Object.entries({ change: { change: ['src/Round.lua'] }, source_dir: { sourceDir: work }, ref: { ref: 'work' } })) {
+    seen.clear();
+    stop = null;
+    await (await sources.freeze({ id: kind, project: r.project, ...source })).drop();
+    // The gateway's repo is there, and the commit's list and sizes are known by now: those two are asked for again below.
+    for (const verb of [...seen].filter((v) => v !== 'init' && v !== 'ls-tree')) {
+      stop = verb;
+      await assert.rejects(sources.freeze({ id: `${kind}-${verb}`, project: r.project, ...source }), (e) => e.fault === 'gateway' && /git gave no answer: timed out after 60s\. That is the gateway, not your code/.test(e.message), `${kind}: ${verb}`);
+    }
+  }
+  stop = 'ls-tree';
+  const fresh = watched(r, (verb, args, go) => (verb === stop ? Promise.resolve(stopped) : go()));
+  await assert.rejects(fresh.freeze({ id: 'x', project: r.project, change: [] }), (e) => e.fault === 'gateway' && /^could not list the files: git gave no answer/.test(e.message));
+  stop = null;
+  assert.equal((await fresh.freeze({ id: 'y', project: r.project, change: [] })).code.main.commit, r.tip);
+});
+
+test('a file git stopped in the middle of is never taken as it is, and a project inside the project never left out', async () => {
+  const r = repos();
+  put(r.kim, { 'src/Inner/default.project.json': JSON.stringify({ name: 'Inner', tree: { $path: '../../lib' } }), 'lib/Deep.lua': 'return "deep"\n' });
+  git(r.kim, 'add', '-A');
+  git(r.kim, 'commit', '--quiet', '-m', 'inner');
+  git(r.kim, 'push', '--quiet');
+  let reads = 0;
+  let stopAt = 0;
+  const sources = watched(r, async (verb, args, go) => {
+    const stopped = args.at(-1) === '--batch' && ++reads === stopAt;
+    const r = await go();
+    return stopped ? { ...r, code: null, stdout: r.stdout.subarray(0, -3), problem: 'timed out after 120s' } : r; // the last file without its end
+  });
+  const whole = await sources.freeze({ id: 'a', project: r.project, change: [] });
+  assert.equal(read(path.join(whole.repoDir, 'lib/Deep.lua')), 'return "deep"\n');
+  const all = reads;
+  assert.ok(all >= 3, 'the project, the one inside it, and the rest');
+  for (stopAt = 1; stopAt <= all; stopAt++) {
+    reads = 0;
+    // The second look at the files goes again when it fails (sources.js look): then it is the whole code, or the run ends.
+    const end = await sources.freeze({ id: `b${stopAt}`, project: r.project, change: [] }).then((f) => f.code.hash, (e) => `${e.fault}: ${e.message}`);
+    if (end !== whole.code.hash) assert.match(end, /^gateway: could not read the files from git: git gave no answer/, `read ${stopAt} of ${all}`);
+    if (stopAt <= 3) assert.notEqual(end, whole.code.hash, `read ${stopAt}: the first look and the files themselves are read once`);
+  }
+});
+
+test('git that could not start, or crashed as Windows ends a process without memory, is not taken for a no', async () => {
+  const r = repos();
+  for (const broken of [() => Promise.reject(new Error('spawn ENOMEM')), () => Promise.resolve({ code: 0xC0000142, stdout: Buffer.alloc(0), stderr: '' })]) { // STATUS_DLL_INIT_FAILED
+    const sources = watched(r, broken);
+    await assert.rejects(sources.freeze({ id: 'a', project: r.project, change: [] }), (e) => e.fault === 'gateway' && /git gave no answer: it (did not start \(spawn ENOMEM\)|crashed \(exit code 3221225794\))/.test(e.message));
+  }
 });

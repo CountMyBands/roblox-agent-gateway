@@ -10,11 +10,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import WebSocket from 'ws';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { createGateway } from '../src/core/gateway.js';
 import { createDeviceLink, defaultAgentAddress } from '../src/machines/deviceLink.js';
-import { startDevice } from '../src/devices/index.js';
 import { resolveAgentMcpPort } from '../src/devices/agentMcp.js';
 import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
@@ -22,41 +19,47 @@ import { Activity } from '../src/core/activity.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { NETWORK_ADMIN_TOKEN_HEADER, NETWORK_DRAINING_HEADER, NETWORK_DRAINING_UPDATE } from '../src/constants/network.js';
 import {
-  DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_OWN_MACHINE_SETTINGS, DEVICES_PERMISSIONS,
+  DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_HUB_ONLY_SETTINGS, DEVICES_OWN_MACHINE_SETTINGS,
 } from '../src/constants/devices.js';
-import { MOCK, mockMachine, testDeps, tmpDir, waitFor } from './helpers.mjs';
+import { closing, createGateway, startDevice } from './closing.mjs';
+import { MOCK, mcpClient, mockMachine, testDeps, patientFetch, tmpDir, waitFor } from './helpers.mjs';
 
 const CODE = '424242';
 // No infoTimeoutMs: the hub's system-info request keeps its default (DEVICES_INFO_TIMEOUT_MS); the tests wait for its
 // answer, and a 1 s limit in real time gave up on a busy machine before the in-process app could answer.
-const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, requestTimeoutMs: 3000 };
+const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 20_000, requestTimeoutMs: 20_000 };
 // The link's clock on both sides: heartbeats are judged on it, and it moves only when a test moves it, so a busy
 // machine never drops a link the test did not cut.
 const LINK_CLOCK = new FakeClock();
-const CLIENT_TIMING = { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 };
+const CLIENT_TIMING = { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 5000, missedHeartbeats: 8 };
 const RESERVED = new Set([4747, 4748, 4750, 4760, 5747, 5760, 5761, 34871]);
 const TAILNET = 'hub.tail1234.ts.net';
 
 /** A TCP proxy in front of a port; blackhole drops every byte both ways. @param {number} target */
 async function proxy(target) {
   const sockets = new Set();
-  const state = { blackhole: false };
+  const state = { blackhole: false, cutAfter: /** @type {number|null} */ (null) };
   const server = net.createServer((c) => {
     const up = net.connect(target, '127.0.0.1');
     sockets.add(c); sockets.add(up);
-    c.on('data', (d) => { if (!state.blackhole) up.write(d); });
+    c.on('data', (d) => {
+      if (state.cutAfter !== null && (state.cutAfter -= d.length) <= 0) { state.cutAfter = null; for (const s of sockets) s.destroy(); return; }
+      if (!state.blackhole) up.write(d);
+    });
     up.on('data', (d) => { if (!state.blackhole) c.write(d); });
     const end = () => { c.destroy(); up.destroy(); sockets.delete(c); sockets.delete(up); };
     for (const s of [c, up]) { s.on('close', end); s.on('error', end); }
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = /** @type {*} */ (server.address()).port;
-  return {
+  return closing({
     state, port, base: `http://127.0.0.1:${port}`,
+    /** Cuts them once the app has sent that much more. @param {number} bytes */
+    cutAfter: (bytes) => { state.cutAfter = bytes; },
     /** Cuts every open connection (the app sees its link drop). */
     cut: () => { for (const s of sockets) s.destroy(); },
     close: () => new Promise((resolve) => { for (const s of sockets) s.destroy(); server.close(resolve); }),
-  };
+  });
 }
 
 /**
@@ -115,7 +118,7 @@ async function device(name = 'imac', { timing = {} } = {}) {
     placeHost: new FakePlaceHost({ machine: name, os: 'mac', remote: false, clock: new FakeClock() }),
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: `${name}-studio`, MOCK_STUDIOS: JSON.stringify([{ id: 'harbor', name: 'Hollow Game' }]) } },
     log: (l) => lines.push(l),
-    fetch: (url, o) => fetch(local(String(url)), o),
+    fetch: (url, o) => patientFetch(local(String(url)), o),
     connect: (url, o) => new WebSocket(local(url), o),
   });
   assert.ok(app.agentMcp && !RESERVED.has(app.agentMcp.port), 'its agent endpoint on a free port');
@@ -124,7 +127,7 @@ async function device(name = 'imac', { timing = {} } = {}) {
 
 /** An agent on the device: an MCP client of its own endpoint, with no token. @param {string} url @param {string} [name] */
 async function agentOn(url, name = 'claude-code') {
-  const client = new Client({ name, version: '2.1.0' });
+  const client = mcpClient({ name, version: '2.1.0' });
   await client.connect(new StreamableHTTPClientTransport(new URL(url)));
   return client;
 }
@@ -315,10 +318,10 @@ test('observe mode: an agent on the device gets the same refusal as one on the h
   }
 });
 
-test('a dropped link fails the device\'s agent calls at once with a clear reason, and they work again when it reconnects', async () => {
+test('a dropped link: a new call waits for it and runs once; one that was being written is never sent again, and its agent is told to check', async () => {
   const { gw } = await hub();
   const net1 = await proxy(gw.devices.listening.port);
-  const d = await device('mini');
+  const d = await device('mini', { timing: { connectTimeoutMs: 400 } }); // a dial into the silenced network ends this soon, so the next one can work
   let agent = null;
   try {
     await d.app.client.pair({ hubUrl: net1.base, code: CODE });
@@ -326,27 +329,34 @@ test('a dropped link fails the device\'s agent calls at once with a clear reason
     agent = await agentOn(d.app.agentMcp.url);
     assert.ok(!(await agent.callTool({ name: 'list_roblox_studios', arguments: {} })).isError);
 
-    // The network goes: the link drops, and the next call fails at once.
+    /** @type {string[]} */
+    const ran = [];
+    const real = gw.router.call.bind(gw.router);
+    gw.router.call = /** @type {*} */ ((name, args, ctx) => { ran.push(args.intent); return real(name, args, ctx); });
+
+    // The network goes: the link drops, and the next call waits, also while it dials again.
     net1.state.blackhole = true;
     net1.cut();
     await waitFor(() => d.app.client.state.state !== 'connected', 5000, 'the app to see the link drop');
-    const started = Date.now();
-    const failed = await agent.callTool({ name: 'list_roblox_studios', arguments: {} }).then(() => null, (e) => e);
-    assert.ok(failed, 'the call failed');
-    assert.ok(Date.now() - started < 1000, 'fast, not after a timeout');
-    // The agent is told in one line (HTTP 503 with a JSON-RPC error).
-    // The reason is the app's state when the call lands: the link that closed, or its next try (still connecting, or
-    // could not connect while the network is still gone), whichever a busy machine reached first.
-    const [before, after] = DEVICES_AGENT_MCP_LINK_DOWN_TEXT.split('{reason}');
-    const said = String(failed.message);
-    assert.ok(said.includes(before) && said.includes(after), said);
-    assert.match(said.slice(said.indexOf(before) + before.length, said.indexOf(after)), /^(connection closed|still connecting|could not connect)$/);
+    let answered = false;
+    const waits = agent.callTool({ name: 'list_roblox_studios', arguments: { intent: 'waits' } }).finally(() => { answered = true; });
+    await waitFor(() => d.lines.some((l) => /holding list_roblox_studios until the link to the hub is back/.test(l)), 5000, 'the call to wait');
+    await new Promise((r) => { setTimeout(r, 300); });
+    assert.equal(answered, false);
 
-    // The network comes back: the same agent session works again.
+    // The network comes back: it runs, in the same agent session.
     net1.state.blackhole = false;
-    await waitFor(() => d.app.client.state.state === 'connected', 15000, 'the app to reconnect');
-    const again = await agent.callTool({ name: 'list_roblox_studios', arguments: {} });
+    const again = await waits;
     assert.ok(!again.isError, textOf(again));
+    assert.deepEqual(ran, ['waits']);
+
+    // Cut while a call is on its way out: part of it may be there, so it is not sent again.
+    net1.cutAfter(200_000);
+    const big = await agent.callTool({ name: 'list_roblox_studios', arguments: { intent: 'cut', more: 'x'.repeat(800_000) } }).then(() => null, (e) => e);
+    assert.match(String(big?.message), /dropped after this call was sent.*It may have run, so it was not sent again/);
+    await waitFor(() => d.app.client.state.state === 'connected', 15000, 'the app to reconnect');
+    await agent.callTool({ name: 'list_roblox_studios', arguments: { intent: 'next' } });
+    assert.deepEqual(ran, ['waits', 'next']);
   } finally {
     await agent?.close().catch(() => {});
     await d.app.stop();
@@ -421,7 +431,7 @@ test('the dashboard on the device port: a device reads the views, cannot change 
     // Its own playtests (DEVICES_OWN_MACHINE_SETTINGS): Playtests here and Test copies at once on its own machine only,
     // without canApprove; never another machine's, never another setting, never unlocking.
     const mine = await onDevicePort(gw, 'GET', '/api/settings', { token });
-    assert.deepEqual(mine.body.you, { hub: false, device: 'studio_imac', mayChange: [...DEVICES_OWN_MACHINE_SETTINGS], mayChangeOthers: {}, permissions: [], fromHub: [...DEVICES_PERMISSIONS] });
+    assert.deepEqual(mine.body.you, { hub: false, device: 'studio_imac', mayChange: [...DEVICES_OWN_MACHINE_SETTINGS], mayChangeOthers: {}, permissions: [], fromHub: [...DEVICES_HUB_ONLY_SETTINGS] });
     assert.deepEqual((await onDevicePort(gw, 'GET', '/api/devices-map', { token })).body.you, mine.body.you);
     const off = await onDevicePort(gw, 'POST', '/api/settings', { token, body: { rule: 'machines.mode', scope: 'machine', target: 'studio_imac', value: 'both' } });
     assert.equal(off.status, 200, off.text);
@@ -560,7 +570,7 @@ test('the app moves back to a better route when it answers again', async () => {
   const ts = fakeTailscale();
   const { gw } = await hub({ tailscale: ts });
   const manual = await proxy(gw.devices.listening.port);
-  const d = await device('travel', { timing: { betterRouteCheckMs: 150, betterRouteProbeMs: 300 } });
+  const d = await device('travel', { timing: { betterRouteCheckMs: 150, betterRouteProbeMs: 3000 } });
   try {
     // Paired through an address typed by hand: the first connection is the manual route.
     await d.app.client.pair({ hubUrl: manual.base, code: CODE });

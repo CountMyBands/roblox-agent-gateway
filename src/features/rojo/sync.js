@@ -25,7 +25,7 @@ import { cleanPlaceName, placeFromListedName, stripPlaceIdSuffix } from '../stud
 import { SYNC_ONCE_OLD_PLUGIN, connectScript, readReport } from './luau.js';
 import { TEST_COPIES_ROJO_SYNC_LINKS, TEST_COPIES_ROJO_SYNC_ONCE } from '../../constants/testCopies.js';
 import {
-  ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_FREE_GONE_HOLDER, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_SAME_GAME_ONLY, ROJO_CONNECT_SAME_GAME_ONLY_LOCAL_FILE_TEXT, ROJO_CONNECT_SAME_GAME_ONLY_TEXT, ROJO_PICK_TEST_COPY_TEXT, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_LEASES_DROP_PLACE_MISMATCH,
+  ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_FREE_GONE_HOLDER, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_SAME_GAME_ONLY, ROJO_CONNECT_SAME_GAME_ONLY_LOCAL_FILE_TEXT, ROJO_CONNECT_SAME_GAME_ONLY_TEXT, ROJO_PICK_TEST_COPY_TEXT, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_FIRST_SYNC_SECONDS, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_LEASES_DROP_PLACE_MISMATCH,
   ROJO_SYNC_CHECK_SECONDS, ROJO_SYNC_CONNECTED_REPORT_MS, ROJO_SYNC_FOLLOWS_REOPENED_WINDOW, ROJO_SYNC_PREFER_HUB_WINDOW, ROJO_SYNC_DOWN_ALERT_MS, ROJO_SYNC_REATTACH, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_PLAY_CHECK_MS, ROJO_SYNC_REATTACH_REFUSED, ROJO_SYNC_REATTACH_REFUSED_PATTERN, ROJO_SYNC_REATTACH_TRIES, ROJO_SYNC_REATTACH_USER_PICKS, ROJO_SYNC_REATTACH_WAIT_FOR_EDIT, ROJO_SYNC_STALE_COPY_TEXT,
 } from '../../constants/rojo.js';
 
@@ -61,7 +61,7 @@ const syncs = (report, projectId) => Boolean(report) && (typeof report.status ==
  * @property {boolean} [testCopy]
  *
  * @typedef {object} SyncDeps
- * @property {{snapshot: () => StudioRow[], linkUp?: (machine: string) => boolean, refreshMachine?: (machine: string) => Promise<boolean>, studioState?: (fullId: string) => Promise<{mode: string}|null>}} [studios]
+ * @property {{snapshot: () => StudioRow[], linkUp?: (machine: string) => boolean, refreshMachine?: (machine: string) => Promise<boolean>, readPlaces?: (machine: string) => Promise<void>[], studioState?: (fullId: string) => Promise<{mode: string}|null>}} [studios]
  *   the studios feature's state (window names, the picker's windows); linkUp: whether a machine's windows may be shown
  *   to people (HEALTH_MAP_WINDOWS_NEED_LINK; unset: every machine's); studioState: a window's mode now (ROJO_SYNC_REATTACH_WAIT_FOR_EDIT)
  * @property {(fullId: string) => boolean} [isGatewayWindow] the gateway opened this window (test copy or open_place launch); unset: only test copies in the snapshot count
@@ -87,6 +87,8 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   leases.machineDown = (machine) => !machineUp(machine) && router.enabled().some((m) => m.id === machine);
   /** Windows whose sync is being set up, until when: their plugin's "not connected" does not free the lease yet. @type {Map<string, number>} */
   const connecting = new Map();
+  /** Windows the gateway's own connect script runs in now, and how many. It says itself how the connect ended. @type {Map<string, number>} */
+  const connectsNow = new Map();
   /** Test copies' one-time syncs (copySync): the project, and whether it is over. @type {Map<string, {project: string, done: boolean, at: number}>} */
   const copySyncs = new Map();
   /** @param {string} fullId */
@@ -412,7 +414,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
         summary: `${holder.label ?? holder.studioId} on '${target.machine}' was closed and its place opened again as ${name}: ${project.name} now syncs there`,
         detail: { project: project.id, from: holder.studioId, to: target.fullId, by: holder.by },
       });
-      const out = await connect({ target, project, by: holder.by ?? 'agent', picked: holder.by === 'user', timeoutSeconds: ROJO_CONNECT_TIMEOUT_SECONDS });
+      const out = await connect({ target, project, by: holder.by ?? 'agent', picked: holder.by === 'user', timeoutSeconds: ROJO_FIRST_SYNC_SECONDS });
       if (out.error) activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `connecting ${project.name} in the reopened ${name} failed: ${out.error}` });
     } catch (e) {
       const why = e instanceof RuleRefusal ? e.decision.summary : errorText(e);
@@ -531,7 +533,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
         }
       }
       const pub = projects.publicProject(project);
-      const run = await send(target.fullId, 'connect', { project: project.id, timeoutSeconds: ROJO_CONNECT_TIMEOUT_SECONDS, host: pub.host, port: pub.port });
+      const run = await send(target.fullId, 'connect', { project: project.id, timeoutSeconds: ROJO_FIRST_SYNC_SECONDS, host: pub.host, port: pub.port });
       const ok = !run.error && syncs(run.report, project.id);
       if (!ok && settled()) return;
       if (run.error && ROJO_SYNC_REATTACH_REFUSED && new RegExp(ROJO_SYNC_REATTACH_REFUSED_PATTERN, 'i').test(run.error)) {
@@ -693,8 +695,14 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     const code = connectScript(action, { project, timeoutSeconds, studioId: fullId, host, port, copyOf });
     // The script waits up to timeoutSeconds in Studio; the call gets a margin on top, as in v2.
     const timeoutMs = (timeoutSeconds + ROJO_CONNECT_CALL_MARGIN_SECONDS) * SECOND;
-    const result = await forward('execute_luau', { target_studio_id: fullId, datamodel_type: 'Edit', code }, { timeoutMs, timeoutRule: `rojo_connect's timeout_seconds (${timeoutSeconds} s) + rojo.ROJO_CONNECT_CALL_MARGIN_SECONDS` });
-    return readReport(fullId, result, textOf(result));
+    if (action === 'connect') connectsNow.set(fullId, (connectsNow.get(fullId) ?? 0) + 1);
+    try {
+      const result = await forward('execute_luau', { target_studio_id: fullId, datamodel_type: 'Edit', code }, { timeoutMs, timeoutRule: `rojo_connect's timeout_seconds (${timeoutSeconds} s) + rojo.ROJO_CONNECT_CALL_MARGIN_SECONDS` });
+      return readReport(fullId, result, textOf(result));
+    } finally {
+      const left = (connectsNow.get(fullId) ?? 0) - 1;
+      if (action === 'connect') { if (left > 0) connectsNow.set(fullId, left); else connectsNow.delete(fullId); }
+    }
   }
 
   /**
@@ -712,7 +720,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     /** @type {{target_studio_id: string, disconnected: boolean, error?: string}|null} */
     let previous = null;
     if (outcome === 'takenOver' && lease.detail?.previousId) {
-      const prev = await send(lease.detail.previousId, 'disconnect', { timeoutSeconds, forward });
+      const prev = await send(lease.detail.previousId, 'disconnect', { timeoutSeconds: Math.min(timeoutSeconds, ROJO_CONNECT_TIMEOUT_SECONDS), forward });
       previous = { target_studio_id: lease.detail.previousId, disconnected: !prev.error, ...(prev.error ? { error: prev.error } : {}) };
     }
     /** @param {string} error */
@@ -797,7 +805,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     // The one-time Connect is disconnected whatever happened: one that timed out leaves Rojo's session running in the
     // copy. SyncOnce leaves no session.
     /** @type {{error?: string}} */
-    const off = method === 'connect' ? await send(target.fullId, 'disconnect', { timeoutSeconds, forward }).catch((e) => ({ error: errorText(e) })) : {};
+    const off = method === 'connect' ? await send(target.fullId, 'disconnect', { timeoutSeconds: Math.min(timeoutSeconds, ROJO_CONNECT_TIMEOUT_SECONDS), forward }).catch((e) => ({ error: errorText(e) })) : {};
     leases.removeGuest(project.id, target.fullId);
     copySyncs.set(target.fullId, { project: project.id, done: true, at: now() });
     // Finished copy syncs are remembered while their window is listed (its late reports must never take a lease).
@@ -832,7 +840,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
 
   /**
    * A window's sync is being set up: for ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS
-   * its plugin's "not connected" reports leave the lease alone.
+   * its plugin's "not connected" reports leave the lease alone, and for as long as the gateway's own connect runs there.
    * @param {string} fullId
    */
   function expectSync(fullId) {
@@ -841,6 +849,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
 
   /** @param {string} fullId */
   function isConnecting(fullId) {
+    if (connectsNow.has(fullId)) return true;
     const until = connecting.get(fullId);
     if (until === undefined) return false;
     if (now() < until) return true;
@@ -987,7 +996,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       // ROJO_PICK_TEST_COPY_TEXT: a copy's code comes from sync_test_copy, never a live sync the user moves into it.
       if (snapshot().find((r) => r.target_studio_id === id)?.testCopy) return { ok: false, error: fill(ROJO_PICK_TEST_COPY_TEXT, { project: project.name }), reason: 'rojo.ROJO_PICK_TEST_COPY_TEXT' };
       try {
-        const out = await connect({ target: { fullId: id, machine: id.slice(0, colon) }, project, takeover: true, by: 'user', picked: true, timeoutSeconds });
+        const out = await connect({ target: { fullId: id, machine: id.slice(0, colon) }, project, takeover: true, by: 'user', picked: true, timeoutSeconds: ROJO_FIRST_SYNC_SECONDS });
         return out.error ? { ok: false, error: out.error, previous: out.previous } : { ok: true, action, report: out.report, previous: out.previous, holder: holderView(leases.holderOf(project.id)) };
       } catch (e) {
         if (e instanceof RuleRefusal) {
@@ -1067,6 +1076,8 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     reachable,
     /** Refreshes one machine's Studio list when a plugin reports a window not yet in snapshot(). @param {string} machine */
     refreshMachine: (machine) => deps.studios?.refreshMachine?.(machine) ?? Promise.resolve(false),
+    /** Asks the machine's windows whose place is not known for it, now: one promise per window. @param {string} machine @returns {Promise<void>[]} */
+    readPlaces: (machine) => deps.studios?.readPlaces?.(machine) ?? [],
     /** The window reported its sync (or let it go): its grace ends. @param {string} fullId */
     connectDone(fullId) { connecting.delete(fullId); },
     /** Whether the Studio list has this window now. @param {string} fullId */

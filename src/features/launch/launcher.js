@@ -36,7 +36,7 @@ import {
   STUDIO_LAUNCH_NEVER_OPEN_TWICE_TEXT, STUDIO_LAUNCH_RESUME_AFTER_RESTART,
   STUDIO_LAUNCH_START_PAGE_CHECK_EVERY_MS, STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS, STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE, STUDIO_LAUNCH_REOPEN_CLOSES_OWN_START_PAGE, STUDIO_LAUNCH_OPEN_IN_START_PAGE, STUDIO_LAUNCH_OPEN_IN_START_PAGE_LISTED_MS, STUDIO_LAUNCH_OPEN_IN_START_PAGE_RETRY_MS, STUDIO_LAUNCH_OPEN_IN_START_PAGE_TRIES, STUDIO_LAUNCH_START_PAGE_FAIL_MS, STUDIO_LAUNCH_ADOPT_REOPENED_COPIES, STUDIO_LAUNCH_START_PAGE_FAIL_MS_TEXT,
   STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID, STUDIO_LAUNCH_MATCH_UNTITLED_EVERY_MS,
-  STUDIO_LAUNCH_GAP_COUNTS_TEST_STARTS, STUDIO_LAUNCH_GAP_BEFORE_TEST_TEXT, STUDIO_LAUNCH_GAP_AFTER_TEST_TEXT,
+  STUDIO_LAUNCH_GAP_COUNTS_TEST_STARTS, STUDIO_LAUNCH_GAP_BEFORE_TEST_TEXT, STUDIO_LAUNCH_GAP_AFTER_TEST_TEXT, STUDIO_LAUNCH_IN_USE_TEXT, STUDIO_LAUNCH_PLACE_LOADS_MS,
 } from '../../constants/launches.js';
 import { TEST_COPIES_CLOSE_ABANDONED } from '../../constants/testCopies.js';
 import {
@@ -44,7 +44,7 @@ import {
 } from '../../constants/signIn.js';
 import { isJsonObject, readStore, writeFileAtomic } from '../../core/files.js';
 import { MACHINES_MODE_OPEN_PLACE_TEXT } from '../../constants/machines.js';
-import { machineMode, openPlaceHere } from '../../core/machineMode.js';
+import { placesOff } from './freeMachine.js';
 
 /**
  * @typedef {import('../../rules/registry.js').Registry} Registry
@@ -140,10 +140,9 @@ export const realSleep = (ms, signal) => new Promise((resolve) => {
  *   window (the studios feature's): finds a launch's untitled window (STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID)
  * @param {(fullId: string) => boolean} [o.stillOpen]  the studios feature: this window is on its machine's list, or that machine
  *   has not been listed since the gateway started
- * @param {() => string[]} [o.openPlaceMachines]  enabled machines whose Mode lets agents' open_place open there (router.openPlaceMachines),
- *   named in a Mode refusal
+ * @param {(machine: string) => boolean} [o.personAt]  someone is at that machine, or it has not said lately (the deviceLoad feature)
  */
-export function createLauncher({ rules, activity, hostFor, studios, guard, stillOpen = () => false, signIn = null, dataDir, now = Date.now, sleep = realSleep, findUniverse = universeLookup(fetch), onConnected = () => {}, startPageOf = async () => null, startPageWindowOf = async () => null, onSettled = () => {}, exampleMachine = () => 'machine', processOf = null, openPlaceMachines = () => [] }) {
+export function createLauncher({ rules, activity, hostFor, studios, guard, stillOpen = () => false, signIn = null, dataDir, now = Date.now, sleep = realSleep, findUniverse = universeLookup(fetch), onConnected = () => {}, startPageOf = async () => null, startPageWindowOf = async () => null, onSettled = () => {}, exampleMachine = () => 'machine', processOf = null, personAt = () => false }) {
   const file = path.join(dataDir, 'launches.json');
   const loaded = readStore(file, (s) => Array.isArray(s.records) && s.records.every(isJsonObject));
   if (loaded.error) activity.event({ type: 'open-place', message: loaded.error.message, serious: loaded.error.serious });
@@ -236,7 +235,8 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, still
       if (given(args.universe_id) && !universeId) return { error: `universe_id must be a positive integer, got '${args.universe_id}'.` };
       return { machine, placeId, universeId };
     }
-    const filePath = args.file.trim();
+    // C:/Games/x.rbxl is the same file to Windows, and how many agents write it.
+    const filePath = /^[A-Za-z]:\//.test(args.file.trim()) ? args.file.trim().replace(/\//g, '\\') : args.file.trim();
     if (/[\0\r\n"]/.test(filePath)) return { error: `file contains characters a path cannot. ${STUDIO_LAUNCH_PLACE_FILE_RULES_TEXT}` };
     if (!isWindowsPath(filePath) && !filePath.startsWith('/')) return { error: `file must be an absolute path on that machine, got '${filePath}'. ${STUDIO_LAUNCH_PLACE_FILE_RULES_TEXT}` };
     if (!STUDIO_LAUNCH_PLACE_FILE_RULES.some((ext) => filePath.toLowerCase().endsWith(ext))) return { error: `file must be a place file ending in ${STUDIO_LAUNCH_PLACE_FILE_RULES.join(' or ')}.` };
@@ -746,9 +746,9 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, still
     }
     // The relaunch cooldown holds agents' open_place only: the user's own Open or Restart click always launches.
     const t = now();
-    const cooldown = spec.userClick ? 0 : Number(rules.get('studio.launch.relaunchCooldownMinutes', { machine: spec.machine })) * MINUTE;
-    if (cooldown > 0 && record?.launched && (record.outcome === 'failed' || record.outcome === 'open_without_mcp') && record.outcomeAt && t - record.outcomeAt < cooldown) {
-      const wait = seconds(cooldown - (t - record.outcomeAt));
+    const cooling = spec.userClick ? 0 : coolingDown(spec);
+    if (cooling > 0 && record) {
+      const wait = seconds(cooling);
       return { result: refuse(spec, { rule: 'studio.launch.relaunchCooldownMinutes', summary: `Refused to relaunch ${describePlace(spec)} on '${spec.machine}' for ${wait}s: its last launch never connected (${record.outcome})`, detail: { place: describePlace(spec), machine: spec.machine, ago: seconds(t - record.launchedAt), wait, outcome: record.outcome, message: record.message ?? '', why: record.message ? `${record.outcome}: ${record.message}` : record.outcome, fault: failedFault(spec, record) } }) };
     }
     if (spec.file && !(await host.fileExists(spec.file))) {
@@ -848,21 +848,19 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, still
 
   // ------------------------------------------------------------ the tool
 
-  /** A Mode as the dashboard names it, for the refusal's text. @type {Record<string, string>} */
-  const MODE_NAMES = { off: 'Off', developer: 'Developer', playtest: 'Playtest', both: 'Both' };
-
   /**
    * open_place. Answers v2's shape: {ok, status, machine, place, message, ...}.
-   * @param {Record<string, *>} args @param {{testCopy?: boolean, byUser?: boolean, userClick?: boolean, onLaunched?: () => void, wanted?: () => boolean}} [o] testCopy: opened by open_test_copy;
+   * @param {Record<string, *>} args @param {{testCopy?: boolean, byUser?: boolean, userClick?: boolean, onLaunched?: () => void, wanted?: () => boolean, home?: string|null}} [o] testCopy: opened by open_test_copy;
    *   byUser: the user opened it from the dashboard (Projects' Open in Studio): the same rules, but the window is their own
    *   (openedAs says launched: false, so agents never take its sync, close or restart it), and a refusal carries its reason;
    *   userClick: the user's own Open or Restart click, whoever's window it is: the relaunch cooldown never holds it;
+   *   home: the machine the agent that asks runs on, where someone being at it does not matter;
    *   onLaunched: called once the launch itself is done (or nothing was launched), before the wait for its connection;
    *   wanted: a caller inside the gateway with no call timeout to stay under waits until the launch settles
    *   (STUDIO_LAUNCH_CONNECT_TIMEOUT_MS after it at most) for as long as this says it still wants it, whatever wait_seconds says
    * @returns {Promise<Answer>}
    */
-  async function open(args = {}, { testCopy = false, byUser = false, userClick = false, onLaunched, wanted } = {}) {
+  async function open(args = {}, { testCopy = false, byUser = false, userClick = false, onLaunched, wanted, home = null } = {}) {
     const parsed = parseSpec(args);
     if ('error' in parsed) {
       const d = activity.decide({ constant: 'launches.STUDIO_LAUNCH_VALIDATE_ARGS', action: 'refuse', summary: `Refused open_place: ${parsed.error}`, detail: { problem: parsed.error } });
@@ -877,16 +875,23 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, still
     if (testCopy || (spec.file && isTestCopyFile(spec.file))) spec.testCopy = true;
     const reach = hostFor(spec.machine);
     if ('problem' in reach) return refuse(spec, reach.problem);
-    // A machine whose Mode (machines.mode) is Playtest or Off: agents' open_place opens nothing there (MACHINES_MODE_OPEN_PLACE).
-    // The user's own clicks and test copies are not held, as below.
-    if (!spec.testCopy && !byUser && !userClick && !openPlaceHere(rules, spec.machine)) {
-      const mode = machineMode(rules, spec.machine);
-      const others = openPlaceMachines().filter((/** @type {string} */ id) => id !== spec.machine);
-      return refuse(spec, {
-        rule: 'machines.mode', agentText: MACHINES_MODE_OPEN_PLACE_TEXT,
-        summary: `Refused to open ${describePlace(spec)} on '${spec.machine}': it is in ${MODE_NAMES[mode] ?? mode} mode`,
-        detail: { place: describePlace(spec), machine: spec.machine, label: reach.label || spec.machine, mode: MODE_NAMES[mode] ?? mode, open: others.length ? others.map((/** @type {string} */ id) => `'${id}'`).join(', ') : 'no machine' },
-      });
+    // Agents' open_place opens nothing on a machine that does not take their places (studio.launch.agentsMayOpen) or that
+    // someone is using, unless the user asked for that machine; nothing at all in Off mode. A place that is open or
+    // opening there already opens nothing. The user's own clicks and test copies are not held, as below.
+    if (!spec.testCopy && !byUser && !userClick) {
+      const off = placesOff(rules, spec.machine);
+      const where = { place: describePlace(spec), machine: spec.machine, label: reach.label || spec.machine };
+      if (off === 'mode') return refuse(spec, { rule: 'machines.mode', agentText: MACHINES_MODE_OPEN_PLACE_TEXT, summary: `Refused to open ${describePlace(spec)} on '${spec.machine}': it is in Off mode`, detail: where });
+      const inUse = !off && spec.machine !== home && personAt(spec.machine);
+      if ((off || inUse) && !(await isThere(spec))) {
+        const asked = String(args.user_asked ?? '').trim();
+        if (!asked) {
+          return refuse(spec, off
+            ? { rule: 'studio.launch.agentsMayOpen', summary: `Refused to open ${describePlace(spec)} on '${spec.machine}': it does not take agents' places`, detail: where }
+            : { rule: 'studio.launch.agentsMayOpen', agentText: STUDIO_LAUNCH_IN_USE_TEXT, summary: `Refused to open ${describePlace(spec)} on '${spec.machine}': someone is using it`, detail: where });
+        }
+        activity.event({ type: 'open-place', machine: spec.machine, message: `${describePlace(spec)} opens on '${spec.machine}' because the user asked, the agent says: "${asked}"` });
+      }
     }
     // A place on the machine's Places agents can't open list: agents' open_place is refused, even when the place is open
     // there already. The user's own clicks and test copies (open_test_copy, run_playtest, sync_test_copy) are not held.
@@ -1133,6 +1138,38 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, still
     return picked;
   }
 
+  /** Whether a place is open on its machine, or opening there. @param {Spec} spec */
+  const isThere = async (spec) => watches.has(keyOf(spec)) || deciding.has(keyOf(spec)) || Boolean(await findOpen(spec).catch(() => null));
+
+  /**
+   * What open_place's own pick asks about a place on a machine (index.js): a problem with the arguments, whether it is
+   * open or opening there, and whether its last launch there failed within the relaunch cooldown.
+   * @param {Record<string, *>} args @returns {Promise<{error: string}|{there: boolean, failedLately: boolean}>}
+   */
+  async function look(args) {
+    const spec = parseSpec(args);
+    if ('error' in spec) return spec;
+    return { there: await isThere(spec), failedLately: coolingDown(spec) > 0 };
+  }
+
+  /** How long the relaunch cooldown still holds a place on its machine (ms, 0: not at all). @param {Spec} spec */
+  function coolingDown(spec) {
+    const record = latest(keyOf(spec));
+    if (!record?.launched || !(record.outcome === 'failed' || record.outcome === 'open_without_mcp') || !record.outcomeAt) return 0;
+    return Math.max(0, record.outcomeAt + Number(rules.get('studio.launch.relaunchCooldownMinutes', { machine: spec.machine })) * MINUTE - now());
+  }
+
+  /** Places agents have open on a machine, or that are opening there; no test copies, none of the user's own. @param {string} machine */
+  const agentPlacesOn = (machine) => {
+    const open = records.filter((r) => r.machine === machine && r.launched && !r.testCopy && !r.byUser
+      && (!TERMINAL.has(r.outcome) || (r.outcome === 'connected' && r.targetStudioId && stillOpen(r.targetStudioId))));
+    // loading: started so lately that the memory it will take does not show in what the machine says is free.
+    return { open: open.length, loading: open.filter((r) => now() - r.launchedAt < STUDIO_LAUNCH_PLACE_LOADS_MS).length };
+  };
+
+  /** Where a file of this name was last opened on a machine, its path there, or null. @param {string} machine @param {string} name */
+  const fileNamed = (machine, name) => records.findLast((r) => r.machine === machine && baseName(r.place?.file) === name)?.place.file ?? null;
+
   /** A launch of this published place on this machine is still being watched (launched, not connected yet). @param {string} machine @param {number} placeId */
   function isOpening(machine, placeId) {
     return [...watches.values()].some(({ record }) => record.machine === machine && Number(record.place?.place_id) === placeId);
@@ -1177,7 +1214,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, still
   }
 
   return {
-    open, openStartPage, isKept, openedAs, stateOf, setUndoBaseline, setSavedStep, markClosed, isClosed, isStarting, isOpening, resumeLeftover, summary, openingOn, quietWindow, recentOpens,
+    open, openStartPage, isKept, openedAs, stateOf, setUndoBaseline, setSavedStep, markClosed, isClosed, isStarting, isOpening, resumeLeftover, summary, openingOn, quietWindow, recentOpens, look, agentPlacesOn, fileNamed,
     /** @param {(machine: string) => Promise<void>} fn  runs under the machine lock right before each launch there */
     setBeforeLaunch(fn) { beforeLaunch = fn; },
     /** Before a restart: waiting calls answer 'starting' now; the record on disk lets the next process pick the window up. */

@@ -27,7 +27,7 @@ import { cleanPlaceName, describeUnknownStudio, resolveStudios, stripPlaceIdSuff
 import { launchedProcess } from '../launch/processMatch.js';
 import { agentPlay, agentPlayNote } from '../playtests/agentPlay.js';
 import {
-  HEALTH_CLOSED_WINDOW_HIDE_MS, HEALTH_FORGET_UNLISTED, HEALTH_LIST_FROM_MAP, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_MAP_WINDOWS_NEED_LINK, HEALTH_NO_PLACE_PROBLEM_FOR_COPIES, HEALTH_LIST_TIMEOUT_MS, HEALTH_MAP_LIST_REFRESH_MS, HEALTH_MAP_PLAY_MODE_EVERY_MS, HEALTH_MARKED_QUARANTINED_TEXT,
+  HEALTH_CLOSED_WINDOW_HIDE_MS, HEALTH_FORGET_UNLISTED, HEALTH_LIST_FROM_MAP, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_QUARANTINE_AFTER, HEALTH_MAP_WINDOWS_NEED_LINK, HEALTH_NO_PLACE_PROBLEM_FOR_COPIES, HEALTH_LIST_TIMEOUT_MS, HEALTH_MAP_LIST_REFRESH_MS, HEALTH_MAP_PLAY_MODE_EVERY_MS, HEALTH_MARKED_QUARANTINED_TEXT,
   HEALTH_MARKED_UNRESPONSIVE_TEXT, HEALTH_PLACES_FIRST_LIST_WAIT_MS, HEALTH_PLACES_REFRESH_MS,
   HEALTH_PLACES_SKIP_BUSY_STUDIOS, HEALTH_PROCESS_LIST_CACHE_MS, HEALTH_PROCESS_LIST_RETRY_MS, HEALTH_QUARANTINE_UNTIL_TEXT, HEALTH_UNRESPONSIVE_LISTED_TEXT,
   HEALTH_UNRESPONSIVE_NOT_LISTED_TEXT, HEALTH_UNRESPONSIVE_RECHECKING_TEXT, HEALTH_UNRESPONSIVE_UNTIL_TEXT,
@@ -124,6 +124,8 @@ export function createFeature(ctx) {
   const inFlight = new Map();
   /** @type {Map<string, number>} when the last call to each Studio started */
   const lastCall = new Map();
+  /** Timeouts in a row while other calls ran, with no answer to any. @type {Map<string, number>} */
+  const silent = new Map();
   /** @type {Map<string, {list: StudioProcess[]|null, at: number, loading: Promise<StudioProcess[]|null>|null, error: string|null}>} */
   const processCache = new Map();
   /** @type {Set<string>} machines whose MCP server is being pinged */
@@ -380,13 +382,14 @@ export function createFeature(ctx) {
    * Every Studio-bound call goes through here: a quarantined Studio is not
    * called at all; a call that times out counts as a strike (two for a full
    * call timeout), unless it is a Play transition or another call to the same
-   * Studio is still running (HEALTH_IGNORE_TIMEOUT_WHILE_BUSY). Any answer
-   * lifts the Studio's strikes. Errors are rethrown as they came.
+   * Studio is still running and may yet answer (HEALTH_IGNORE_TIMEOUT_WHILE_BUSY). Any answer
+   * lifts the Studio's strikes. Errors are rethrown as they came. own: a
+   * background read of the gateway's, which alone never quarantines.
    * @template T
    * @param {{fullId: string, machine?: string}} target @param {string} tool @param {number} timeoutMs
-   * @param {() => Promise<T>} send @returns {Promise<T|ToolResult>}
+   * @param {() => Promise<T>} send @param {{own?: boolean}} [o] @returns {Promise<T|ToolResult>}
    */
-  async function guardCall(target, tool, timeoutMs, send) {
+  async function guardCall(target, tool, timeoutMs, send, { own = false } = {}) {
     const { fullId } = target;
     const blocked = blockedResult(fullId, tool);
     if (blocked) return blocked;
@@ -397,32 +400,37 @@ export function createFeature(ctx) {
       result = await send();
     } catch (e) {
       markBusy(fullId, -1);
-      if (isTimeout(e) && !(e instanceof NotConnected) && !PLAYTESTS_TRANSITION_TOOLS.includes(tool) && !(HEALTH_IGNORE_TIMEOUT_WHILE_BUSY && busy(fullId))) {
+      if (isTimeout(e) && !(e instanceof NotConnected) && !PLAYTESTS_TRANSITION_TOOLS.includes(tool)) {
+        const inRow = (silent.get(fullId) ?? 0) + (own ? 0 : 1);
+        silent.set(fullId, inRow);
+        if (HEALTH_IGNORE_TIMEOUT_WHILE_BUSY && busy(fullId) && (own || inRow < HEALTH_QUARANTINE_AFTER)) throw e;
         const machine = target.machine ?? machineOf(fullId) ?? undefined;
         const callTimeout = /** @type {number} */ (rules.get('health.callTimeoutMs', { machine }));
-        health.timedOut(fullId, { error: errorText(e), tool, severe: timeoutMs >= callTimeout });
+        health.timedOut(fullId, { error: errorText(e), tool, severe: timeoutMs >= callTimeout, own });
       }
       throw e;
     }
     markBusy(fullId, -1);
+    silent.delete(fullId);
     health.succeeded(fullId);
     return result;
   }
 
   /**
    * One of the gateway's own Studio calls (place reads, state reads), with
-   * its own time limit, through guardCall. Never throws.
-   * @param {string} fullId @param {string} tool @param {Record<string, *>} args @param {number} timeoutMs
+   * its own time limit, through guardCall. Never throws. own: nobody waits
+   * for it (a place read), see guardCall.
+   * @param {string} fullId @param {string} tool @param {Record<string, *>} args @param {number} timeoutMs @param {{own?: boolean}} [o]
    * @returns {Promise<{text: string}|{error: string}>}
    */
-  async function callStudio(fullId, tool, args, timeoutMs) {
+  async function callStudio(fullId, tool, args, timeoutMs, o) {
     const t = parse(fullId);
     if ('problem' in t) return { error: t.problem };
     if (!t.backend.tools.some((x) => x.name === tool)) return { error: `Tool '${tool}' is not provided by machine '${t.machine}' (${t.backend.label}).` };
     try {
       markOwn(fullId, 1);
       let result;
-      try { result = /** @type {ToolResult} */ (await guardCall(t, tool, timeoutMs, () => t.backend.call(tool, withStudioId(t.backend, tool, args, t.studioId), timeoutMs))); } finally { markOwn(fullId, -1); }
+      try { result = /** @type {ToolResult} */ (await guardCall(t, tool, timeoutMs, () => t.backend.call(tool, withStudioId(t.backend, tool, args, t.studioId), timeoutMs), o)); } finally { markOwn(fullId, -1); }
       return result.isError ? { error: textOf(result) } : { text: textOf(result) };
     } catch (e) {
       if (isTimeout(e) && !(e instanceof NotConnected)) {
@@ -457,7 +465,7 @@ export function createFeature(ctx) {
 
   const places = createPlaces({
     activity, health, clock, probeTimeoutMs, lookupCreator: deps.lookupCreator ?? null,
-    runLuau: (fullId, code, datamodel, timeoutMs) => callStudio(fullId, LUAU_TOOL, { datamodel_type: datamodel, code }, timeoutMs),
+    runLuau: (fullId, code, datamodel, timeoutMs) => callStudio(fullId, LUAU_TOOL, { datamodel_type: datamodel, code }, timeoutMs, { own: true }),
   });
 
   // ------------------------------------------------------------------ the lists
@@ -465,6 +473,7 @@ export function createFeature(ctx) {
   /** A Studio left its machine's list: its place, health and listeners go with it. @param {string} fullId */
   function forget(fullId) {
     places.forget(fullId);
+    silent.delete(fullId);
     health.forget(fullId);
     const machine = machineOf(fullId);
     if (machine) listed.get(machine)?.delete(fullId);
@@ -584,7 +593,8 @@ export function createFeature(ctx) {
       const cacheAt = processCache.get(machine)?.at ?? 0;
       for (const [fullId, s] of seen) {
         const entry = places.get(fullId);
-        if (mayProbe(machine) && !health.blocked(fullId) && !(HEALTH_PLACES_SKIP_BUSY_STUDIOS && busy(fullId)) && !entry?.probing) {
+        // One that isn't answering is re-checked by itself, and its place is read as soon as it answers (onRejoin).
+        if (mayProbe(machine) && !health.unresponsive(fullId) && !(HEALTH_PLACES_SKIP_BUSY_STUDIOS && busy(fullId)) && !entry?.probing) {
           if (!entry || clock.now() - (entry.probedAt || entry.checkedAt || 0) > HEALTH_PLACES_REFRESH_MS) {
             void places.probe(fullId).catch(() => {});
           }
@@ -635,7 +645,7 @@ export function createFeature(ctx) {
       const fullId = s.target_studio_id;
       if (!mayProbe(s.machine)) continue;
       const entry = places.get(fullId);
-      if (health.blocked(fullId) || (HEALTH_PLACES_SKIP_BUSY_STUDIOS && busy(fullId)) || entry?.probing) continue;
+      if (health.unresponsive(fullId) || (HEALTH_PLACES_SKIP_BUSY_STUDIOS && busy(fullId)) || entry?.probing) continue;
       if (entry && clock.now() - (entry.probedAt || entry.checkedAt || 0) <= HEALTH_PLACES_REFRESH_MS) continue;
       const probe = places.probe(fullId).catch(() => {});
       if (!entry) firstReads.push(probe);
@@ -1005,6 +1015,34 @@ export function createFeature(ctx) {
   }
 
   /**
+   * Asks each listed window on the machine whose place is not known which one it has open, now, for a person waiting on
+   * it. A Studio answers nothing while it loads a place, for longer than the quick check waits: a read already under way
+   * that ends without an answer is asked once more, with an ordinary call's time limit.
+   * @param {string} machine @returns {Promise<void>[]} one per such window; none rejects
+   */
+  function readPlaces(machine) {
+    if (stopped || !mayProbe(machine)) return [];
+    const unread = (/** @type {string} */ fullId) => { const e = places.get(fullId); return !e?.info && !e?.unpublished; };
+    const limitMs = /** @type {number} */ (rules.get('health.callTimeoutMs', { machine }));
+    return [...(listed.get(machine)?.keys() ?? [])].filter(unread).map(async (fullId) => {
+      await places.get(fullId)?.probing?.catch(() => {});
+      if (!stopped && isListed(fullId) && unread(fullId)) await places.probe(fullId, limitMs).catch(() => {});
+    });
+  }
+
+  /** A Studio was on the machine's last list since its link came up: connected to its Studio MCP. @param {string} machine */
+  const connectedListed = (machine) => backendOf(machine)?.state === 'connected' && mapListed(machine) && Boolean(listed.get(machine)?.size);
+
+  /**
+   * Whether any Studio is connected to the machine's Studio MCP, by its own Studio list, asked now. null: it did not
+   * answer, and why. @param {string} machine @returns {Promise<{connected: boolean|null, why?: string}>}
+   */
+  async function connectedNow(machine) {
+    if (await refreshMachine(machine, { probe: false })) return { connected: Boolean(listed.get(machine)?.size) };
+    return { connected: null, why: listError.get(machine) ?? 'its Studio MCP link is down' };
+  }
+
+  /**
    * The gateway closed this window (close_studio, the dashboard's Close, a test copy's close): it leaves the list now,
    * with everything that follows a window leaving (its Rojo grace, its test copy's slot), and its machine's list is not
    * believed about it for HEALTH_CLOSED_WINDOW_HIDE_MS.
@@ -1102,7 +1140,7 @@ export function createFeature(ctx) {
   async function startPageWindow(machine, since, pid) {
     for (const [fullId, s] of listed.get(machine) ?? []) {
       if (s.firstSeenAt < since || clock.now() - s.firstSeenAt < STUDIO_LAUNCH_START_PAGE_SETTLE_MS) continue;
-      if (recentlyClosed(fullId) || health.blocked(fullId) || hooks.testCopyOf?.(fullId) || /\.rbxlx?$/i.test(String(s.name ?? ''))) continue;
+      if (recentlyClosed(fullId) || health.unresponsive(fullId) || hooks.testCopyOf?.(fullId) || /\.rbxlx?$/i.test(String(s.name ?? ''))) continue;
       const found = await processOf(fullId).catch(() => null);
       if (!found || !('pid' in found) || Number(found.pid) !== Number(pid)) continue;
       const entry = await places.probe(fullId).catch(() => null);
@@ -1186,7 +1224,7 @@ export function createFeature(ctx) {
   }
 
   const studios = {
-    parse, withStudioId, machineOf, linkUp, isListed, stillOpen, status, busy, inUse, sessionOf, studioState, studioClosed, list, snapshot, targetGone, noteListed, forget, closed, startPageWindow, startPageWindowOfProcess, processOf, refreshInBackground, refreshListsInBackground, refreshPlayModesInBackground, playModeOf, refreshMachine,
+    parse, withStudioId, machineOf, linkUp, isListed, stillOpen, status, busy, inUse, sessionOf, studioState, studioClosed, list, snapshot, targetGone, noteListed, forget, closed, startPageWindow, startPageWindowOfProcess, processOf, refreshInBackground, refreshListsInBackground, refreshPlayModesInBackground, playModeOf, refreshMachine, readPlaces, connectedListed, connectedNow,
     ownerOf, guardCall, blockedResult, timeoutAnswer, transitionWhile, transitionBarrier, markedText, unresponsiveText, callStudio, rawCall, busyWhile, windowOpenedAt,
     /** @param {string} fullId */
     machine: (fullId) => { const m = machineOf(fullId); return m ? backendOf(m) ?? null : null; },
@@ -1206,6 +1244,8 @@ export function createFeature(ctx) {
     /** @param {string} fullId */
     isUnresponsive: (fullId) => health.unresponsive(fullId),
     healthSummary: () => health.summary(),
+    /** Studios that stopped answering, whoever asked (health.js stuck). */
+    stuckStudios: () => health.stuck(),
     /** @param {string} fullId */
     place: (fullId) => placeSummaryOf(fullId),
     /** @param {string} fullId */

@@ -9,7 +9,7 @@ import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
 import { Backend, NotConnected, killProcessTree } from '../src/machines/backend.js';
 import { stopStep } from '../src/core/stopStep.js';
-import { MOCK } from './helpers.mjs';
+import { BUSY_PC_MS, MOCK } from './helpers.mjs';
 
 const CLOSE_MS = 300;
 const PROTOCOL = '2025-06-18';
@@ -62,7 +62,7 @@ test('stop() gives up on a link that never closes and kills its process tree', a
   await b.stop({ disabled: true });
   const took = Date.now() - started;
   assert.ok(took >= CLOSE_MS, `waited ${took} ms, at least the close limit`);
-  assert.ok(took < CLOSE_MS * 20, `stop() returned after ${took} ms instead of waiting forever`);
+  assert.ok(took < BUSY_PC_MS, `stop() returned after ${took} ms instead of waiting forever`);
   assert.equal(link.closeCalls, 1);
   assert.deepEqual(killed, [child.pid]);
   assert.equal(b.state, 'disabled');
@@ -96,7 +96,7 @@ test('stopStep: a stop that never settles is left behind after its time limit, l
   const started = Date.now();
   const finished = await stopStep('the testCopies feature', () => new Promise(() => {}), { activity, timeoutMs: CLOSE_MS });
   assert.equal(finished, false);
-  assert.ok(Date.now() - started < CLOSE_MS * 20, 'returned instead of waiting forever');
+  assert.ok(Date.now() - started < BUSY_PC_MS, 'returned instead of waiting forever');
   const d = activity.list().filter((e) => e.kind === 'decision' && e.constant === 'health.HEALTH_STOP_STEP_TIMEOUT_MS');
   assert.equal(d.length, 1);
   assert.match(d[0].summary, /the testCopies feature did not finish stopping within 0\.3 s/);

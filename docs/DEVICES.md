@@ -129,6 +129,7 @@ each is off until it does. A refusal is 403 with the switch as its `reason`, and
 | **Can approve uploads** (`devices.canApprove`) | approve, decline and screen again every upload, not only those of its own agents |
 | **Can review declined uploads** (`devices.canReviewDeclined`) | reopen an upload the screening declined; approving it also takes Can approve uploads |
 | **Can control Studio windows** (`devices.canControlStudios`) | save, restart and close Studio windows on every machine. On its own machine it always can |
+| **Can write files on other machines** (`devices.canWriteOtherFiles`) | its agents may save pictures and add a Rojo project on the hub's disk, by its name before the path. Files on its own need no switch |
 | **Can publish games** (`devices.canPublish`) | publish an open window to its live game, with the hub's key |
 | **Can run Blender on other machines** (`devices.canRunBlender`) | its agents' Blender jobs may run on any machine that can open Blender. Off: only on itself |
 | **Can manage Rojo projects** (`devices.canManageRojo`) | add, start, stop, open, sync and remove projects, and install the plugin; its Studio plugin's panel can too |
@@ -140,6 +141,18 @@ each is off until it does. A refusal is 403 with the switch as its `reason`, and
 Only the hub gives a permission or takes it back (`DEVICES_PERMISSIONS_FROM_HUB`): no device, whatever it was given, and
 no agent can turn one on or off. For the same reason a device that manages machines can't pair as the hub, or as a
 machine with a permission it lacks. **Unpair** takes every permission back.
+
+**Reading files on another machine needs no permission** (the user 2027-01-01). Settings > the machine > Files, which only the hub
+changes either (`DEVICES_FILE_SETTINGS`):
+
+| Setting | What it does |
+|---|---|
+| **Can't read files on** (`devices.files.noReading`) | the machines whose files this one's agents may not read. Empty: none. The hub's page has it too, for its own agents |
+| **Folders other PCs may read anyway** (`devices.files.readAnyway`) | folders of this machine that are open although they lie where programs keep their own data |
+| **Folders other PCs may never read** (`devices.files.closedFolders`) | more folders of this machine that are closed |
+| **File names other PCs may never read** (`devices.files.closedNames`) | more names that are closed, `*` for anything; for every machine, or for one |
+
+Files with sign-ins stay closed whatever these say (Files for other PCs, below). Unpairing leaves these settings as they are.
 
 Without any of them a device's dashboard only looks, apart from its own machine; its agents still reach MCP and the relay.
 
@@ -331,10 +344,114 @@ hub -> app  rojo.picker.clone {"url","folder"}       {"dir","files"} | {"error",
 from the relay at its own `127.0.0.1`, and `tar` unpacks it. The key in the command opens those files only; they expire
 with the parked copies (`TRANSFER_RELAY_TTL_HOURS`). No path on the hub is taken from the caller or shown to another PC.
 
+### Files
+
+A path in a tool call is on the PC of the agent that wrote it ([EVERY-PC.md](EVERY-PC.md)). `src/core/callerFiles.js` on the hub
+decides whose disk a path is on, for every gateway tool, from the MCP session, never from an argument. A paired machine's app
+opens the files there (`src/devices/filesHost.js`).
+
+| An agent on a paired PC writes | It means |
+|---|---|
+| `/art/sign.png`, `C:\art\sign.png`, `studio_mac:/art/sign.png` (its own machine) | the file on its own PC. Needs no switch |
+| `studio_pc:C:\art\sign.png` (the hub) | the hub's file: reading needs **Can read files on other machines**, writing (`save_image`) **Can write files on other machines**. Each use is in the Activity. The hub's own data folder stays closed, except its results |
+| `den_pc:/art/sign.png` (a third machine) | refused for now |
+| a folder for `source_dir` or `staged_dir`, a project file for `project_path` | on its own PC too; see [Code](#code) |
+
+For an agent on the hub nothing changes. An app from before this can't open files: a path is then refused with "update the app
+on that PC", never looked up on the hub, and results stay on the hub and say so.
+
+- **Files in** (`DEVICES_FILES_ARGUMENTS`): the tool works on a copy in the hub's `<data>/from-machines/<machine>`. It goes when the call
+  ends, or once the Blender job or waiting test copy it was for has read it (looked at every `DEVICES_FILES_SWEEP_MS`).
+  `insert_instance` and `search_place_file` make no copy: only the model, the piece or the answer crosses.
+- **Results out.** Pictures, clips, Blender's files, a run's whole answer and `save_instances`' files are sent to `<data>/results` of the
+  caller's app, and the answer names them there, with `files_on`. Only what the gateway itself saved for that call is sent: a path that a
+  script printed is text. The hub keeps its copy too, and both go at the same age (`data.images.keepDays`, `data.recordings.keepDays`,
+  `data.blender.keepDays`; `save_instances`' files after `TRANSFER_RELAY_TTL_HOURS` on the hub and a day there).
+
+- **What it opens.** A path that a running call of an agent on that machine names, or that lies in a folder the call names.
+  The app passes the call on, so it knows its arguments itself. When the call ends, the path is closed again and an
+  unfinished file goes. It goes by where a path really is: a link leads nowhere else, and is left out of a listing.
+- **What it never opens.** Its own data folder, where the pairing is, except `<data>/results`, and other computers' disks
+  (`\\server\share`, or a drive letter that stands for one): opening one signs in there with that person's account.
+- **Folder settings**, such as the folders models may be loaded from, count on the disk the path is on: the app says whether the
+  real path is inside one of them there.
+- **A saved place** is searched, and pieces of it are taken out, on the machine that has it (`files.search`, `files.take`, by
+  `src/places`): only the answer and the piece cross the link, never the whole file. One such job at a time per machine.
+- **Results** of its agents' calls go into `<data>/results`, made when the first one is saved. The hub names the age at which they go, from the same settings as
+  its own copies.
+- **Writing.** Into a file beside the target, checked by size and sha256, then put in its place. Never over a file unless the
+  call asks for it. A disk without room for the whole file is refused before the first piece.
+- **On a Mac** the first look into Documents, Desktop or Downloads waits for someone to click Allow. The work is on a thread of
+  its own, and the app answers "still waiting" with that reason after `DEVICES_FILES_ANSWER_HOLD_MS`, so the link and every
+  other call go on.
+- **In memory** a file is never whole: it crosses in pieces of `DEVICES_LINK_CHUNK_BYTES`. One that changes meanwhile is an error.
+
+### Files for other PCs
+
+An agent names another PC's file by that PC's name before the path. For now that is the hub's disk; an app already answers the same
+requests (`src/devices/shareHost.js`), and the paths of every other PC open with the next step of [EVERY-PC.md](EVERY-PC.md).
+
+- `share.stat`, `.list`, `.open`, `.read`, `.search`, `.take`, `.piece`, `.close`. `share.open` checks a file, looks through it and keeps
+  it open, and the pieces come from that same open file. The hub reads its own disk with the same code.
+- `share.rules`: what the hub says of that machine's files: which PCs may not read there, its settings above, and the folders of the
+  projects registered on it. It goes out when the app connects, when a setting changes, and before an agent on another PC gets a
+  project's code from there, if it isn't what the app heard last. An app keeps it in memory for that link
+  only, and opens nothing before it came: a list that is missing is not an empty one.
+- The hub checks the pair on every request, each piece included, and so does the app. An app that doesn't offer `share.open` has no
+  checks, so the hub asks it for no file.
+- What is closed (`src/devices/closedPlaces.js`): [EVERY-PC.md](EVERY-PC.md), "Files with sign-ins".
+
+### Code
+
+`run_playtest`, `open_test_copy` and `sync_test_copy` can take their code from a paired machine: a project hosted there, or a
+`source_dir` or `staged_dir` that an agent on it names, for a project of its own or one of the hub's. The app there
+(`src/devices/codeHost.js`) freezes what the run uses with the hub's own code (`features/scripted/sources.js`), git's part of it
+included, at one moment. The hub (`features/scripted/codeThere.js`) reads that copy into the run's own folder, and from there
+everything goes on as with a project of its own, on any playtest machine.
+
+```
+hub -> app  code.start {"format","code","project"|"inRepo":{"file","origin"},"name","change"?,"sourceDir"?,"stagedDir"?,"ref"?,"linkedRefs"?,"place"?,"rules"}   {"format"}
+hub -> app  code.state {"code","version","turn"}     {"version","doing","began","late"?,"done"?:{"size"},"error"?,"fault"?}
+hub -> app  code.read {"code","parts":[{"file","offset","length"}]}   {"data"}: gzip, base64; file 0 says what the copy is
+hub -> app  code.drop {"code"}                       the copy there goes
+hub -> app  code.game {"project"}                    {"text"|null,"place":{"file"}|{"error"}|null}: the game's own file for run_playtest beside the project file, and the place file it names
+hub -> app  code.git {"project"}                     {"commit","uncommitted"} | null
+```
+
+- **Whose project.** A project's name means the one on the caller's PC when that PC has one that answers to it, however it is
+  spelled, and a project file's path is always on the caller's PC. `project: 'all'` is every
+  project on the caller's PC; the others are in `hosted_elsewhere`, each with the id that tests it. A name that only the hub has is
+  the hub's project: for an agent or a project on another PC, each answer's `code_on` and `code_folder` name the PC and the folder the code came from. An agent on any machine may test
+  a project by its id, as `rojo_connect` already syncs it to any machine. A `source_dir` or `staged_dir` opens only for the agents
+  of the machine it is on, while their call names it. `rojo_project`'s `add` needs **Machine may host Rojo projects** set to Yes for
+  the machine (`rojo.mayHost`).
+- **A hub project with a folder of another machine.** The folder has to be a checkout of the same repo: its `origin` is compared
+  with the project's. What git ignores comes from that machine too.
+- **What the app opens** (`features/scripted/reach.js`): of what the project file maps, only what is really in the project folder's
+  own git checkout, in the `source_dir` or `staged_dir` the call names, or in another git checkout that the project on that machine
+  leads to already (a linked repo). A branch that maps or links to more of that disk is refused (`DEVICES_CODE_OUTSIDE_TEXT`), and so
+  is a folder in no checkout. Never its own data folder. The hub reads its own projects as its live Rojo servers do.
+- **The place file** a project names beside its project file (`scripted/placeFile.js`) is read on the project's machine, frozen with
+  the code and sent with it. The note says where it is, so it may be anywhere on that machine's own disks, but it and what it links to
+  have to be a `.rbxl` or `.rbxlx`, and not in the app's data folder. **Places agents can't playtest** goes by its name there.
+- **A machine that goes away** once the hub has the code changes nothing for the run, also when the hub restarts. Before that, the
+  run ends untested and says why.
+- **A hub that restarts** before it has the code: a run of the project itself takes it again, as it is then, and says so. One of a
+  `source_dir` or `staged_dir` ends untested (`DEVICES_CODE_RESTARTED_TEXT`): its call is over, so the app does not open that folder.
+- **What the hub checks** before it writes anything: every name stays inside the run's folder, no two differ only by case, and the
+  bytes of each file have the hash the app gave. Files the hub already has from another run are not sent again.
+- **Settings** are the hub's (`DEVICES_CODE_RULES`): the app gets them with `code.start`.
+- **Left behind.** The copy on the app's machine goes when the hub has it, when the run ends, when the hub has not asked for
+  `DEVICES_LINK_PIECES_ABANDONED_MS`, and at the app's next start.
+- **Two versions.** An older app gets "update the app on that PC" (`DEVICES_CODE_APP_TOO_OLD_TEXT`), a newer one "update the hub"
+  (`DEVICES_CODE_HUB_TOO_OLD_TEXT`), and nothing is tested. They compare `DEVICES_CODE_FORMAT`, and each end refuses a name it does
+  not know in what the other sends, so nothing is left out without a word.
+
 ### Blender jobs
 
 An agent runs Blender with `run_blender`: a Python script, a `.blend` to open and any files it needs go in, and what the
-script writes into the folder `out` comes back to the hub (`<data>/blender/<job>/`, kept `data.blender.keepDays` days).
+script writes into the folder `out` comes back to the hub (`<data>/blender/<job>/`, kept `data.blender.keepDays` days), and from
+there to the PC of the agent (Files, above).
 `blender_result` waits for a longer job, reads it again or ends it.
 
 - **Which machines**: those with **Can open Blender** on (`blender.allowed`, off everywhere until the user or the person

@@ -4,6 +4,7 @@
 import './temp.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,7 +20,7 @@ import { createFakeRunner } from '../src/machines/hosts/fakeRun.js';
 import { parseSignInScan } from '../src/features/signIn/scan.js';
 
 // What v2 ran, captured from lib/place-hosts.js with child_process faked
-// (2026-12-04), plus v3's exited processes (an exited one is gone). "<script>" stands for the -EncodedCommand base64 of `script`.
+// (2026-12-04), plus v3's exited processes (an exited one is gone) and the memory each holds. "<script>" stands for the -EncodedCommand base64 of `script`.
 const V2 = {
   "winLocal.list": [
     {
@@ -32,7 +33,7 @@ const V2 = {
         "-EncodedCommand",
         "<script>"
       ],
-      "script": "$ErrorActionPreference='SilentlyContinue'\n$t=@{};$x=@{};foreach($p in (Get-Process RobloxStudioBeta)){$t[$p.Id]=$p.MainWindowTitle;if($p.HasExited){$x[$p.Id]=$true}}\n$n=Get-Date\n$r=@(Get-CimInstance Win32_Process -Filter \"Name='RobloxStudioBeta.exe'\"|?{-not $x[[int]$_.ProcessId]}|%{@{pid=[int]$_.ProcessId;session=[int]$_.SessionId;age=[int]($n-$_.CreationDate).TotalSeconds;commandLine=$_.CommandLine;title=$t[[int]$_.ProcessId]}})\n'GATEWAY_JSON:'+(ConvertTo-Json -Compress -InputObject $r)"
+      "script": "$ErrorActionPreference='SilentlyContinue'\n$t=@{};$x=@{};foreach($p in (Get-Process RobloxStudioBeta)){$t[$p.Id]=$p.MainWindowTitle;if($p.HasExited){$x[$p.Id]=$true}}\n$n=Get-Date;$o=Get-CimInstance Win32_OperatingSystem;$f=$(if($o){[long]$o.FreeVirtualMemory*1024})\n$r=@(Get-CimInstance Win32_Process -Filter \"Name='RobloxStudioBeta.exe'\"|?{-not $x[[int]$_.ProcessId]}|%{@{pid=[int]$_.ProcessId;session=[int]$_.SessionId;age=[int]($n-$_.CreationDate).TotalSeconds;commandLine=$_.CommandLine;title=$t[[int]$_.ProcessId];mem=[long]$_.PageFileUsage*1024;memFree=$f}})\n'GATEWAY_JSON:'+(ConvertTo-Json -Compress -InputObject $r)"
     }
   ],
   "winLocal.fileExists": [
@@ -187,6 +188,8 @@ test('Windows: the process list runs v2\'s PowerShell and parses real Studio com
   // Windows PowerShell collapses a one-element array to an object.
   assert.equal(parseWindowsProcesses(`GATEWAY_JSON:${JSON.stringify(ROWS[0])}`).length, 1);
   assert.throws(() => parseWindowsProcesses('Access denied'), /no result/);
+  const [sized] = parseWindowsProcesses(`GATEWAY_JSON:${JSON.stringify([{ ...ROWS[0], mem: 5000, memFree: 0 }])}`);
+  assert.deepEqual([sized.mem, sized.memFree], [5000, 0], 'what it holds and what the PC has left');
 });
 
 test('Windows: a Studio that relaunched itself after updating names its place file in -launchIntentString', () => {
@@ -403,6 +406,12 @@ test('Windows on this PC: test copies and captures are plain file reads and writ
     const copied = await a.host.writePlace('harbor-20261204-120001.rbxl', { file: written.path });
     assert.equal(fs.readFileSync(copied.path, 'utf8'), 'place', 'from a file');
     assert.equal(fs.existsSync(`${copied.path}.part`), false);
+    const keepAs = createHash('sha256').update('place').digest('hex');
+    assert.equal(await a.host.reusePlace('harbor-20261204-120002.rbxl', keepAs), null);
+    await a.host.writePlace('harbor-20261204-120002.rbxl', { file: written.path }, { keepAs });
+    const reused = await a.host.reusePlace('harbor-20261204-120003.rbxl', keepAs);
+    assert.equal(path.dirname(reused.path), path.dirname(written.path));
+    assert.equal(fs.readFileSync(reused.path, 'utf8'), 'place', 'made from the one it kept');
     assert.equal(fs.existsSync(`${written.path}.part`), false);
     fs.mkdirSync(path.join(dir, 'Roblox', 'tmp-capture-storage', 'mcp'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'Roblox', 'tmp-capture-storage', 'mcp', 'a.png'), 'png');

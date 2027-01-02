@@ -9,7 +9,8 @@
 //   1. who opened it: only windows the gateway launched, unless
 //      user_studio: true (STUDIO_CLOSE_GATEWAY_OPENED_ONLY);
 //   2. a playtest: a window in Play, or one an agent holds a playtest turn
-//      on, is never closed (STUDIO_CLOSE_NOT_DURING_PLAYTEST);
+//      on, is never closed for an agent (STUDIO_CLOSE_NOT_DURING_PLAYTEST);
+//      the user's own Close or Restart (byUser) ends the playtest with it;
 //   3. unsaved work, compared with the window's undo baseline (unsaved.js):
 //      edits outside Team Create, or a window it can't judge, need
 //      discard_unsaved: true (STUDIO_CLOSE_UNSAVED_CHECK).
@@ -99,7 +100,7 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
    * @param {PlaceProcess[]} procs @param {string} id @param {ReturnType<Launcher['openedAs']>} opened @param {boolean} alive
    * @param {import('./studios.js').Identity} identity  what the window is known to show
    * Several processes on one gateway copy file (isTestCopyFile: TEST_COPIES_RECOGNISE_PATTERN) are that copy: all of them close.
-   * @returns {{proc: PlaceProcess, also?: PlaceProcess[]}|{gone: true}|{problem: string}}
+   * @returns {{proc: PlaceProcess, also?: PlaceProcess[]}|{gone: true}|{problem: string, unseen?: boolean}}  unseen: no process there shows its place
    */
   function findProcess(procs, id, opened, alive, identity) {
     if (opened?.launched) {
@@ -109,15 +110,20 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     if (opened?.launched && !alive) return { gone: true };
     const matches = procs.filter((p) => claimsProcess(identity, p));
     if (matches.length === 1) return { proc: matches[0] };
-    if (!matches.length) return opened?.launched ? { gone: true } : { problem: `no Studio process on that machine shows this window's place${identity.placeId ? ` (place ${identity.placeId})` : identity.file ? ` ('${identity.file}')` : ''}` };
+    // It answered a moment ago, so it is open, whatever the process list shows (calling it closed hides a window that is in use).
+    if (!matches.length) return { unseen: true, problem: `no Studio process on that machine shows this window's place${identity.placeId ? ` (place ${identity.placeId})` : identity.file ? ` ('${identity.file}')` : ''}` };
     if (!STUDIO_CLOSE_EXACT_PROCESS_ONLY) return { proc: matches[0] };
     const files = new Set(matches.map((p) => (p.file && isTestCopyFile(p.file) ? String(p.file).toLowerCase() : null)));
     if (files.size === 1 && !files.has(null)) return { proc: matches[0], also: matches.slice(1) };
     return { problem: `${matches.length} Studio processes on that machine show this window's place (pids ${matches.map((p) => p.pid).join(', ')}), so the gateway cannot tell which one is this window` };
   }
 
-  /** @param {Record<string, *>} args */
-  async function close(args = {}) {
+  /**
+   * @param {Record<string, *>} args close_studio's arguments
+   * @param {{byUser?: boolean}} [o] byUser: the user's own confirmed click on the dashboard, so a playtest there ends with the window.
+   *   Never one of the tool's arguments: an agent can't pass it.
+   */
+  async function close(args = {}, { byUser = false } = {}) {
     const id = String(args.target_studio_id ?? '').trim();
     const colon = id.indexOf(':');
     if (colon <= 0 || !id.slice(colon + 1)) {
@@ -138,14 +144,15 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     }
 
     // 2. A playtest.
-    if (STUDIO_CLOSE_NOT_DURING_PLAYTEST) {
+    const playtestHolds = STUDIO_CLOSE_NOT_DURING_PLAYTEST && !byUser;
+    if (playtestHolds) {
       const holder = playtestHolder(id);
       if (holder && (holder.state === 'playing' || holder.state === 'granted')) {
         return refuse(id, 'playtest_running', { constant: 'launches.STUDIO_CLOSE_NOT_DURING_PLAYTEST', summary: `Refused to close ${id}: an agent holds a playtest turn there`, agentText: `An agent${holder.label ? ` (${holder.label})` : ''} holds a playtest turn on '${id}' (${holder.state}). Do not close it under them: if that is you, stop play (start_stop_play is_start: false) and release your ticket first.` });
       }
     }
     const state = await studios.mode(id).catch(() => null);
-    if (STUDIO_CLOSE_NOT_DURING_PLAYTEST && state && state.mode !== 'Edit') {
+    if (playtestHolds && state && state.mode !== 'Edit') {
       return refuse(id, 'playtest_running', { constant: 'launches.STUDIO_CLOSE_NOT_DURING_PLAYTEST', summary: `Refused to close ${id}: it is in ${state.mode} mode`, agentText: `'${id}' is in ${state.mode} mode: a playtest is running. Stop it first (start_stop_play is_start: false) if you started it; if the user is playtesting, leave the window open.` });
     }
 
@@ -185,12 +192,16 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     }
     let found = findProcess(procs, id, opened, Boolean(state), identity);
     // A window that shows no place (Studio can't be asked there): the one process the studios feature resolved for it,
-    // the pid the window panel shows, when that process is still listed. Never a guess between several.
-    if ('problem' in found && !identity.placeId && !identity.file && processOf) {
+    // the pid the window panel shows, when that process is still listed. Never a guess between several, and never a process
+    // that shows another place than the window does.
+    const placeless = !identity.placeId && !identity.file;
+    if ('problem' in found && (placeless || found.unseen) && processOf) {
       const p = await processOf(id).catch(() => null);
       const proc = p && 'pid' in p ? procs.find((q) => q.pid === p.pid) : null;
-      if (proc) found = { proc };
+      if (proc && (placeless || (!proc.placeId && !proc.file))) found = { proc };
     }
+    // It closed by itself since it answered.
+    if ('problem' in found && found.unseen && ours && state && !(await studios.mode(id).catch(() => null))) found = { gone: true };
     // STUDIO_CLOSE_EMPTY_ARE_ALIKE: nothing tells empty Studios apart, and nothing needs to.
     let alike = false;
     if ('problem' in found && emptyStartPage && STUDIO_CLOSE_EMPTY_ARE_ALIKE) {

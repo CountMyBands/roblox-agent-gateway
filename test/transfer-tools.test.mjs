@@ -16,6 +16,7 @@ import { RuleRefusal } from '../src/rules/decision.js';
 import { createFeature } from '../src/features/transfer/index.js';
 import { TRANSFER_CHECK_RECHECK_MS, TRANSFER_CHECK_RETRY_MS, TRANSFER_INLINE_PASTE_CHUNK_CHARS, TRANSFER_RELAY_TTL_HOURS } from '../src/constants/transfer.js';
 import { tmpDir } from './helpers.mjs';
+import { writePlace } from './placeFixture.mjs';
 
 const textResult = (value, isError = false) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], isError });
 const jsonText = (result) => JSON.parse(result.content.find((c) => c.type === 'text').text);
@@ -181,12 +182,12 @@ async function fixture({ studio = {}, values, deps = {}, machines = [{ id: 'test
   return { rules, activity, router, fake, feature, dataDir, call, decisions, close: () => feature.stop() };
 }
 
-test('the tools are declared with v2\'s names and schemas, none read-only, and descriptions follow the values', async () => {
+test('the tools are declared with v2\'s names and schemas, only the look inside a place read-only, and descriptions follow the values', async () => {
   const f = await fixture({ values: { global: { 'transfer.insert.allowedFolders': ['C:/models', '~/art'] } } });
   try {
     const byName = Object.fromEntries(f.feature.tools.map((t) => [t.name, t]));
-    assert.deepEqual(Object.keys(byName), ['copy_instance', 'save_instances', 'paste_instance', 'insert_instance']);
-    for (const t of f.feature.tools) assert.equal(t.readOnly, false);
+    assert.deepEqual(Object.keys(byName), ['copy_instance', 'save_instances', 'paste_instance', 'insert_instance', 'search_place_file']);
+    for (const t of f.feature.tools) assert.equal(t.readOnly, t.name === 'search_place_file', t.name);
     assert.match(byName.copy_instance.description, new RegExp(`expire after ${TRANSFER_RELAY_TTL_HOURS} hours`));
     assert.deepEqual(byName.copy_instance.inputSchema.required, ['target_studio_id']);
     assert.deepEqual(Object.keys(byName.paste_instance.inputSchema.properties), ['target_studio_id', 'key', 'destination_parent', 'keep', 'check_only', 'discard']);
@@ -493,6 +494,36 @@ test('insert_instance inline: a file longer than one piece goes in whole, in pie
   } finally { await f.close(); }
 });
 
+test('search_place_file looks inside a saved place, and insert_instance brings a piece of it in: only from the allowed folders, and the place file stays as it was', async () => {
+  const allowed = tmpDir();
+  const outside = tmpDir();
+  const town = path.join(allowed, 'Town.rbxl');
+  for (const dir of [allowed, outside]) fs.writeFileSync(path.join(dir, 'Town.rbxl'), writePlace());
+  fs.utimesSync(town, new Date('2026-12-30T10:00:00Z'), new Date('2026-12-30T10:00:00Z'));
+  const f = await fixture({ values: { global: { 'transfer.insert.allowedFolders': [allowed] } }, now: () => Date.parse('2027-01-01T12:00:00Z') });
+  try {
+    const first = jsonText(await f.call('search_place_file', { file_path: town, class_name: 'Part', limit: 3 }));
+    assert.deepEqual([first.total, first.found.length, first.more, first.next_offset], [4, 3, 1, 3]);
+    assert.deepEqual([first.file_saved_at, first.file_age], ['2026-12-30T10:00:00.000Z', '2 days ago']);
+    const inserted = jsonText(await f.call('insert_instance', { target_studio_id: 'test:alpha', file_path: town, instance_paths: ['game.Workspace.House'] }));
+    assert.equal(inserted.ok, true, JSON.stringify(inserted));
+    assert.deepEqual([inserted.taken, inserted.instances_inside, inserted.file_age], [[{ path: 'game.Workspace.House', class: 'Model' }], 5, '2 days ago']);
+    assert.deepEqual([inserted.emptied, inserted.properties_left_out], [[{ property: 'Weld.Part1', instances: 1 }], ['Part.Strange']]);
+    assert.equal(f.feature.summary().pending.length, 0, 'nothing stays parked');
+    assert.ok(fs.readFileSync(town).equals(writePlace()));
+
+    assert.match(jsonText(await f.call('insert_instance', { target_studio_id: 'test:alpha', file_path: town })).error, /Name what you need from it in instance_paths/);
+    assert.match(jsonText(await f.call('insert_instance', { target_studio_id: 'test:alpha', file_path: town, instance_paths: ['game.Workspace.Hut'] })).error, /no child 'Hut'/);
+    for (const [name, args] of [['search_place_file', {}], ['insert_instance', { target_studio_id: 'test:alpha', instance_paths: ['game.Workspace.House'] }]]) {
+      const out = await f.call(name, { file_path: path.join(outside, 'Town.rbxl'), ...args });
+      assert.equal(out.refusal.decision.rule, 'transfer.insert.allowedFolders', name);
+      const xml = await f.call(name, { file_path: path.join(allowed, 'Town.rbxlx'), ...args });
+      assert.equal(xml.refusal.decision.constant, 'transfer.TRANSFER_PLACE_EXTENSIONS', name);
+      assert.match(xml.refusal.message, /Only binary place and model files/);
+    }
+  } finally { await f.close(); }
+});
+
 test('insert_instance refuses paths outside the allowed folders, odd paths and non-model files, each naming its reason', async () => {
   const allowed = tmpDir();
   const outside = tmpDir();
@@ -503,7 +534,7 @@ test('insert_instance refuses paths outside the allowed folders, odd paths and n
     const outsideFile = write(outside, 'x.rbxm', good);
     const r1 = await f.call('insert_instance', { target_studio_id: 'test:alpha', file_path: outsideFile });
     assert.equal(r1.refusal.decision.rule, 'transfer.insert.allowedFolders');
-    assert.match(r1.content[0].text, /is outside the folders insert_instance may read/);
+    assert.match(r1.content[0].text, /is outside the folders agents may load files from/);
 
     const r2 = await f.call('insert_instance', { target_studio_id: 'test:alpha', file_path: 'relative/x.rbxm' });
     assert.equal(r2.refusal.decision.constant, 'transfer.TRANSFER_INSERT_STRICT_PATHS');
@@ -589,6 +620,20 @@ test('save_instances: what cannot be saved is named and the rest is; nothing sav
     assert.equal(f.feature.saved.list().length, 1);
     assert.equal(fs.readdirSync(f.feature.saved.dir).length, 2, 'the one set: its folder and its note');
     for (const args of [{}, { instance_paths: ['game.A'], selected: true }]) assert.match((await f.call('save_instances', { target_studio_id: 'test:alpha', ...args })).content[0].text, /takes one of/);
+  } finally { await f.close(); }
+});
+
+test('save_instances: an agent on another PC gets the folder there; where that fails, the commands that fetch it', async () => {
+  const f = await fixture({ machines: [{ id: 'test' }, { id: 'mac', remote: true, transport: { kind: 'device' } }], deps: { devices: new FakeAppTunnels({ machines: ['mac'] }) } });
+  try {
+    f.router.clients.open('s1', { name: 'agent' }, 'device:mac');
+    const tool = f.feature.tools.find((t) => t.name === 'save_instances');
+    const run = async (give) => jsonText(await tool.handler({ target_studio_id: 'test:alpha', instance_paths: ['game.Workspace.House'] }, { session: 's1', files: { can: () => true, give } }));
+    const gone = [];
+    const r = await run(async (folder) => { gone.push(fs.readdirSync(folder)); return '/app/results/saved/1'; });
+    assert.deepEqual([r.folder, r.files_on, r.download, gone], ['/app/results/saved/1', 'mac', undefined, [['House.rbxm']]]);
+    const failed = await run(async () => { throw new Error('the disk is full'); });
+    assert.deepEqual([failed.ok, failed.folder, typeof failed.download], [true, undefined, 'object']);
   } finally { await f.close(); }
 });
 

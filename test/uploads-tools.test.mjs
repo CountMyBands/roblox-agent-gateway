@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeUploads, addAccount, writePng, writeWav, fakeProvider, fakeRoblox, verdictsByLabel, TARGET, MODEL } from './uploads-fakes.mjs';
 import { UPLOADS_MONETIZATION_EXISTING_NAME_PAGE_SIZE, UPLOADS_TEXT_ANIMATIONS_NO_APPROVAL, UPLOADS_SCREENED_OUT_PREFIX } from '../src/constants/uploads.js';
+import { copies } from '../src/core/callAtWork.js';
 import { createRobloxClient } from '../src/features/uploads/roblox.js';
 
 const images = (dir, ...names) => names.map((n) => ({ file: writePng(dir, n) }));
@@ -83,6 +84,26 @@ test('with clear-approval off it waits: STILL PENDING, then the dashboard approv
   const polled = await waiting;
   assert.equal(polled.data.state, 'completed');
   assert.equal(polled.data.decided_by, 'user');
+});
+
+test('a request from another PC keeps its own copy: it waits for a person after the copy of the file is gone, and its result names the caller\'s path', async () => {
+  const u = await makeUploads({ values: { global: { 'uploads.autoUpload.images': false } } });
+  await addAccount(u);
+  const [{ file }] = images(u.dataDir, 'a.png');
+  copies.set(path.normalize(file), '/art/a.png'); // as callerFiles.js notes it
+  try {
+    const r = await u.call('upload_images', { target_studio_id: TARGET, images: [{ file, name: 'A' }], model: MODEL });
+    assert.equal(r.data.state, 'pending');
+    copies.clear();
+    fs.rmSync(file);
+    await u.feature.service.settled();
+    const { id } = u.feature.api.list().pending[0];
+    await u.feature.api.approve(id, u.hub);
+    const done = await u.call('asset_request_status', { request_id: id });
+    assert.equal(done.data.state, 'completed', JSON.stringify(done.data));
+    assert.equal(done.data.items[0].asset, '/art/a.png');
+    assert.ok(!JSON.stringify(done.data).includes(path.basename(path.dirname(file))), 'nothing names the copy');
+  } finally { copies.clear(); }
 });
 
 test('every upload needs a published place in a named Studio; refusals come back as {ok: false, error}', async () => {

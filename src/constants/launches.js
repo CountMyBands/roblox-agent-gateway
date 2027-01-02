@@ -63,6 +63,76 @@ export const STUDIO_LAUNCH_WAIT_MS = 100_000;
 export const STUDIO_LAUNCH_MAX_WAIT_MS = 110_000;
 
 /**
+ * open_place without a machine looks again this often while no machine is free (ms).
+ *
+ * Why: someone leaving their PC or a test ending frees one; the readings behind it come every 15 s.
+ * v2: none
+ * Applies to: open_place
+ */
+export const STUDIO_LAUNCH_FREE_MACHINE_POLL_MS = 10_000;
+
+/**
+ * Memory that must be free on a machine before open_place picks it (bytes).
+ *
+ * Why: a Studio with a game's place open takes 3 to 5 GB. One opened into less makes every Studio there crawl.
+ * v2: none
+ * Learned from: 2027-01-01, a PC with 32 GB filled past its memory by copies of a big place
+ * Applies to: open_place
+ */
+export const STUDIO_LAUNCH_PLACE_NEEDS_BYTES = 6 * 1024 ** 3;
+
+/**
+ * How long a Studio that just started counts as still taking its memory (ms).
+ *
+ * Why: a place fills its memory over its first minutes, so what the machine says is free is not free yet.
+ * v2: none
+ * Applies to: open_place
+ */
+export const STUDIO_LAUNCH_PLACE_LOADS_MS = 120_000;
+
+/**
+ * What agents are told when no machine is free for open_place. {why} what each machine is doing.
+ *
+ * Why: it must wait or tell the user, never turn to the PC someone is working on.
+ * v2: none
+ * Learned from: the user, 2027-01-01: "they should just find a open machine to use"
+ * Applies to: open_place
+ */
+export const STUDIO_LAUNCH_NO_FREE_MACHINE_TEXT = 'No machine is free to open it now ({why}). Nothing was opened. Call open_place again with the same arguments in a few minutes, or carry on with work that needs no Studio. Do not open it on a PC someone is using.';
+
+/**
+ * What agents are told when no machine lets agents open places.
+ * v2: none
+ * Applies to: open_place
+ */
+export const STUDIO_LAUNCH_NO_MACHINE_ALLOWS_TEXT = 'No machine lets agents open places. Tell the user: "Agents may open places here" in Settings, on a machine\'s page, turns it on.';
+
+/**
+ * What agents are told when open_place names a machine someone is using. {label} its name.
+ * v2: none
+ * Applies to: open_place
+ */
+export const STUDIO_LAUNCH_IN_USE_TEXT = 'Someone is using {label}, so nothing was opened there. Leave out machine and open_place picks one nobody is using. Only if the user asked for that PC in so many words: pass their words as user_asked.';
+
+/**
+ * How the name of a place file open_place sent to another machine begins.
+ *
+ * Why: that machine deletes the ones nobody used for a few days by it (TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS), and never a person's own file.
+ * v2: none
+ * Applies to: open_place
+ */
+export const STUDIO_LAUNCH_SENT_PREFIX = 'rag-open-';
+
+/**
+ * What agents are told about a file open_place sent to another machine. {file} the file on the hub, {machine} where it opened.
+ *
+ * Why: work saved in that window would otherwise be taken for saved in the file.
+ * v2: none
+ * Applies to: open_place
+ */
+export const STUDIO_LAUNCH_SENT_FILE_TEXT = "This is a copy of {file} on '{machine}'. Saving there does not change your file: bring your work back with save_instances before you close it.";
+
+/**
  * Check a starting window every (ms).
  *
  * Why: How often a launching Studio is looked for in the machine's Studio list. 1 s: about 700 windows open a day
@@ -521,7 +591,8 @@ export const STUDIO_CLOSE_GATEWAY_OPENED_ONLY_TEXT = "'{target}' was not opened 
 /**
  * Never close during a playtest.
  *
- * Why: A window with a held playtest turn or not in Edit mode is running a test, so it is not closed.
+ * Why: A window with a held playtest turn or not in Edit mode is running a test, so an agent never closes it. The
+ *   user's own Close and Restart on the dashboard end the playtest with the window (userActions.js).
  * v2: lib/studio-closer.js:137-145
  * Learned from: 8185413
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
@@ -1043,10 +1114,12 @@ export const STUDIO_USER_ACTION_TEXTS = Object.freeze({
   saveNeedsUser: 'Could not save {name}: Studio is waiting for someone at that machine (a dialog is open)',
   saveBusy: 'Could not save {name}: Studio is busy, try again in a moment',
   saveFailed: 'Could not save {name}: {error}',
+  // Save and Publish need Edit mode: the dashboard asks, then sends stop_playtest.
+  playing: 'A playtest is running in {name}',
+  stopPlayFailed: 'Could not stop the playtest in {name}: {error}',
   stopped: 'Stopped {name}',
   stopFailed: 'Could not stop {name}: {error}',
   restarted: 'Restarting {name}',
-  restartPlaying: 'Could not restart {name}: a playtest is running there; stop it first',
   // Truly unknown: not how it was opened, its listed name, nor the place it reported. One plain line on what to do instead.
   restartUnknownPlace: 'Could not restart {name}: the gateway does not know which place or file it has open. Close it in Studio and open it again there.',
   // The Restart button's one-line reason when it can't be used (GET /api/studio-action/check).
@@ -1059,7 +1132,6 @@ export const STUDIO_USER_ACTION_TEXTS = Object.freeze({
   noProcess: "the gateway can't tell which Studio on that machine is this window",
   published: 'Published {name}{version}',
   publishFailed: 'Could not publish {name}: {error}',
-  publishPlaying: 'Could not publish {name}: a playtest is running there; stop it first',
   // Roblox answered busy (STUDIO_PUBLISH_BUSY_STATUSES): calm, nothing was published, the user tries again themselves.
   publishBusy: 'Roblox was busy, so nothing was published. Try again in a few minutes.',
   // The button's one-line reasons when Publish can't be used (and the refusals behind them).

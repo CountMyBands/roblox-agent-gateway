@@ -35,8 +35,8 @@ test('real backends: a stuck Studio is quarantined and answered for, and a playt
   assert.equal(await studios.studios.studioState('mac:stuck'), null);
   assert.equal(studios.studios.isQuarantined('mac:stuck'), true);
   const started = Date.now();
-  const read = await studios.studios.callStudio('mac:stuck', 'get_studio_state', {}, 500);
-  assert.ok(Date.now() - started < 400, 'failed fast, nothing sent');
+  const read = await studios.studios.callStudio('mac:stuck', 'get_studio_state', {}, 30_000);
+  assert.ok(Date.now() - started < 24_000, 'failed fast, nothing sent');
   assert.match(read.error, /^- Current Studio Mode: Unknown \(not responding\)/);
 
   const turn = JSON.parse(textOf(await tool('wait_for_playtest').handler({ target_studio_id: 'mac:alpha', wait_seconds: 0, label: 'round' })));

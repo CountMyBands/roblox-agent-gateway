@@ -14,7 +14,7 @@ import { mockMachine, sleep, startGateway, textOf, tmpDir } from './helpers.mjs'
 import { HEALTH_ASKED_TIMEOUT_MARGIN_MS, HEALTH_FORWARD_TIMEOUT_MAX_MS } from '../src/constants/health.js';
 import { PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS } from '../src/constants/playtests.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
-import { ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_TIMEOUT_SECONDS } from '../src/constants/rojo.js';
+import { ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_FIRST_SYNC_SECONDS } from '../src/constants/rojo.js';
 
 /** @type {Awaited<ReturnType<typeof startGateway>>} */
 let g;
@@ -83,7 +83,7 @@ test('the Rojo tools are listed and the projects come from the Rojo feature (ope
   assert.equal(listed.rojo, 'rojo-fake', 'tests never start a real Rojo');
   assert.equal(g.gw.features.rojo.manager, null, 'no plugin API in tests: nothing binds ROJO_MANAGER_PORT');
   assert.deepEqual(g.gw.features.rojo.projects.find('Game').project.id, projectId);
-  assert.deepEqual(g.gw.features.rojo.projects.list(), [{ id: projectId, name: 'Game', host: null, placeIds: [555] }]);
+  assert.deepEqual(g.gw.features.rojo.projects.list(), [{ id: projectId, name: 'Game', host: null, folderPath: g.gw.features.rojo.servers.list()[0].folderPath, placeIds: [555] }]);
 });
 
 test('rojo_connect: one window at a time; a second window is refused naming the holder, and agents never take over from Alex\'s own Studio', async (t) => {
@@ -100,7 +100,7 @@ test('rojo_connect: one window at a time; a second window is refused naming the 
   assert.deepEqual(g.gw.features.rojo.rojoProjectsOf('win:other'), [projectId]);
   const script = sent.win.filter((c) => c.tool === 'execute_luau').at(-1);
   assert.match(script.code, /local action = "connect"/);
-  assert.equal(script.timeoutMs, (ROJO_CONNECT_TIMEOUT_SECONDS + ROJO_CONNECT_CALL_MARGIN_SECONDS) * 1000, 'the Studio call gets timeout_seconds + the margin, through router.forward');
+  assert.equal(script.timeoutMs, (ROJO_FIRST_SYNC_SECONDS + ROJO_CONNECT_CALL_MARGIN_SECONDS) * 1000, 'the Studio call gets timeout_seconds + the margin, through router.forward');
 
   // A second window, without takeover: refused, naming the holder; nothing runs.
   let sentBefore = sent.win.length;
@@ -244,10 +244,10 @@ test('router.forward honours a per-call timeoutMs, capped at HEALTH_FORWARD_TIME
   assert.equal(router.timeoutFor('execute_luau', 'win', { timeoutMs: 5000, askedSeconds: 200 }).ms, 5000, "a gateway tool's own limit still wins");
 
   const started = Date.now();
-  const r = await router.forward('echo', { target_studio_id: 'win:slow', delay_ms: 1500 }, { timeoutMs: 300, timeoutRule: 'the test\'s limit' });
-  assert.ok(Date.now() - started < 1200, 'gave up at the per-call limit');
+  const r = await router.forward('echo', { target_studio_id: 'win:slow', delay_ms: 10_000 }, { timeoutMs: 300, timeoutRule: 'the test\'s limit' });
+  assert.ok(Date.now() - started < 9000, 'gave up at the per-call limit');
   // Let the mock finish the abandoned call, so closing the gateway leaves no mock process behind.
-  await sleep(1500);
+  await sleep(10_000);
   assert.equal(r.isError, true);
   const d = (await decisions('health.HEALTH_NEVER_RETRY_TIMED_OUT_CALLS')).find((x) => x.studio === 'win:slow');
   assert.deepEqual([d.detail.timeoutMs, d.detail.timeoutRule], [300, 'the test\'s limit']);

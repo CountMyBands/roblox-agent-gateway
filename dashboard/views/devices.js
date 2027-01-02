@@ -9,7 +9,7 @@
 // basics (uptime, place, state).
 // On a phone the map is a plain list of the same machines (devicesPhone.js).
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden).
-import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, routeName, routeFailLine, ROUTE_WORDS, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords, modeMarks, MODES, blenderFailed, blenderOffer, blenderPost } from '../ui.js';
+import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, routeName, routeFailLine, ROUTE_WORDS, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords, modeChoices, MODES, blenderFailed, blenderOffer, blenderPost } from '../ui.js';
 import { get, getShared, peekShared, post, isHub, can, deviceMayChange } from '../api.js';
 import { projectPanel } from './projectPanel.js';
 import { PHONE_QUERY, phoneCard, phoneMachine, phoneOrder } from './devicesPhone.js';
@@ -26,12 +26,12 @@ const PANEL_W = 408; // 384px floating overlay + 24px clearance
 /** @param {number} n @param {string} one @param {string} [many] */
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** The machine panel's Mode rows, by the settings they write, named as the Settings page names them. */
-export const PLAYTEST_RULES = /** @type {Record<string, string>} */ ({ 'machines.mode': 'Mode', 'testCopies.maxPerMachine': 'Test copies at once', 'studio.launch.placesAgentsCantOpen': "Places agents can't open", 'blender.allowed': 'Can open Blender' });
+export const PLAYTEST_RULES = /** @type {Record<string, string>} */ ({ 'machines.mode': 'Mode', 'studio.launch.agentsMayOpen': 'Agents may open places here', 'testCopies.maxPerMachine': 'Test copies at once', 'studio.launch.placesAgentsCantOpen': "Places agents can't open", 'blender.allowed': 'Can open Blender' });
 export { MODES };
 /**
  * Which of a Mode's rows the machine panel shows under its control: Test copies at once where agents playtest
- * (Playtest, Both) or open Blender (a job takes test slots), Places agents can't open where agents' open_place opens
- * Studio (Developer, Both), Can open Blender in every Mode but Off.
+ * (Playtest, Both) or open Blender (a job takes test slots); the rest in every Mode but Off. Places agents can't open
+ * shows only while agents may open places there (playtestSection).
  * @param {string|null|undefined} mode @param {boolean} [blender] whether agents may open Blender there
  * @returns {{copies: boolean, places: boolean, blender: boolean}}
  */
@@ -781,13 +781,14 @@ export function studioFacts(map, id, { now, proc = null, from = null }) {
  * one-line reason it can't be used now (null when it can). The user's own windows
  * confirm before Close and Restart (unsaved edits are thrown away) and before
  * Publish (it updates the live game); test copies the gateway opened close and
- * restart at once and are never published. publish: the server's answer for
+ * restart at once and are never published. A playtest there never turns a button off (the user 2027-01-01): Close and
+ * Restart end it, Save and Publish stop it once the user says so (playing: one runs now, for the confirm's words). publish: the server's answer for
  * this window (GET /api/studio-action/check), undefined while it is being asked; restart: the same answer's restart
  * (off when the gateway can't tell which place or file to reopen; e6c694b). control: whether this dashboard may save,
  * restart and close windows on other machines (devices.canControlStudios; a device always may on its own); mayPublish:
  * devices.canPublish. off: why no button works now, the one line the panel shows under them.
  * @param {*} map the /api/devices-map answer @param {string} id @param {{control: boolean, mayPublish: boolean, now: number, publish?: {off: string|null}, restart?: {off: string|null}|null}} o
- * @returns {null|{copy: boolean, name: string, off?: string|null, actions: {key: 'save'|'publish'|'restart'|'stop', label: string, off: string|null, confirm: boolean}[]}}
+ * @returns {null|{copy: boolean, name: string, off?: string|null, playing?: boolean, actions: {key: 'save'|'publish'|'restart'|'stop', label: string, off: string|null, confirm: boolean}[]}}
  */
 export function windowActions(map, id, { control, mayPublish, now, publish, restart = null }) {
   const s = id ? (map.studios ?? []).find((/** @type {*} */ x) => x.id === id) ?? null : null;
@@ -796,14 +797,12 @@ export function windowActions(map, id, { control, mayPublish, now, publish, rest
   const machineId = c?.machine || s?.machine || String(id).slice(0, Math.max(0, String(id).indexOf(':')));
   const machine = (map.machines ?? []).find((/** @type {*} */ m) => m.id === machineId);
   void now;
-  const playing = Boolean(s?.heldBy);
   /** Why none of them can run, or null. */
   const cant = control || (map.you?.device && map.you.device === machineId) ? null : 'This device can’t control Studio windows on other machines. The hub can allow it in Settings.';
   const busyNow = map.gateway?.mode && map.gateway.mode !== 'full' ? 'The gateway is only watching for now'
       : machine && machine.state !== 'connected' ? `${machineName(machine.label, machineId)} is not connected`
         : c && c.state === 'built' ? 'Not opened yet'
-            : playing ? 'A playtest is running: stop it first'
-              : null;
+            : null;
   const all = cant ?? busyNow;
   // Only a window that really isn't answering (not one with an old plugin or the relay off: those still save).
   const stuck = s && (s.status === 'quarantined' || s.status === 'unresponsive' || s.health?.reason === 'mcpDisconnected') ? 'Studio is not answering' : null;
@@ -813,7 +812,7 @@ export function windowActions(map, id, { control, mayPublish, now, publish, rest
   // "Opening…" says why (the user 2026-12-08).
   if (c && c.state !== 'built' && (c.state === 'starting' || !c.target)) return { copy: true, name, actions: [] };
   return {
-    copy: Boolean(c), name, off: all,
+    copy: Boolean(c), name, off: all, playing: Boolean(playInfo(s)),
     actions: [
       { key: 'save', label: 'Save', off: all ?? noPlace ?? stuck, confirm: false },
       // Publish saves first, so a window that can't save can't publish.
@@ -852,15 +851,17 @@ export function syncAsk(target, holder) {
  * What clicking a window panel button asks first, or null to run it at once.
  * Publish always asks (it updates the live game). The user's own windows ask before
  * Restart and Close (unsaved edits are thrown away), also while an agent works
- * there; a test copy closes at once unless an agent is working in it.
- * @param {{key: string, confirm: boolean}} act @param {{agentWorking: boolean, copy: boolean}} o
- * @returns {null|{kind: 'publish'|'restart'|'close-active'|'stop', win?: null, agentWorking?: boolean}}
+ * there; a test copy restarts and closes at once, its playtest with it. Save asks
+ * only while a playtest runs, which it has to stop.
+ * @param {{key: string, confirm: boolean}} act @param {{agentWorking: boolean, copy: boolean, playing?: boolean}} o
+ * @returns {null|{kind: 'publish'|'restart'|'save'|'stop', win?: null, agentWorking?: boolean}}
  */
-export function actionAsk(act, { agentWorking, copy }) {
+export function actionAsk(act, { agentWorking, copy, playing = false }) {
+  if (act.key === 'save') return playing ? { kind: 'save' } : null;
   if (act.key === 'publish') return { kind: 'publish' };
   if (act.key === 'restart') return act.confirm ? { kind: 'restart' } : null;
   if (act.key === 'stop') {
-    if (copy) return agentWorking ? { kind: 'close-active' } : act.confirm ? { kind: 'stop', win: null } : null;
+    if (copy) return null;
     return act.confirm || agentWorking ? { kind: 'stop', win: null, agentWorking } : null;
   }
   return null;
@@ -987,7 +988,6 @@ export function placeSyncChips(chips) {
 }
 
 export function closeErrorText(e) {
-  if (e?.body?.reason === 'playtest_running') return 'A playtest is running in this window';
   // An older gateway's close_studio words for agents (40bfa6a sends userError instead): only Close says "close it".
   if (!e?.body?.userError && /ask the user to close/i.test(String(e?.body?.error ?? e?.message ?? ''))) return 'Could not find the matching Studio process on that machine. Close it directly in Roblox Studio.';
   return humanError(e, 'It could not be closed');
@@ -1482,7 +1482,7 @@ export async function mount(ctx) {
   }
 
   // Actions
-  async function runStudioAction(id, action, { saveFirst = false, confirmed = false, displayName = 'window' } = {}) {
+  async function runStudioAction(id, action, { saveFirst = false, confirmed = false, stopPlaytest = false, displayName = 'window' } = {}) {
     if (!sel || sel.id !== id) return;
     sel.ask = null; sel.said = null;
     const steps = saveFirst ? ['save', action] : [action];
@@ -1491,7 +1491,7 @@ export async function mount(ctx) {
       try {
         const out = step === 'stop'
           ? await post('/studios/close', { target_studio_id: id, ...(confirmed ? { confirm: true } : {}) })
-          : await post('/studio-action', { id, action: step });
+          : await post('/studio-action', { id, action: step, ...(stopPlaytest ? { stop_playtest: true } : {}) });
         if (!sel || sel.id !== id) return;
         if (step === 'stop') {
           showToast(`Closed ${displayName}`);
@@ -1506,6 +1506,11 @@ export async function mount(ctx) {
         if (!sel || sel.id !== id) return;
         if (step === 'stop' && e?.status === 409 && e?.body?.needsConfirm) {
           sel.ask = { kind: 'stop', win: e.body.window ?? null };
+          break;
+        }
+        // A playtest started since the map was read: ask before Save or Publish stops it.
+        if (e?.body?.needsConfirm && e.body.reason === 'playtest_running') {
+          sel.ask = { kind: step, then: step === action ? null : action, playing: true };
           break;
         }
         // Roblox busy (a publish) or other studio action failure: calm plain text; the raw details are in Activity.
@@ -1743,7 +1748,7 @@ export async function mount(ctx) {
       ? [
         selMachine?.studioAccount, selMachine?.reach, selMachine?.signIn,
         selMachine?.load?.cpuPercent, selMachine?.load?.memoryPercent, selMachine?.blender,
-        selMachine?.mode, selMachine?.testCopiesMax, selMachine?.placesAgentsCantOpen, data?.you?.mayChange, data?.you?.mayChangeOthers, data?.you?.permissions,
+        selMachine?.mode, selMachine?.agentsMayOpen, selMachine?.testCopiesMax, selMachine?.placesAgentsCantOpen, data?.you?.mayChange, data?.you?.mayChangeOthers, data?.you?.permissions,
         [...fixSaid.entries()].filter(([k]) => k.startsWith(`${sel.id}:`)),
         [...playtestSaid.entries()].filter(([k]) => k.startsWith(`${sel.id}|`)),
       ]
@@ -2114,11 +2119,10 @@ export async function mount(ctx) {
   /**
    * The machine panel's Mode section, above its Studio windows (the user 2026-12-19: "actual like modes for each
    * device"; it replaced 2026-12-15's Playtests here switch; this look is the design council's, 2026-12-20): Off,
-   * Developer, Playtest or Both (machines.mode), each choice its name over its two marks (modeMarks: a Studio window
-   * and a flask, full when agents may open that here), with the caption beside the heading saying what the marks
-   * mean. Off adds its one line. Then Can open Blender (with the versions the machine has, or that it has none, and an
-   * Install or Update row under it while something is missing there) in every Mode but Off, Test copies at once in Playtest and Both and where Blender is on, and Places agents can't open in
-   * Developer and Both: each place id a chip with its remove button always showing, then a form with the add box and
+   * Developer or Playtest (machines.mode; Both only where it is set already, modeChoices). Off adds its one line. Then
+   * Agents may open places here, and Can open Blender (with the versions the machine has, or that it has none, and an
+   * Install or Update row under it while something is missing there) in every Mode but Off, Test copies at once in Playtest and Both and where Blender is on, and Places agents can't open
+   * while agents may open places here: each place id a chip with its remove button always showing, then a form with the add box and
    * its Add button (Enter and Add are the same submit). Grey and quiet; a refusal is one line under the rows. A click
    * shows as chosen at once and falls back if the save is refused, so nothing dims while it saves.
    * The hub's own dashboard changes them on every machine; a paired device changes its own Mode and Test copies at
@@ -2136,9 +2140,12 @@ export async function mount(ctx) {
     /** A row's value: the one on its way while its save runs, else the map's. @param {string} rule @param {*} mapValue */
     const held = (rule, mapValue) => { const e = said(rule); return e?.busy && 'value' in e ? e.value : mapValue; };
     const mode = /** @type {string|null} */ (held('machines.mode', typeof m.mode === 'string' ? m.mode : null));
+    const openRule = 'studio.launch.agentsMayOpen';
+    const opens = held(openRule, m.agentsMayOpen === true) === true;
     const blenderRule = 'blender.allowed';
     const blender = held(blenderRule, m.blender?.allowed === true) === true;
     const show = modeRows(mode, blender);
+    const showPlaces = show.places && opens;
     const offer = blenderOffer(m.blender);
     // "Not installed" is said once: by the row with the Install button, where there is one.
     const blenderNote = offer?.text === 'Not installed' ? '' : blenderSays(m.blender);
@@ -2168,16 +2175,23 @@ export async function mount(ctx) {
     };
     return h('div', { class: 'dv-psec-group dv-pt', 'data-section': 'mode' },
       h('div', { class: 'dv-psec' },
-        h('span', { class: 'dv-pt-head' }, h('h3', null, PLAYTEST_RULES['machines.mode']), h('span', { class: 'dv-pt-cap' }, 'What agents can open')),
+        h('span', { class: 'dv-pt-head' }, h('h3', null, PLAYTEST_RULES['machines.mode']), h('span', { class: 'dv-pt-cap' }, 'What it is for')),
         mayMode ? null : h('span', { class: 'dv-pt-ro' }, icon('lock'), 'View only')),
       h('div', { class: `seg dv-mode${mayMode ? '' : ' ro'}`, role: 'radiogroup', 'aria-label': PLAYTEST_RULES['machines.mode'] },
-        MODES.map((o) => h('button', {
+        modeChoices(mode).map((o) => h('button', {
           type: 'button', role: 'radio', 'aria-checked': o.value === mode ? 'true' : 'false', class: o.value === mode ? 'on' : null,
           disabled: !may('machines.mode') || busy('machines.mode'),
           onclick: () => { if (o.value !== mode) void savePlaytestSetting(c.id, 'machines.mode', o.value); },
-        }, h('span', null, o.label), modeMarks(o.value)))),
+        }, o.label))),
       mode === 'off' ? h('div', { class: 'dv-pt-line' }, MODES.find((o) => o.value === mode)?.line ?? null) : null,
       show.copies || show.places || show.blender ? h('div', { class: 'dv-pt-rows' },
+        show.places ? h('div', { class: 'dv-pt-row', 'data-rule': openRule },
+          icon('studio'),
+          h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES[openRule]),
+          may(openRule) ? h('button', {
+            type: 'button', class: `switch${opens ? ' on' : ''}`, role: 'switch', 'aria-checked': String(opens), 'aria-label': PLAYTEST_RULES[openRule],
+            disabled: modeBusy || busy(openRule), onclick: () => void savePlaytestSetting(c.id, openRule, !opens),
+          }) : h('span', { class: 'dv-pt-v' }, opens ? 'On' : 'Off')) : null,
         show.blender && m.blender ? h('div', { class: 'dv-pt-row', 'data-rule': blenderRule },
           icon('blender'),
           h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES[blenderRule]),
@@ -2206,7 +2220,7 @@ export async function mount(ctx) {
             },
             onkeydown: (/** @type {*} */ e) => { if (e.key === 'Enter') e.target.blur(); },
           }) : h('span', { class: 'dv-pt-v mono' }, max === null ? '' : String(max))) : null,
-        show.places ? h('div', { class: 'dv-pt-places', 'data-rule': placesRule },
+        showPlaces ? h('div', { class: 'dv-pt-places', 'data-rule': placesRule },
           h('div', { class: 'dv-pt-row' },
             icon('ban'),
             h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES[placesRule]),
@@ -2392,43 +2406,50 @@ export async function mount(ctx) {
     const agentWorking = status.tone === 'use' || Boolean(s?.inUse);
 
     const onActionClick = (act) => {
-      const ask = actionAsk(act, { agentWorking, copy: Boolean(wa?.copy) });
+      const ask = actionAsk(act, { agentWorking, copy: Boolean(wa?.copy), playing: Boolean(wa?.playing) });
       if (ask) { sel.ask = ask; sel.said = null; lastPanelSig = ''; draw(); return; }
       void runStudioAction(sel.id, act.key, { displayName });
     };
 
     const askBox = () => {
-      if (sel.ask?.kind === 'restart') {
+      const ask = sel.ask;
+      if (!ask) return null;
+      // A playtest there ends with the answer: said in the question, never a button turned off (the user 2027-01-01).
+      const playing = Boolean(ask.playing || wa?.playing);
+      const stops = playing ? ' The playtest running here stops.' : '';
+      const cancel = () => h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastPanelSig = ''; draw(); } }, 'Cancel');
+      if (ask.kind === 'save') {
+        // then: Save first, before the Restart or Close already asked for.
+        return h('div', { class: 'inline-ask' },
+          h('p', null, h('b', null, `Stop the playtest and save '${displayName}'?`)),
+          h('div', { class: 'inline-ask-b' },
+            h('button', { class: 'btn small primary', onclick: () => void runStudioAction(sel.id, ask.then ?? 'save', { saveFirst: Boolean(ask.then), confirmed: Boolean(ask.then), stopPlaytest: true, displayName }) }, 'Stop and save'),
+            cancel()));
+      }
+      if (ask.kind === 'restart') {
         return h('div', { class: 'inline-ask bad' },
           // Place unknown (STUDIO_USER_RESTART_START_PAGE): Studio comes back on its Start Page, the user picks the place.
-          h('p', null, h('b', null, `Restart '${displayName}'?`), sel.restart?.startPage ? ' Unsaved changes will be lost. Studio reopens on its Start Page.' : ' Unsaved changes in Studio will be lost.'),
+          h('p', null, h('b', null, `Restart '${displayName}'?`), `${stops} Unsaved changes${sel.restart?.startPage ? ' will be lost. Studio reopens on its Start Page.' : ' in Studio will be lost.'}`),
           h('div', { class: 'inline-ask-b' },
-            h('button', { class: 'btn small', onclick: () => void runStudioAction(sel.id, 'restart', { saveFirst: true, displayName }) }, 'Save first'),
+            h('button', { class: 'btn small', onclick: () => void runStudioAction(sel.id, 'restart', { saveFirst: true, stopPlaytest: playing, displayName }) }, 'Save first'),
             h('button', { class: 'btn small danger', onclick: () => void runStudioAction(sel.id, 'restart', { displayName }) }, 'Restart'),
-            h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastPanelSig = ''; draw(); } }, 'Cancel')));
+            cancel()));
       }
-      if (sel.ask?.kind === 'close-active') {
-        return h('div', { class: 'inline-ask' },
-          h('p', null, h('b', null, 'In use right now.'), ' Close this test copy anyway?'),
-          h('div', { class: 'inline-ask-b' },
-            h('button', { class: 'btn small warn', onclick: () => void runStudioAction(sel.id, 'stop', { confirmed: true, displayName }) }, 'Close copy'),
-            h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastPanelSig = ''; draw(); } }, 'Keep')));
-      }
-      if (sel.ask?.kind === 'stop') {
+      if (ask.kind === 'stop') {
         return h('div', { class: 'inline-ask bad' },
-          h('p', null, sel.ask.agentWorking ? 'In use right now. ' : null,
-            h('b', null, closeAskText(displayName, sel.ask.win)), ' Unsaved changes in Studio will be lost.'),
+          h('p', null, ask.agentWorking && !playing ? 'In use right now. ' : null,
+            h('b', null, closeAskText(displayName, ask.win)), `${stops} Unsaved changes in Studio will be lost.`),
           h('div', { class: 'inline-ask-b' },
-            !startPage ? h('button', { class: 'btn small', onclick: () => void runStudioAction(sel.id, 'stop', { saveFirst: true, confirmed: true, displayName }) }, 'Save first') : null,
+            !startPage ? h('button', { class: 'btn small', onclick: () => void runStudioAction(sel.id, 'stop', { saveFirst: true, confirmed: true, stopPlaytest: playing, displayName }) }, 'Save first') : null,
             h('button', { class: 'btn small danger', onclick: () => void runStudioAction(sel.id, 'stop', { confirmed: true, displayName }) }, 'Close window'),
-            h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastPanelSig = ''; draw(); } }, 'Cancel')));
+            cancel()));
       }
-      if (sel.ask?.kind === 'publish') {
+      if (ask.kind === 'publish') {
         return h('div', { class: 'inline-ask' },
-          h('p', null, h('b', null, `Publish ${displayName}?`), ' This updates the live Roblox game.'),
+          h('p', null, h('b', null, `Publish ${displayName}?`), `${stops} This updates the live Roblox game.`),
           h('div', { class: 'inline-ask-b' },
-            h('button', { class: 'btn small primary', onclick: () => void runStudioAction(sel.id, 'publish', { displayName }) }, 'Publish'),
-            h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastPanelSig = ''; draw(); } }, 'Cancel')));
+            h('button', { class: 'btn small primary', onclick: () => void runStudioAction(sel.id, 'publish', { stopPlaytest: playing, displayName }) }, 'Publish'),
+            cancel()));
       }
       return null;
     };
